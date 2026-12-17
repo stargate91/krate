@@ -1,0 +1,25 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Release packaging artifacts
+/dist/
+/packaging/windows/Output/
+*.zip
+*.tar.gz
+*.exe
+!packaging/windows/*.iss
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
