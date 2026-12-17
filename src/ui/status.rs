@@ -1,17 +1,19 @@
 use eframe::egui;
 
-use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::{ActiveDialog, KrateApp};
 
 fn format_mmss(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
+    let s = app.strings();
     let total = app.tracks.len();
     let visible = app.visible_indices.len();
     let selected = app.selected_ids.len();
     let dirty = app.dirty_count();
+    let err_count = app.scan_error_log.len();
     let player_status = app.player.status();
 
     if player_status.is_active && !player_status.is_paused {
@@ -22,8 +24,19 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Panel::bottom("bottom_status_bar").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(format!(
-                "Sávok: {visible}/{total}  |  Kijelölt: {selected}  |  Módosított: {dirty}"
+                "{}: {visible}/{total}  |  {}: {selected}  |  {}: {dirty}",
+                s.status_tracks, s.status_selected, s.status_modified,
             ));
+            if err_count > 0
+                && ui
+                    .small_button(
+                        egui::RichText::new(format!("{}: {err_count}", s.status_errors))
+                            .color(egui::Color32::from_rgb(225, 95, 95)),
+                    )
+                    .clicked()
+            {
+                app.dialogs.active = ActiveDialog::ScanErrors;
+            }
             ui.separator();
 
             if app.worker_status.scanning {
@@ -33,11 +46,13 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     egui::ProgressBar::new(frac)
                         .desired_width(170.0)
                         .text(format!(
-                            "Beolvasás: {}/{}",
-                            app.worker_status.scan_done, app.worker_status.scan_total
+                            "{}: {}/{}",
+                            s.status_scanning,
+                            app.worker_status.scan_done,
+                            app.worker_status.scan_total
                         )),
                 );
-                if ui.small_button("Mégse").clicked() {
+                if ui.small_button(s.btn_cancel).clicked() {
                     app.worker.cancel_current_scan();
                 }
             } else if app.worker_status.saving {
@@ -47,8 +62,10 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     egui::ProgressBar::new(frac)
                         .desired_width(170.0)
                         .text(format!(
-                            "Mentés: {}/{}",
-                            app.worker_status.save_done, app.worker_status.save_total
+                            "{}: {}/{}",
+                            s.status_saving,
+                            app.worker_status.save_done,
+                            app.worker_status.save_total
                         )),
                 );
             } else {
@@ -64,13 +81,13 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                             ui.add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
                         })
                         .inner
-                        .on_hover_text("Hangerő");
+                        .on_hover_text(s.tip_volume);
                     if vol_resp.changed() {
                         app.player.set_volume(vol);
                     }
 
                     if small_icon_button(ui, IconKind::Stop, true)
-                        .on_hover_text("Lejátszás leállítása")
+                        .on_hover_text(s.tip_stop)
                         .clicked()
                     {
                         app.player.stop();
@@ -82,7 +99,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         IconKind::Pause
                     };
                     if small_icon_button(ui, pp_icon, true)
-                        .on_hover_text("Szünet / Folytatás")
+                        .on_hover_text(s.tip_pause_resume)
                         .clicked()
                     {
                         app.player.toggle_pause();
@@ -112,11 +129,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         app.player.seek_secs(pos_f as u64);
                     }
 
-                    ui.label(
-                        egui::RichText::new(player_status.label)
-                            .small()
-                            .strong(),
-                    );
+                    ui.label(egui::RichText::new(player_status.label).small().strong());
                 });
             }
         });

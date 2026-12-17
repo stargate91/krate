@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod filter;
+pub mod i18n;
 pub mod io;
 pub mod model;
 pub mod musicbrainz;

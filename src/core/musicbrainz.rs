@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::core::model::CoverArt;
+use crate::core::model::{CoverArt, Track};
 
 const USER_AGENT: &str = "Krate/0.1.0 (https://github.com/krate-audio/krate)";
 static LAST_MB_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -156,15 +156,21 @@ fn build_agent() -> ureq::Agent {
 }
 
 pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    let artist_t = artist.trim().replace('"', "");
+    let album_t = album.trim().replace('"', "");
     let mut parts = Vec::new();
-    if !artist.trim().is_empty() {
-        parts.push(format!("artist:\"{}\"", artist.trim().replace('"', "")));
+    if !artist_t.is_empty() {
+        parts.push(format!("artist:\"{artist_t}\""));
     }
-    if !album.trim().is_empty() {
-        parts.push(format!("release:\"{}\"", album.trim().replace('"', "")));
+    if !album_t.is_empty() {
+        if album_t.chars().all(|c| c.is_ascii_digit()) && album_t.len() >= 8 {
+            parts.push(format!("barcode:{album_t}"));
+        } else {
+            parts.push(format!("release:\"{album_t}\""));
+        }
     }
     if parts.is_empty() {
-        return Err("Adj meg előadót vagy albumcímet a kereséshez.".to_string());
+        return Err("Enter an artist, album title, or barcode to search.".to_string());
     }
 
     let query = parts.join(" AND ");
@@ -180,10 +186,10 @@ pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/json")
         .call()
-        .map_err(|e| format!("MusicBrainz keresési hiba: {e}"))?
+        .map_err(|e| format!("MusicBrainz search failed: {e}"))?
         .into_body()
         .read_json()
-        .map_err(|e| format!("MusicBrainz JSON feldolgozási hiba: {e}"))?;
+        .map_err(|e| format!("MusicBrainz JSON parse error: {e}"))?;
 
     Ok(resp
         .releases
@@ -211,10 +217,10 @@ pub fn fetch_release_detail(mbid: &str) -> Result<MbReleaseDetail, String> {
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/json")
         .call()
-        .map_err(|e| format!("MusicBrainz kiadás lekérési hiba: {e}"))?
+        .map_err(|e| format!("MusicBrainz release lookup failed: {e}"))?
         .into_body()
         .read_json()
-        .map_err(|e| format!("MusicBrainz részletek JSON hiba: {e}"))?;
+        .map_err(|e| format!("MusicBrainz release JSON error: {e}"))?;
 
     let album_artist = format_artist_credit(&r.artist_credit);
     let year = r
@@ -272,10 +278,10 @@ pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
         .get(&url)
         .header("User-Agent", USER_AGENT)
         .call()
-        .map_err(|e| format!("Cover Art Archive letöltési hiba: {e}"))?
+        .map_err(|e| format!("Cover Art Archive download failed: {e}"))?
         .into_body()
         .read_to_vec()
-        .map_err(|e| format!("Cover Art Archive olvasási hiba: {e}"))?;
+        .map_err(|e| format!("Cover Art Archive read error: {e}"))?;
 
     let mime = match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => "image/png",
@@ -284,5 +290,40 @@ pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
     };
 
     Ok(CoverArt::from_bytes(mime, bytes))
+}
+
+/// Orders `local_tracks` to best match `mb_tracks` by track duration (`length_ms`).
+pub fn auto_align_by_duration(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {
+    let mut remaining: Vec<&Track> = local_tracks.to_vec();
+    let mut ordered_ids = Vec::with_capacity(local_tracks.len());
+
+    for mb in mb_tracks {
+        if remaining.is_empty() {
+            break;
+        }
+        let target_ms = mb.length_ms.unwrap_or(0);
+        if target_ms == 0 {
+            let next = remaining.remove(0);
+            ordered_ids.push(next.id);
+            continue;
+        }
+        let mut best_idx = 0usize;
+        let mut best_diff = u64::MAX;
+        for (i, tr) in remaining.iter().enumerate() {
+            let local_ms = tr.properties.duration_secs * 1000;
+            let diff = local_ms.abs_diff(target_ms);
+            if diff < best_diff {
+                best_diff = diff;
+                best_idx = i;
+            }
+        }
+        let chosen = remaining.remove(best_idx);
+        ordered_ids.push(chosen.id);
+    }
+
+    for tr in remaining {
+        ordered_ids.push(tr.id);
+    }
+    ordered_ids
 }
 

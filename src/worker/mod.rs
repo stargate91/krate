@@ -7,7 +7,8 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use crate::core::io::{
-    is_supported_audio, read_cover_from_disk, read_track, rename_track_file, save_track_with_options,
+    SaveOptions, is_supported_audio, read_cover_from_disk, read_track, rename_track_file,
+    rename_track_to_path, save_track_with_options,
 };
 use crate::core::model::{CoverArt, Track};
 use crate::core::musicbrainz::{
@@ -22,10 +23,14 @@ pub enum WorkerCommand {
     },
     SaveTracks {
         tracks: Vec<Track>,
-        use_id3v23: bool,
+        options: SaveOptions,
     },
     RenameTracks {
         jobs: Vec<(u64, PathBuf, String)>,
+    },
+    MoveTracksExact {
+        jobs: Vec<(u64, PathBuf, PathBuf)>,
+        label: String,
     },
     LoadCover {
         track_id: u64,
@@ -51,7 +56,7 @@ pub enum WorkerEvent {
         tracks: Vec<Track>,
         scanned: usize,
         total: usize,
-        errors: usize,
+        errors: Vec<(PathBuf, String)>,
     },
     ScanFinished {
         total: usize,
@@ -75,6 +80,7 @@ pub enum WorkerEvent {
     },
     TrackRenamed {
         track_id: u64,
+        old_path: PathBuf,
         new_path: PathBuf,
     },
     TrackRenameError {
@@ -84,6 +90,9 @@ pub enum WorkerEvent {
     RenameFinished {
         renamed: usize,
         failed: usize,
+        moves: Vec<(u64, PathBuf, PathBuf)>,
+        record_history: bool,
+        label: String,
     },
     CoverLoaded {
         track_id: u64,
@@ -127,11 +136,14 @@ impl WorkerHandle {
                             cancel_clone.store(false, Ordering::Relaxed);
                             handle_scan(&paths, append, &cancel_clone, &next_id, &emit);
                         }
-                        WorkerCommand::SaveTracks { tracks, use_id3v23 } => {
-                            handle_save(tracks, use_id3v23, &emit);
+                        WorkerCommand::SaveTracks { tracks, options } => {
+                            handle_save(tracks, options, &emit);
                         }
                         WorkerCommand::RenameTracks { jobs } => {
                             handle_rename(jobs, &emit);
+                        }
+                        WorkerCommand::MoveTracksExact { jobs, label } => {
+                            handle_move_exact(jobs, label, &emit);
                         }
                         WorkerCommand::LoadCover { track_id, path } => {
                             let cover = read_cover_from_disk(&path);
@@ -242,20 +254,24 @@ fn handle_scan(
             return;
         }
 
-        let results: Vec<Result<Track, String>> = chunk
+        let results: Vec<(PathBuf, Result<Track, String>)> = chunk
             .par_iter()
             .map(|path| {
                 let id = next_id.fetch_add(1, Ordering::Relaxed);
-                read_track(path, id)
+                (path.clone(), read_track(path, id))
             })
             .collect();
 
         let mut tracks = Vec::with_capacity(results.len());
-        for res in results {
+        let mut batch_errors = Vec::new();
+        for (path, res) in results {
             scanned += 1;
             match res {
                 Ok(t) => tracks.push(t),
-                Err(_) => errors += 1,
+                Err(err) => {
+                    errors += 1;
+                    batch_errors.push((path, err));
+                }
             }
         }
 
@@ -263,7 +279,7 @@ fn handle_scan(
             tracks,
             scanned,
             total,
-            errors,
+            errors: batch_errors,
         });
     }
 
@@ -274,7 +290,7 @@ fn handle_scan(
     });
 }
 
-fn handle_save(tracks: Vec<Track>, use_id3v23: bool, emit: &impl Fn(WorkerEvent)) {
+fn handle_save(tracks: Vec<Track>, options: SaveOptions, emit: &impl Fn(WorkerEvent)) {
     let total = tracks.len();
     let mut saved = 0usize;
     let mut failed = 0usize;
@@ -282,7 +298,7 @@ fn handle_save(tracks: Vec<Track>, use_id3v23: bool, emit: &impl Fn(WorkerEvent)
     for (idx, chunk) in tracks.chunks(32).enumerate() {
         let results: Vec<(u64, Result<(), String>)> = chunk
             .par_iter()
-            .map(|t| (t.id, save_track_with_options(t, use_id3v23)))
+            .map(|t| (t.id, save_track_with_options(t, options)))
             .collect();
 
         for (id, res) in results {
@@ -311,12 +327,18 @@ fn handle_save(tracks: Vec<Track>, use_id3v23: bool, emit: &impl Fn(WorkerEvent)
 fn handle_rename(jobs: Vec<(u64, PathBuf, String)>, emit: &impl Fn(WorkerEvent)) {
     let mut renamed = 0usize;
     let mut failed = 0usize;
+    let mut moves = Vec::new();
 
     for (track_id, old_path, new_name) in jobs {
         match rename_track_file(&old_path, &new_name) {
             Ok(new_path) => {
                 renamed += 1;
-                emit(WorkerEvent::TrackRenamed { track_id, new_path });
+                moves.push((track_id, old_path.clone(), new_path.clone()));
+                emit(WorkerEvent::TrackRenamed {
+                    track_id,
+                    old_path,
+                    new_path,
+                });
             }
             Err(error) => {
                 failed += 1;
@@ -325,6 +347,46 @@ fn handle_rename(jobs: Vec<(u64, PathBuf, String)>, emit: &impl Fn(WorkerEvent))
         }
     }
 
-    emit(WorkerEvent::RenameFinished { renamed, failed });
+    emit(WorkerEvent::RenameFinished {
+        renamed,
+        failed,
+        moves,
+        record_history: true,
+        label: "Tag -> Filename rename".to_string(),
+    });
+}
+
+fn handle_move_exact(
+    jobs: Vec<(u64, PathBuf, PathBuf)>,
+    label: String,
+    emit: &impl Fn(WorkerEvent),
+) {
+    let mut renamed = 0usize;
+    let mut failed = 0usize;
+
+    for (track_id, old_path, target_path) in jobs {
+        match rename_track_to_path(&old_path, &target_path) {
+            Ok(new_path) => {
+                renamed += 1;
+                emit(WorkerEvent::TrackRenamed {
+                    track_id,
+                    old_path,
+                    new_path,
+                });
+            }
+            Err(error) => {
+                failed += 1;
+                emit(WorkerEvent::TrackRenameError { track_id, error });
+            }
+        }
+    }
+
+    emit(WorkerEvent::RenameFinished {
+        renamed,
+        failed,
+        moves: Vec::new(),
+        record_history: false,
+        label,
+    });
 }
 

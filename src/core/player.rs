@@ -43,7 +43,7 @@ mod inner {
         pub fn play(&mut self, path: &Path, label: String, duration_secs: u64) -> Result<(), String> {
             if self.sink_handle.is_none() {
                 let handle = DeviceSinkBuilder::open_default_sink()
-                    .map_err(|e| format!("Hangkimenet megnyitási hiba: {e}"))?;
+                    .map_err(|e| format!("Failed to open audio device: {e}"))?;
                 self.sink_handle = Some(handle);
             }
 
@@ -51,14 +51,14 @@ mod inner {
                 prev.stop();
             }
 
-            let file = File::open(path).map_err(|e| format!("Fájl megnyitási hiba: {e}"))?;
+            let file = File::open(path).map_err(|e| format!("Failed to open audio file: {e}"))?;
             let decoder = Decoder::try_from(BufReader::new(file))
-                .map_err(|e| format!("Audio dekódolási hiba: {e}"))?;
+                .map_err(|e| format!("Audio decode error: {e}"))?;
 
             let handle = self
                 .sink_handle
                 .as_ref()
-                .ok_or_else(|| "Hiányzó hangkimenet.".to_string())?;
+                .ok_or_else(|| "Audio device unavailable.".to_string())?;
             let player = Player::connect_new(handle.mixer());
             player.set_volume(self.volume);
             player.append(decoder);
@@ -145,7 +145,7 @@ mod inner {
 
     impl AudioPreviewPlayer {
         pub fn play(&mut self, path: &Path, _label: String, _duration_secs: u64) -> Result<(), String> {
-            open::that(path).map_err(|e| format!("Rendszerlejátszó indítási hiba: {e}"))
+            open::that(path).map_err(|e| format!("Failed to launch system player: {e}"))
         }
 
         pub fn toggle_pause(&mut self) {}

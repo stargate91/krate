@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::actions::{ActionGroup, default_action_groups};
+use crate::core::i18n::Locale;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColumnId {
@@ -10,6 +11,7 @@ pub enum ColumnId {
     Artist,
     Album,
     AlbumArtist,
+    Composer,
     Year,
     Track,
     Genre,
@@ -19,7 +21,7 @@ pub enum ColumnId {
 }
 
 impl ColumnId {
-    pub const DEFAULT_ORDER: [ColumnId; 12] = [
+    pub const DEFAULT_ORDER: [ColumnId; 13] = [
         ColumnId::Dirty,
         ColumnId::FileName,
         ColumnId::Title,
@@ -31,23 +33,25 @@ impl ColumnId {
         ColumnId::Duration,
         ColumnId::Bitrate,
         ColumnId::AlbumArtist,
+        ColumnId::Composer,
         ColumnId::Format,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            ColumnId::Dirty => "Mód.",
-            ColumnId::FileName => "Fájlnév",
-            ColumnId::Title => "Cím",
-            ColumnId::Artist => "Előadó",
+            ColumnId::Dirty => "Mod.",
+            ColumnId::FileName => "Filename",
+            ColumnId::Title => "Title",
+            ColumnId::Artist => "Artist",
             ColumnId::Album => "Album",
-            ColumnId::AlbumArtist => "Album előadó",
-            ColumnId::Year => "Év",
-            ColumnId::Track => "Sáv",
-            ColumnId::Genre => "Műfaj",
-            ColumnId::Duration => "Hossz",
-            ColumnId::Bitrate => "Bitráta",
-            ColumnId::Format => "Formátum",
+            ColumnId::AlbumArtist => "Album Artist",
+            ColumnId::Composer => "Composer",
+            ColumnId::Year => "Year",
+            ColumnId::Track => "Track",
+            ColumnId::Genre => "Genre",
+            ColumnId::Duration => "Length",
+            ColumnId::Bitrate => "Bitrate",
+            ColumnId::Format => "Format",
         }
     }
 
@@ -59,7 +63,8 @@ impl ColumnId {
             ColumnId::Artist => 165.0,
             ColumnId::Album => 165.0,
             ColumnId::AlbumArtist => 150.0,
-            ColumnId::Year => 58.0,
+            ColumnId::Composer => 140.0,
+            ColumnId::Year => 64.0,
             ColumnId::Track => 60.0,
             ColumnId::Genre => 110.0,
             ColumnId::Duration => 62.0,
@@ -69,7 +74,10 @@ impl ColumnId {
     }
 
     pub fn default_visible(self) -> bool {
-        !matches!(self, ColumnId::AlbumArtist | ColumnId::Format)
+        !matches!(
+            self,
+            ColumnId::AlbumArtist | ColumnId::Composer | ColumnId::Format
+        )
     }
 }
 
@@ -90,9 +98,9 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub fn label(self) -> &'static str {
         match self {
-            ThemeMode::Dark => "Sötét",
-            ThemeMode::Light => "Világos",
-            ThemeMode::System => "Rendszer",
+            ThemeMode::Dark => "Dark",
+            ThemeMode::Light => "Light",
+            ThemeMode::System => "System",
         }
     }
 }
@@ -109,6 +117,8 @@ pub struct AppSettings {
     pub editor_panel_width: f32,
     pub show_only_dirty: bool,
     pub use_id3v23: bool,
+    pub remove_legacy_tags: bool,
+    pub locale: Locale,
     pub action_groups: Vec<ActionGroup>,
 }
 
@@ -133,6 +143,8 @@ impl Default for AppSettings {
             editor_panel_width: 310.0,
             show_only_dirty: false,
             use_id3v23: false,
+            remove_legacy_tags: false,
+            locale: Locale::En,
             action_groups: default_action_groups(),
         }
     }

@@ -6,6 +6,7 @@ use crate::ui::{ActiveDialog, KrateApp, apply_theme};
 
 pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    let s = app.strings();
     let dirty_total = app.dirty_count();
     let has_selection = !app.selected_ids.is_empty();
     let has_tracks = !app.tracks.is_empty();
@@ -14,20 +15,20 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     egui::Panel::top("top_toolbar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("Fájl", |ui| {
-                if ui.button("Mappa megnyitása... (Ctrl+O)").clicked() {
+            ui.menu_button(s.menu_file, |ui| {
+                if ui.button(s.menu_open_folder).clicked() {
                     ui.close();
                     app.open_folder_dialog(false);
                 }
-                if ui.button("Mappa hozzáadása...").clicked() {
+                if ui.button(s.menu_add_folder).clicked() {
                     ui.close();
                     app.open_folder_dialog(true);
                 }
-                if ui.button("Fájlok megnyitása...").clicked() {
+                if ui.button(s.menu_open_files).clicked() {
                     ui.close();
                     app.open_files_dialog(false);
                 }
-                if ui.button("Fájlok hozzáadása...").clicked() {
+                if ui.button(s.menu_add_files).clicked() {
                     ui.close();
                     app.open_files_dialog(true);
                 }
@@ -35,7 +36,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if ui
                     .add_enabled(
                         dirty_total > 0 && !app.worker_status.saving,
-                        egui::Button::new(format!("Összes módosítás mentése ({dirty_total})  Ctrl+S")),
+                        egui::Button::new(format!("{} ({dirty_total})  Ctrl+S", s.menu_save_all)),
                     )
                     .clicked()
                 {
@@ -45,7 +46,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if ui
                     .add_enabled(
                         has_selection && !app.worker_status.saving,
-                        egui::Button::new("Kijelöltek mentése"),
+                        egui::Button::new(s.menu_save_selected),
                     )
                     .clicked()
                 {
@@ -53,57 +54,49 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.save_dirty_tracks(true);
                 }
                 ui.separator();
-                ui.checkbox(
-                    &mut app.settings.use_id3v23,
-                    "MP3 mentés ID3v2.3 formátumban (kompatibilitás)",
-                );
+                ui.checkbox(&mut app.settings.use_id3v23, s.menu_id3v23);
+                ui.checkbox(&mut app.settings.remove_legacy_tags, s.menu_strip_legacy);
                 ui.separator();
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Belehallgatás (belső lejátszó)"))
+                    .add_enabled(has_selection, egui::Button::new(s.menu_preview_internal))
                     .clicked()
                 {
                     ui.close();
                     app.preview_selected_internally();
                 }
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Megnyitás rendszerlejátszóban"))
+                    .add_enabled(has_selection, egui::Button::new(s.menu_open_external))
                     .clicked()
                 {
                     ui.close();
                     app.open_selected_in_player();
                 }
                 ui.separator();
-                if ui.button("Kilépés").clicked() {
+                if ui.button(s.menu_quit).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
 
-            ui.menu_button("Szerkesztés", |ui| {
+            ui.menu_button(s.menu_edit, |ui| {
                 let undo_text = match app.history.undo_label() {
-                    Some(lbl) => format!("Visszavonás: {lbl}  (Ctrl+Z)"),
-                    None => "Visszavonás (Ctrl+Z)".to_string(),
+                    Some(lbl) => format!("{}: {lbl}  (Ctrl+Z)", s.menu_undo),
+                    None => format!("{} (Ctrl+Z)", s.menu_undo),
                 };
-                if ui
-                    .add_enabled(can_undo, egui::Button::new(undo_text))
-                    .clicked()
-                {
+                if ui.add_enabled(can_undo, egui::Button::new(undo_text)).clicked() {
                     ui.close();
                     app.undo();
                 }
                 let redo_text = match app.history.redo_label() {
-                    Some(lbl) => format!("Újra: {lbl}  (Ctrl+Y)"),
-                    None => "Újra (Ctrl+Y)".to_string(),
+                    Some(lbl) => format!("{}: {lbl}  (Ctrl+Y)", s.menu_redo),
+                    None => format!("{} (Ctrl+Y)", s.menu_redo),
                 };
-                if ui
-                    .add_enabled(can_redo, egui::Button::new(redo_text))
-                    .clicked()
-                {
+                if ui.add_enabled(can_redo, egui::Button::new(redo_text)).clicked() {
                     ui.close();
                     app.redo();
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new("Összes látható kijelölése (Ctrl+A)"))
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_select_all))
                     .clicked()
                 {
                     ui.close();
@@ -114,7 +107,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.editor_sync_needed = true;
                 }
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Kijelölés törlése"))
+                    .add_enabled(has_selection, egui::Button::new(s.menu_clear_selection))
                     .clicked()
                 {
                     ui.close();
@@ -123,14 +116,14 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Kijelöltek visszaállítása eredetire"))
+                    .add_enabled(has_selection, egui::Button::new(s.menu_revert_selected))
                     .clicked()
                 {
                     ui.close();
                     app.revert_selected();
                 }
                 if ui
-                    .add_enabled(dirty_total > 0, egui::Button::new("Összes módosítás visszaállítása eredetire"))
+                    .add_enabled(dirty_total > 0, egui::Button::new(s.menu_revert_all))
                     .clicked()
                 {
                     ui.close();
@@ -138,30 +131,30 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
             });
 
-            ui.menu_button("Eszközök", |ui| {
+            ui.menu_button(s.menu_tools, |ui| {
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new("Tag → Fájlnév..."))
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_t2f))
                     .clicked()
                 {
                     ui.close();
                     app.dialogs.active = ActiveDialog::TagToFilename;
                 }
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new("Fájlnév → Tag..."))
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_f2t))
                     .clicked()
                 {
                     ui.close();
                     app.dialogs.active = ActiveDialog::FilenameToTag;
                 }
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new("Sorszámozó varázsló (Track #)..."))
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_numbering))
                     .clicked()
                 {
                     ui.close();
                     app.dialogs.active = ActiveDialog::TrackNumbering;
                 }
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new("Batch Actionök és Action-láncok..."))
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_batch))
                     .clicked()
                 {
                     ui.close();
@@ -170,12 +163,9 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
             });
 
-            ui.menu_button("Online", |ui| {
+            ui.menu_button(s.menu_online, |ui| {
                 if ui
-                    .add_enabled(
-                        has_tracks,
-                        egui::Button::new("MusicBrainz & Cover Art Archive..."),
-                    )
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_musicbrainz))
                     .clicked()
                 {
                     ui.close();
@@ -183,16 +173,28 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
             });
 
-            ui.menu_button("Nézet", |ui| {
-                if ui.button("Oszlopok elrejtése / sorrend...").clicked() {
+            ui.menu_button(s.menu_view, |ui| {
+                if ui.button(s.menu_columns).clicked() {
                     ui.close();
                     app.dialogs.active = ActiveDialog::Columns;
                 }
+                if !app.scan_error_log.is_empty()
+                    && ui
+                        .button(format!(
+                            "{} ({})",
+                            s.menu_scan_errors,
+                            app.scan_error_log.len()
+                        ))
+                        .clicked()
+                {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::ScanErrors;
+                }
                 ui.separator();
-                ui.label("Téma:");
+                ui.label(s.menu_theme);
                 for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
                     if ui
-                        .selectable_label(app.settings.theme == mode, mode.label())
+                        .selectable_label(app.settings.theme == mode, s.theme_label(mode))
                         .clicked()
                     {
                         app.settings.theme = mode;
@@ -206,23 +208,23 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
         ui.separator();
 
         ui.horizontal_wrapped(|ui| {
-            if icon_button(ui, IconKind::Folder, "Mappa", true, false)
-                .on_hover_text("Mappa megnyitása (Ctrl+O)")
+            if icon_button(ui, IconKind::Folder, s.btn_folder, true, false)
+                .on_hover_text(s.tip_open_folder)
                 .clicked()
             {
                 app.open_folder_dialog(false);
             }
-            if icon_button(ui, IconKind::Plus, "Fájlok", true, false)
-                .on_hover_text("További audio fájlok hozzáadása")
+            if icon_button(ui, IconKind::Plus, s.btn_files, true, false)
+                .on_hover_text(s.tip_add_files)
                 .clicked()
             {
                 app.open_files_dialog(true);
             }
 
             let save_label = if dirty_total > 0 {
-                format!("Mentés ({dirty_total})")
+                format!("{} ({dirty_total})", s.btn_save)
             } else {
-                "Mentés".to_string()
+                s.btn_save.to_string()
             };
             if icon_button(
                 ui,
@@ -231,7 +233,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 dirty_total > 0 && !app.worker_status.saving,
                 dirty_total > 0,
             )
-            .on_hover_text("Módosítások mentése (Ctrl+S)")
+            .on_hover_text(s.tip_save)
             .clicked()
             {
                 app.save_dirty_tracks(false);
@@ -241,8 +243,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .on_hover_text(
                     app.history
                         .undo_label()
-                        .map(|l| format!("Visszavonás: {l} (Ctrl+Z)"))
-                        .unwrap_or_else(|| "Visszavonás (Ctrl+Z)".to_string()),
+                        .map(|l| format!("{}: {l} (Ctrl+Z)", s.menu_undo))
+                        .unwrap_or_else(|| format!("{} (Ctrl+Z)", s.menu_undo)),
                 )
                 .clicked()
             {
@@ -252,16 +254,16 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .on_hover_text(
                     app.history
                         .redo_label()
-                        .map(|l| format!("Újra: {l} (Ctrl+Y)"))
-                        .unwrap_or_else(|| "Újra (Ctrl+Y)".to_string()),
+                        .map(|l| format!("{}: {l} (Ctrl+Y)", s.menu_redo))
+                        .unwrap_or_else(|| format!("{} (Ctrl+Y)", s.menu_redo)),
                 )
                 .clicked()
             {
                 app.redo();
             }
 
-            if icon_button(ui, IconKind::Revert, "Visszaállítás", dirty_total > 0, false)
-                .on_hover_text("Kijelölt (vagy minden) nem mentett módosítás visszaállítása az eredetire")
+            if icon_button(ui, IconKind::Revert, s.btn_revert, dirty_total > 0, false)
+                .on_hover_text(s.tip_revert)
                 .clicked()
             {
                 if has_selection {
@@ -274,51 +276,57 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             ui.separator();
 
             if ui
-                .add_enabled(has_tracks, egui::Button::new("Tag → Fájlnév"))
+                .add_enabled(has_tracks, egui::Button::new(s.btn_t2f))
                 .clicked()
             {
                 app.dialogs.active = ActiveDialog::TagToFilename;
             }
             if ui
-                .add_enabled(has_tracks, egui::Button::new("Fájlnév → Tag"))
+                .add_enabled(has_tracks, egui::Button::new(s.btn_f2t))
                 .clicked()
             {
                 app.dialogs.active = ActiveDialog::FilenameToTag;
             }
-            if icon_button(ui, IconKind::Hash, "Sorszámozás", has_tracks, false).clicked() {
+            if icon_button(ui, IconKind::Hash, s.btn_numbering, has_tracks, false).clicked() {
                 app.dialogs.active = ActiveDialog::TrackNumbering;
             }
-            if icon_button(ui, IconKind::Bolt, "Batch Action", has_tracks, false).clicked() {
+            if icon_button(ui, IconKind::Bolt, s.btn_batch, has_tracks, false).clicked() {
                 app.dialogs.batch_error = None;
                 app.dialogs.active = ActiveDialog::BatchActions;
             }
 
             ui.separator();
 
-            if icon_button(ui, IconKind::Globe, "MusicBrainz", has_tracks, false).clicked() {
+            if icon_button(ui, IconKind::Globe, s.btn_musicbrainz, has_tracks, false).clicked() {
                 app.open_musicbrainz_dialog();
             }
-            if icon_button(ui, IconKind::Play, "Belehallgatás", has_selection, false)
-                .on_hover_text("Kijelölt sáv gyors lejátszása")
+            if icon_button(ui, IconKind::Play, s.btn_preview, has_selection, false)
+                .on_hover_text(s.tip_preview)
                 .clicked()
             {
                 app.preview_selected_internally();
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (theme_icon, theme_label, next_theme) = match app.settings.theme {
-                    ThemeMode::Dark => (IconKind::ThemeDark, "Sötét", ThemeMode::Light),
-                    ThemeMode::Light => (IconKind::ThemeLight, "Világos", ThemeMode::System),
-                    ThemeMode::System => (IconKind::ThemeSystem, "Rendszer", ThemeMode::Dark),
+                let (theme_icon, next_theme) = match app.settings.theme {
+                    ThemeMode::Dark => (IconKind::ThemeDark, ThemeMode::Light),
+                    ThemeMode::Light => (IconKind::ThemeLight, ThemeMode::System),
+                    ThemeMode::System => (IconKind::ThemeSystem, ThemeMode::Dark),
                 };
-                if icon_button(ui, theme_icon, theme_label, true, false)
-                    .on_hover_text("Téma váltása (Sötét / Világos / Rendszer)")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    theme_icon,
+                    s.theme_label(app.settings.theme),
+                    true,
+                    false,
+                )
+                .on_hover_text(s.tip_theme)
+                .clicked()
                 {
                     app.settings.theme = next_theme;
                     apply_theme(&ctx, next_theme);
                 }
-                if icon_button(ui, IconKind::Columns, "Oszlopok", true, false).clicked() {
+                if icon_button(ui, IconKind::Columns, s.btn_columns, true, false).clicked() {
                     app.dialogs.active = ActiveDialog::Columns;
                 }
             });

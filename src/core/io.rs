@@ -44,9 +44,9 @@ fn format_label(ft: FileType) -> String {
 pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
     let file_size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let tagged_file = Probe::open(path)
-        .map_err(|e| format!("Fájl megnyitási hiba ({}): {e}", path.display()))?
+        .map_err(|e| format!("Failed to open file ({}): {e}", path.display()))?
         .read()
-        .map_err(|e| format!("Tag olvasási hiba ({}): {e}", path.display()))?;
+        .map_err(|e| format!("Failed to read tags ({}): {e}", path.display()))?;
 
     let props = tagged_file.properties();
     let properties = AudioProperties {
@@ -69,13 +69,17 @@ pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
             .get_string(ItemKey::AlbumArtist)
             .map(str::to_owned)
             .unwrap_or_default();
+        tags.composer = tag
+            .get_string(ItemKey::Composer)
+            .map(str::to_owned)
+            .unwrap_or_default();
         tags.year = tag
             .date()
-            .map(|d| d.year.to_string())
+            .map(|d| d.to_string())
             .or_else(|| {
                 tag.get_string(ItemKey::RecordingDate)
                     .or_else(|| tag.get_string(ItemKey::Year))
-                    .map(|s| s.chars().take(4).collect())
+                    .map(str::to_owned)
             })
             .unwrap_or_default();
         tags.track = tag.track().map(|n| n.to_string()).unwrap_or_default();
@@ -109,9 +113,9 @@ pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
 
 pub fn read_cover_from_disk(path: &Path) -> Result<Option<CoverArt>, String> {
     let tagged_file = Probe::open(path)
-        .map_err(|e| format!("Borító megnyitási hiba: {e}"))?
+        .map_err(|e| format!("Failed to open cover ({}): {e}", path.display()))?
         .read()
-        .map_err(|e| format!("Borító olvasási hiba: {e}"))?;
+        .map_err(|e| format!("Failed to read cover ({}): {e}", path.display()))?;
 
     let Some(tag) = tagged_file.primary_tag().or_else(|| tagged_file.first_tag()) else {
         return Ok(None);
@@ -131,7 +135,7 @@ pub fn read_cover_from_disk(path: &Path) -> Result<Option<CoverArt>, String> {
 }
 
 pub fn load_cover_from_image_file(path: &Path) -> Result<CoverArt, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Kép olvasási hiba: {e}"))?;
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read image: {e}"))?;
     let mime = match path
         .extension()
         .and_then(|e| e.to_str())
@@ -147,7 +151,7 @@ pub fn load_cover_from_image_file(path: &Path) -> Result<CoverArt, String> {
 
     // Validate image decodes cleanly before embedding.
     let img = image::load_from_memory(&bytes)
-        .map_err(|e| format!("Érvénytelen vagy nem támogatott képfájl: {e}"))?;
+        .map_err(|e| format!("Invalid or unsupported image file: {e}"))?;
 
     Ok(CoverArt {
         mime_type: mime.to_string(),
@@ -179,18 +183,24 @@ fn parse_u32_field(value: &str) -> Result<Option<u32>, String> {
     trimmed
         .parse::<u32>()
         .map(Some)
-        .map_err(|_| format!("Érvénytelen számérték: '{trimmed}'"))
+        .map_err(|_| format!("Invalid number: '{trimmed}'"))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SaveOptions {
+    pub use_id3v23: bool,
+    pub remove_others: bool,
 }
 
 pub fn save_track(track: &Track) -> Result<(), String> {
-    save_track_with_options(track, false)
+    save_track_with_options(track, SaveOptions::default())
 }
 
-pub fn save_track_with_options(track: &Track, use_id3v23: bool) -> Result<(), String> {
+pub fn save_track_with_options(track: &Track, opts: SaveOptions) -> Result<(), String> {
     let mut tagged_file = Probe::open(&track.path)
-        .map_err(|e| format!("Mentés előtti megnyitási hiba: {e}"))?
+        .map_err(|e| format!("Failed to open before save: {e}"))?
         .read()
-        .map_err(|e| format!("Mentés előtti olvasási hiba: {e}"))?;
+        .map_err(|e| format!("Failed to read before save: {e}"))?;
 
     let primary_type = tagged_file.primary_tag_type();
     if tagged_file.tag(primary_type).is_none() {
@@ -199,7 +209,7 @@ pub fn save_track_with_options(track: &Track, use_id3v23: bool) -> Result<(), St
 
     let tag = tagged_file
         .tag_mut(primary_type)
-        .ok_or_else(|| "Nem sikerült taget létrehozni a fájlhoz.".to_string())?;
+        .ok_or_else(|| "Failed to create tag for file.".to_string())?;
 
     let tags = &track.current_tags;
 
@@ -214,20 +224,27 @@ pub fn save_track_with_options(track: &Track, use_id3v23: bool) -> Result<(), St
         },
         |t| t.remove_key(ItemKey::AlbumArtist),
     );
+    apply_string_field(
+        tag,
+        &tags.composer,
+        |t, v| {
+            t.insert_text(ItemKey::Composer, v);
+        },
+        |t| t.remove_key(ItemKey::Composer),
+    );
     apply_string_field(tag, &tags.genre, |t, v| t.set_genre(v), |t| t.remove_genre());
     apply_string_field(tag, &tags.comment, |t, v| t.set_comment(v), |t| t.remove_comment());
 
-    // Year / Date
+    // Year / Full ISO Date preservation
     let year_trimmed = tags.year.trim();
     if year_trimmed.is_empty() {
         tag.remove_date();
         tag.remove_key(ItemKey::Year);
         tag.remove_key(ItemKey::RecordingDate);
-    } else if let Ok(year_num) = year_trimmed.parse::<u16>() {
-        tag.set_date(Timestamp {
-            year: year_num,
-            ..Timestamp::default()
-        });
+    } else if let Ok(ts) = year_trimmed.parse::<Timestamp>()
+        && ts.year > 0
+    {
+        tag.set_date(ts);
     } else {
         tag.insert_text(ItemKey::RecordingDate, year_trimmed.to_string());
     }
@@ -268,10 +285,12 @@ pub fn save_track_with_options(track: &Track, use_id3v23: bool) -> Result<(), St
         }
     }
 
-    let write_opts = WriteOptions::new().use_id3v23(use_id3v23);
+    let write_opts = WriteOptions::new()
+        .use_id3v23(opts.use_id3v23)
+        .remove_others(opts.remove_others);
     tagged_file
         .save_to_path(&track.path, write_opts)
-        .map_err(|e| format!("Fájl mentési hiba ({}): {e}", track.path.display()))?;
+        .map_err(|e| format!("Failed to save file ({}): {e}", track.path.display()))?;
 
     Ok(())
 }
@@ -279,24 +298,78 @@ pub fn save_track_with_options(track: &Track, use_id3v23: bool) -> Result<(), St
 pub fn rename_track_file(old_path: &Path, new_file_name: &str) -> Result<PathBuf, String> {
     let trimmed = new_file_name.trim();
     if trimmed.is_empty() {
-        return Err("Az új fájlnév nem lehet üres.".to_string());
+        return Err("New filename cannot be empty.".to_string());
     }
     let parent = old_path
         .parent()
-        .ok_or_else(|| "Nincs szülő könyvtár.".to_string())?;
+        .ok_or_else(|| "Missing parent directory.".to_string())?;
     let target = parent.join(trimmed);
     if target == old_path {
         return Ok(old_path.to_path_buf());
     }
-    if target.exists() {
-        return Err(format!("A célfájl már létezik: {}", target.display()));
+
+    let is_case_only_rename = old_path
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&target.to_string_lossy());
+
+    if target.exists() && !is_case_only_rename {
+        return Err(format!("Target file already exists: {}", target.display()));
     }
     if let Some(target_parent) = target.parent()
         && !target_parent.exists()
     {
         fs::create_dir_all(target_parent)
-            .map_err(|e| format!("Könyvtár létrehozási hiba: {e}"))?;
+            .map_err(|e| format!("Failed to create directory: {e}"))?;
     }
-    fs::rename(old_path, &target).map_err(|e| format!("Átnevezési hiba: {e}"))?;
+
+    if is_case_only_rename {
+        let tmp_name = format!(
+            ".__krate_tmp_{}_{}",
+            std::process::id(),
+            old_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+        );
+        let tmp_path = parent.join(tmp_name);
+        fs::rename(old_path, &tmp_path).map_err(|e| format!("Temp rename failed: {e}"))?;
+        if let Err(e) = fs::rename(&tmp_path, &target) {
+            let _ = fs::rename(&tmp_path, old_path);
+            return Err(format!("Rename failed: {e}"));
+        }
+    } else {
+        fs::rename(old_path, &target).map_err(|e| format!("Rename failed: {e}"))?;
+    }
     Ok(target)
+}
+
+pub fn rename_track_to_path(old_path: &Path, target_path: &Path) -> Result<PathBuf, String> {
+    if target_path == old_path {
+        return Ok(old_path.to_path_buf());
+    }
+    let is_case_only = old_path
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&target_path.to_string_lossy());
+    if target_path.exists() && !is_case_only {
+        return Err(format!("Target file already exists: {}", target_path.display()));
+    }
+    if let Some(parent) = target_path.parent()
+        && !parent.exists()
+    {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
+    }
+    if is_case_only {
+        let parent = old_path
+            .parent()
+            .ok_or_else(|| "Missing parent directory.".to_string())?;
+        let tmp = parent.join(format!(".__krate_tmp_{}", std::process::id()));
+        fs::rename(old_path, &tmp).map_err(|e| format!("Temp rename failed: {e}"))?;
+        if let Err(e) = fs::rename(&tmp, target_path) {
+            let _ = fs::rename(&tmp, old_path);
+            return Err(format!("Rename failed: {e}"));
+        }
+    } else {
+        fs::rename(old_path, target_path).map_err(|e| format!("Rename failed: {e}"))?;
+    }
+    Ok(target_path.to_path_buf())
 }

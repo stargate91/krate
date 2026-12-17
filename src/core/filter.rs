@@ -35,17 +35,23 @@ fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
             .any(|win| win.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b));
     }
 
-    let needle_chars: Vec<char> = needle_lower.chars().collect();
-    let mut hay_chars = Vec::with_capacity(haystack.len());
-    for c in haystack.chars() {
-        hay_chars.extend(c.to_lowercase());
+    for (start_idx, _) in haystack.char_indices() {
+        let mut h_lower = haystack[start_idx..].chars().flat_map(|c| c.to_lowercase());
+        let mut n_chars = needle_lower.chars();
+        let matched = loop {
+            match n_chars.next() {
+                None => break true,
+                Some(nc) => match h_lower.next() {
+                    Some(hc) if hc == nc => continue,
+                    _ => break false,
+                },
+            }
+        };
+        if matched {
+            return true;
+        }
     }
-    if needle_chars.len() > hay_chars.len() {
-        return false;
-    }
-    hay_chars
-        .windows(needle_chars.len())
-        .any(|win| win == needle_chars.as_slice())
+    false
 }
 
 /// Zero-allocation case-insensitive ordering (ASCII fast-path).
@@ -133,6 +139,7 @@ fn contains_any_field(track: &Track, needle_lower: &str) -> bool {
         || contains_ignore_case(&t.artist, needle_lower)
         || contains_ignore_case(&t.album, needle_lower)
         || contains_ignore_case(&t.album_artist, needle_lower)
+        || contains_ignore_case(&t.composer, needle_lower)
         || contains_ignore_case(&t.genre, needle_lower)
         || contains_ignore_case(&t.year, needle_lower)
         || contains_ignore_case(&t.comment, needle_lower)
@@ -161,6 +168,9 @@ pub fn compare_tracks(a: &Track, b: &Track, sort: SortSpec) -> Ordering {
         ColumnId::Album => cmp_ignore_case(&a.current_tags.album, &b.current_tags.album),
         ColumnId::AlbumArtist => {
             cmp_ignore_case(&a.current_tags.album_artist, &b.current_tags.album_artist)
+        }
+        ColumnId::Composer => {
+            cmp_ignore_case(&a.current_tags.composer, &b.current_tags.composer)
         }
         ColumnId::Year => a.current_tags.year.cmp(&b.current_tags.year),
         ColumnId::Track => {

@@ -38,6 +38,7 @@ src/
     pattern.rs     Tag <-> Filename pattern compiler, sanitizer, and collision detector
     actions.rs     Track numbering wizard, batch transformations, and Action Groups
     filter.rs      Zero-allocation case-insensitive search parser and column comparator
+    i18n.rs        Embedded JSON localization loader (locales/en.json)
     musicbrainz.rs Rate-limited MusicBrainz WS/2 and Cover Art Archive HTTP client
     player.rs      Optional rodio audio preview engine (feature: internal-player)
     settings.rs    Persisted UI theme, column layout, patterns, and Action Groups

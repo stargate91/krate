@@ -9,6 +9,7 @@ pub enum FieldKey {
     Artist,
     Album,
     AlbumArtist,
+    Composer,
     Year,
     Track,
     TrackTotal,
@@ -19,11 +20,12 @@ pub enum FieldKey {
 }
 
 impl FieldKey {
-    pub const ALL: [FieldKey; 11] = [
+    pub const ALL: [FieldKey; 12] = [
         FieldKey::Title,
         FieldKey::Artist,
         FieldKey::Album,
         FieldKey::AlbumArtist,
+        FieldKey::Composer,
         FieldKey::Year,
         FieldKey::Track,
         FieldKey::TrackTotal,
@@ -35,17 +37,18 @@ impl FieldKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            FieldKey::Title => "Cím",
-            FieldKey::Artist => "Előadó",
+            FieldKey::Title => "Title",
+            FieldKey::Artist => "Artist",
             FieldKey::Album => "Album",
-            FieldKey::AlbumArtist => "Album előadó",
-            FieldKey::Year => "Év",
-            FieldKey::Track => "Sávszám",
-            FieldKey::TrackTotal => "Összes sáv",
-            FieldKey::Disc => "Lemez",
-            FieldKey::DiscTotal => "Összes lemez",
-            FieldKey::Genre => "Műfaj",
-            FieldKey::Comment => "Megjegyzés",
+            FieldKey::AlbumArtist => "Album Artist",
+            FieldKey::Composer => "Composer",
+            FieldKey::Year => "Year / Date",
+            FieldKey::Track => "Track",
+            FieldKey::TrackTotal => "Track Total",
+            FieldKey::Disc => "Disc",
+            FieldKey::DiscTotal => "Disc Total",
+            FieldKey::Genre => "Genre",
+            FieldKey::Comment => "Comment",
         }
     }
 
@@ -55,6 +58,7 @@ impl FieldKey {
             FieldKey::Artist => "%artist%",
             FieldKey::Album => "%album%",
             FieldKey::AlbumArtist => "%albumartist%",
+            FieldKey::Composer => "%composer%",
             FieldKey::Year => "%year%",
             FieldKey::Track => "%track%",
             FieldKey::TrackTotal => "%tracktotal%",
@@ -120,6 +124,7 @@ pub struct TagData {
     pub artist: String,
     pub album: String,
     pub album_artist: String,
+    pub composer: String,
     pub year: String,
     pub track: String,
     pub track_total: String,
@@ -136,6 +141,7 @@ impl TagData {
             FieldKey::Artist => &self.artist,
             FieldKey::Album => &self.album,
             FieldKey::AlbumArtist => &self.album_artist,
+            FieldKey::Composer => &self.composer,
             FieldKey::Year => &self.year,
             FieldKey::Track => &self.track,
             FieldKey::TrackTotal => &self.track_total,
@@ -152,6 +158,7 @@ impl TagData {
             FieldKey::Artist => self.artist = value,
             FieldKey::Album => self.album = value,
             FieldKey::AlbumArtist => self.album_artist = value,
+            FieldKey::Composer => self.composer = value,
             FieldKey::Year => self.year = value,
             FieldKey::Track => self.track = value,
             FieldKey::TrackTotal => self.track_total = value,
@@ -334,10 +341,21 @@ impl TrackSnapshot {
 }
 
 #[derive(Debug, Clone)]
+pub enum HistoryPayload {
+    Tags {
+        before: Vec<TrackSnapshot>,
+        after: Vec<TrackSnapshot>,
+    },
+    Rename {
+        /// (track_id, old_path, new_path)
+        moves: Vec<(u64, PathBuf, PathBuf)>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub struct HistoryEntry {
     pub label: String,
-    pub before: Vec<TrackSnapshot>,
-    pub after: Vec<TrackSnapshot>,
+    pub payload: HistoryPayload,
     pub coalesce_tag: Option<(u64, FieldKey)>,
 }
 
@@ -351,17 +369,23 @@ impl UndoHistory {
     const MAX_ENTRIES: usize = 64;
 
     pub fn push(&mut self, entry: HistoryEntry) {
-        if entry.before.is_empty() {
+        let is_empty = match &entry.payload {
+            HistoryPayload::Tags { before, .. } => before.is_empty(),
+            HistoryPayload::Rename { moves } => moves.is_empty(),
+        };
+        if is_empty {
             return;
         }
         self.redo_stack.clear();
 
         if let Some(tag) = entry.coalesce_tag
+            && let HistoryPayload::Tags { after: new_after, .. } = &entry.payload
             && let Some(last) = self.undo_stack.last_mut()
             && last.coalesce_tag == Some(tag)
-            && last.after.len() == entry.after.len()
+            && let HistoryPayload::Tags { after, .. } = &mut last.payload
+            && after.len() == new_after.len()
         {
-            last.after = entry.after;
+            *after = new_after.clone();
             return;
         }
 

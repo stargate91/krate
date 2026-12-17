@@ -10,15 +10,17 @@ use krate::core::actions::{
     to_sentence_case, to_title_case, trim_spaces,
 };
 use krate::core::filter::{SortSpec, compare_tracks, matches_filter};
+use krate::core::i18n::Locale;
 use krate::core::io::{
     is_supported_audio, read_cover_from_disk, read_track, rename_track_file, save_track,
 };
 use krate::core::model::{
-    AudioProperties, CoverArt, CoverEdit, FieldKey, HistoryEntry, MultiFieldValue, TagData, Track,
-    TrackSnapshot, UndoHistory, aggregate_field,
+    AudioProperties, CoverArt, CoverEdit, FieldKey, HistoryEntry, HistoryPayload, MultiFieldValue,
+    TagData, Track, TrackSnapshot, UndoHistory, aggregate_field,
 };
 use krate::core::pattern::{
-    FilenameParser, format_filename, preview_filename_to_tag, preview_tag_to_filename,
+    FilenameParser, format_filename, format_tag_template, preview_filename_to_tag,
+    preview_tag_to_filename,
 };
 use krate::core::settings::ColumnId;
 use krate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
@@ -255,7 +257,8 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
     track.current_tags.title = "Krate Test Title".to_string();
     track.current_tags.artist = "Krate Artist".to_string();
     track.current_tags.album = "Krate Album".to_string();
-    track.current_tags.year = "2026".to_string();
+    track.current_tags.year = "2026-06-15".to_string();
+    track.current_tags.composer = "Composer Name".to_string();
     track.current_tags.track = "1".to_string();
     track.current_tags.track_total = "12".to_string();
     track.current_tags.genre = "Electronic".to_string();
@@ -270,7 +273,8 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
     assert_eq!(reloaded.current_tags.title, "Krate Test Title");
     assert_eq!(reloaded.current_tags.artist, "Krate Artist");
     assert_eq!(reloaded.current_tags.album, "Krate Album");
-    assert_eq!(reloaded.current_tags.year, "2026");
+    assert_eq!(reloaded.current_tags.year, "2026-06-15");
+    assert_eq!(reloaded.current_tags.composer, "Composer Name");
     assert_eq!(reloaded.current_tags.track, "1");
     assert_eq!(reloaded.current_tags.track_total, "12");
     assert_eq!(reloaded.current_tags.genre, "Electronic");
@@ -287,6 +291,11 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
         .expect("rename track");
     assert!(renamed.exists());
     assert!(!flac_path.exists());
+
+    // Case-only rename test (works on Windows/case-insensitive FS too)
+    let case_renamed = rename_track_file(&renamed, "01 - KRATE ARTIST - Krate Test Title.flac")
+        .expect("case-only rename");
+    assert!(case_renamed.exists());
 
     // Verify background worker scans the folder cleanly
     let worker = WorkerHandle::spawn(Arc::new(|| {}));
@@ -327,8 +336,10 @@ fn test_undo_history_coalescing_and_action_groups() {
     let mut history = UndoHistory::default();
     history.push(HistoryEntry {
         label: "Cím szerkesztése".to_string(),
-        before: before1.clone(),
-        after: after1,
+        payload: HistoryPayload::Tags {
+            before: before1.clone(),
+            after: after1,
+        },
         coalesce_tag: Some((1, FieldKey::Title)),
     });
 
@@ -338,14 +349,21 @@ fn test_undo_history_coalescing_and_action_groups() {
     let after2 = vec![TrackSnapshot::from_track(&t)];
     history.push(HistoryEntry {
         label: "Cím szerkesztése".to_string(),
-        before: before2,
-        after: after2,
+        payload: HistoryPayload::Tags {
+            before: before2,
+            after: after2,
+        },
         coalesce_tag: Some((1, FieldKey::Title)),
     });
 
     let popped = history.pop_undo().expect("undo entry");
-    assert_eq!(popped.before[0].tags.title, "  hello   world (feat. X) ");
-    assert_eq!(popped.after[0].tags.title, "AB");
+    match popped.payload {
+        HistoryPayload::Tags { before, after } => {
+            assert_eq!(before[0].tags.title, "  hello   world (feat. X) ");
+            assert_eq!(after[0].tags.title, "AB");
+        }
+        _ => panic!("expected tags payload"),
+    }
     assert!(!history.can_undo());
     assert!(history.can_redo());
 
@@ -389,10 +407,82 @@ fn test_tag_to_filename_collision_and_unicode_filter() {
 
     // Existing file on disk collision for single track
     let single = preview_tag_to_filename(&[&t1], "%track% - %artist% - %title%", true);
-    assert!(single[0].error.as_deref().unwrap().contains("létezik"));
+    assert!(single[0].error.as_deref().unwrap().contains("exists"));
 
     // Unicode case-insensitive filter
     let u = make_track(3, "c.flac", "Árvíztűrő Tükörfúrógép", "Kispál", "Album");
     assert!(matches_filter(&u, "árvíztűrő artist:kispál", false));
+}
+
+#[test]
+fn test_subfolder_filename_to_tag_and_pattern_functions() {
+    let mut t = make_track(1, "03 - Song.flac", "Song", "The Band", "My Album");
+    t.path = Path::new("/music/The Band/My Album/03 - Song.flac").to_path_buf();
+    t.current_tags.track = "3".to_string();
+
+    let parser = FilenameParser::compile("%artist%/%album%/%track% - %title%").unwrap();
+    let parsed = parser.parse_path(&t.path, &t.file_name).unwrap();
+    assert_eq!(
+        parsed,
+        vec![
+            (FieldKey::Artist, "The Band".to_string()),
+            (FieldKey::Album, "My Album".to_string()),
+            (FieldKey::Track, "3".to_string()),
+            (FieldKey::Title, "Song".to_string()),
+        ]
+    );
+
+    let out = format_tag_template(
+        &t.current_tags,
+        "$num(%track%, 3) - $upper($if(%albumartist%,%albumartist%,%artist%)) - $lower(%title%)",
+        false,
+    );
+    assert_eq!(out, "003 - THE BAND - song");
+}
+
+#[test]
+fn test_50k_tracks_filter_and_sort_scale() {
+    let tracks: Vec<Track> = (0..50_000u64)
+        .map(|i| {
+            let mut tr = make_track(
+                i + 1,
+                &format!("{:05}.flac", 50_000 - i),
+                &format!("Track Title {i}"),
+                if i % 100 == 0 { "Queen" } else { "Other Artist" },
+                "Collection",
+            );
+            tr.original_tags.track = ((i % 20) + 1).to_string();
+            tr.current_tags.track = tr.original_tags.track.clone();
+            tr
+        })
+        .collect();
+
+    let start = Instant::now();
+    let mut filtered: Vec<usize> = tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches_filter(t, "artist:queen", false))
+        .map(|(idx, _)| idx)
+        .collect();
+    assert_eq!(filtered.len(), 500);
+
+    let sort = SortSpec {
+        column: ColumnId::FileName,
+        ascending: true,
+    };
+    filtered.sort_by(|&a, &b| compare_tracks(&tracks[a], &tracks[b], sort));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn test_locales_en_json_deserializes() {
+    let s = Locale::En.strings();
+    assert!(!s.menu_file.is_empty());
+    assert_eq!(s.field_label(FieldKey::Title), "Title");
+    assert_eq!(s.column_label(ColumnId::FileName), "Filename");
+
+    let raw = include_str!("../locales/en.json");
+    let parsed = Locale::validate_json(raw).expect("locales/en.json must deserialize cleanly");
+    assert_eq!(parsed.btn_save, "Save");
 }
 

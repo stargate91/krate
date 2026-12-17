@@ -1,10 +1,11 @@
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
+use crate::core::i18n::Strings;
 use crate::core::model::{FieldKey, Track};
 use crate::core::settings::ColumnId;
-use crate::ui::icons::{IconKind, draw_inline_icon, icon_button, small_icon_button};
 use crate::ui::KrateApp;
+use crate::ui::icons::{IconKind, draw_inline_icon, icon_button, small_icon_button};
 
 fn column_to_editable_field(col: ColumnId) -> Option<FieldKey> {
     match col {
@@ -12,6 +13,7 @@ fn column_to_editable_field(col: ColumnId) -> Option<FieldKey> {
         ColumnId::Artist => Some(FieldKey::Artist),
         ColumnId::Album => Some(FieldKey::Album),
         ColumnId::AlbumArtist => Some(FieldKey::AlbumArtist),
+        ColumnId::Composer => Some(FieldKey::Composer),
         ColumnId::Year => Some(FieldKey::Year),
         ColumnId::Track => Some(FieldKey::Track),
         ColumnId::Genre => Some(FieldKey::Genre),
@@ -20,22 +22,17 @@ fn column_to_editable_field(col: ColumnId) -> Option<FieldKey> {
 }
 
 pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
+    let s = app.strings();
     let mut inline_commit = false;
     let mut inline_cancel = false;
 
     egui::CentralPanel::default().show(ui, |ui| {
-        // Instant filter / search bar
         ui.horizontal(|ui| {
-            draw_inline_icon(
-                ui,
-                IconKind::Search,
-                14.0,
-                ui.visuals().weak_text_color(),
-            );
-            ui.label("Szűrő:");
+            draw_inline_icon(ui, IconKind::Search, 14.0, ui.visuals().weak_text_color());
+            ui.label(s.table_filter_label);
             let edit = egui::TextEdit::singleline(&mut app.filter_query)
                 .desired_width(280.0)
-                .hint_text("keresés (pl. artist:Queen year:1984 modified:true)");
+                .hint_text(s.table_filter_hint);
             let resp = ui.add(edit);
             if app.filter_focus_requested {
                 resp.request_focus();
@@ -44,13 +41,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             if resp.changed() {
                 app.view_dirty = true;
             }
-            resp.on_hover_text(
-                "Támogatott szűrők:\n- Szabadszöveg (minden mezőben)\n- artist:..., album:..., title:..., genre:..., year:..., ext:flac\n- modified:true / dirty:true\n- cover:yes / cover:no",
-            );
+            resp.on_hover_text(s.table_filter_tooltip);
 
             if !app.filter_query.is_empty()
                 && small_icon_button(ui, IconKind::Clear, true)
-                    .on_hover_text("Szűrő törlése")
+                    .on_hover_text(s.table_clear_filter)
                     .clicked()
             {
                 app.filter_query.clear();
@@ -59,7 +54,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
             ui.separator();
             if ui
-                .checkbox(&mut app.settings.show_only_dirty, "Csak módosítottak")
+                .checkbox(&mut app.settings.show_only_dirty, s.table_modified_only)
                 .changed()
             {
                 app.view_dirty = true;
@@ -67,9 +62,13 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new(format!("{} találat", app.visible_indices.len()))
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
+                    egui::RichText::new(format!(
+                        "{} {}",
+                        app.visible_indices.len(),
+                        s.table_matches_word
+                    ))
+                    .small()
+                    .color(ui.visuals().weak_text_color()),
                 );
             });
         });
@@ -80,12 +79,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
-                    ui.heading("Nincs betöltött hangfájl");
+                    ui.heading(s.table_empty_heading);
                     ui.add_space(8.0);
-                    ui.label("Húzz ide egy mappát vagy audio fájlokat, vagy kattints a Mappa megnyitása gombra.");
+                    ui.label(s.table_empty_body);
                     ui.add_space(12.0);
-                    if icon_button(ui, IconKind::Folder, "Mappa megnyitása...", true, false)
-                        .clicked()
+                    if icon_button(ui, IconKind::Folder, s.table_open_folder, true, false).clicked()
                     {
                         app.open_folder_dialog(false);
                     }
@@ -103,23 +101,23 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             .collect();
 
         if visible_cols.is_empty() {
-            ui.label("Minden oszlop rejtett. Kapcsold vissza őket a Nézet → Oszlopok menüben.");
+            ui.label(s.table_all_cols_hidden);
             return;
         }
 
         let row_count = app.visible_indices.len();
-        let mut clicked_row: Option<(usize, u64, bool, bool)> = None;
+        let mut clicked_row: Option<(usize, u64, bool, bool, Option<FieldKey>)> = None;
         let mut double_clicked_id: Option<u64> = None;
         let mut context_action: Option<RowContextAction> = None;
         let mut new_sort_col: Option<ColumnId> = None;
 
+        let wants_kb = ui.ctx().egui_wants_keyboard_input();
         let (ctrl_held, shift_held, arrow_move) = ui.ctx().input(|i| {
-            let wants_kb = i.focused && app.inline_edit.is_some();
-            let arrow = if !wants_kb && !i.modifiers.any() {
+            let arrow = if !wants_kb && app.inline_edit.is_none() && !i.modifiers.command {
                 if i.key_pressed(egui::Key::ArrowDown) {
-                    Some(1isize)
+                    Some((1isize, i.modifiers.shift))
                 } else if i.key_pressed(egui::Key::ArrowUp) {
-                    Some(-1isize)
+                    Some((-1isize, i.modifiers.shift))
                 } else {
                     None
                 }
@@ -129,15 +127,21 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             (i.modifiers.command, i.modifiers.shift, arrow)
         });
 
-        if let Some(delta) = arrow_move
+        if let Some((delta, shift_arrow)) = arrow_move
             && row_count > 0
         {
             let cur = app.selection_anchor_vis_idx.unwrap_or(0) as isize;
             let next = (cur + delta).clamp(0, (row_count - 1) as isize) as usize;
             let id = app.tracks[app.visible_indices[next]].id;
-            app.selected_ids.clear();
-            app.selected_ids.insert(id);
-            app.selection_anchor_vis_idx = Some(next);
+            if shift_arrow {
+                app.selected_ids.insert(id);
+                app.selection_anchor_vis_idx = Some(next);
+            } else {
+                app.selected_ids.clear();
+                app.selected_ids.insert(id);
+                app.selection_anchor_vis_idx = Some(next);
+            }
+            app.scroll_to_vis_idx = Some(next);
             app.cover_texture = None;
             app.editor_sync_needed = true;
         }
@@ -148,6 +152,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             .resizable(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+
+        if let Some(scroll_row) = app.scroll_to_vis_idx.take() {
+            table = table.scroll_to_row(scroll_row, None);
+        }
 
         for (idx, (col_id, width)) in visible_cols.iter().enumerate() {
             let is_last = idx + 1 == visible_cols.len();
@@ -175,7 +183,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         } else {
                             ""
                         };
-                        let label = format!("{}{}", col_id.label(), arrow);
+                        let label = format!("{}{}", s.column_label(*col_id), arrow);
                         if ui
                             .add(
                                 egui::Button::new(egui::RichText::new(label).strong())
@@ -197,8 +205,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     let is_selected = app.selected_ids.contains(&track_id);
                     row.set_selected(is_selected);
 
+                    let mut clicked_col_field: Option<FieldKey> = None;
+
                     for (col_id, _) in &visible_cols {
-                        row.col(|ui| {
+                        let col_resp = row.col(|ui| {
                             if let Some(edit) = inline_edit.as_mut()
                                 && edit.track_id == track_id
                                 && column_to_editable_field(*col_id) == Some(edit.field)
@@ -220,42 +230,54 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                     inline_cancel = true;
                                 }
                             } else {
-                                render_cell(ui, track, *col_id, dirty_color, error_color);
+                                render_cell(ui, s, track, *col_id, dirty_color, error_color);
                             }
                         });
+                        if col_resp.1.hovered()
+                            && let Some(fk) = column_to_editable_field(*col_id)
+                        {
+                            clicked_col_field = Some(fk);
+                        }
                     }
 
                     let resp = row.response();
                     if resp.clicked() {
-                        clicked_row = Some((vis_idx, track_id, ctrl_held, shift_held));
+                        clicked_row = Some((
+                            vis_idx,
+                            track_id,
+                            ctrl_held,
+                            shift_held,
+                            clicked_col_field,
+                        ));
                     }
                     if resp.double_clicked() {
                         double_clicked_id = Some(track_id);
                     }
                     resp.context_menu(|ui| {
-                        if ui.button("Belehallgatás (belső lejátszó)").clicked() {
+                        if ui.button(s.table_ctx_preview).clicked() {
                             context_action = Some(RowContextAction::PreviewInternal(track_id));
                             ui.close();
                         }
-                        if ui.button("Megnyitás rendszerlejátszóban").clicked() {
+                        if ui.button(s.table_ctx_external).clicked() {
                             context_action = Some(RowContextAction::PlayExternal(track_id));
                             ui.close();
                         }
-                        if ui.button("Mappa megnyitása").clicked() {
+                        if ui.button(s.table_ctx_open_folder).clicked() {
                             context_action = Some(RowContextAction::OpenFolder(track_id));
                             ui.close();
                         }
                         ui.separator();
-                        ui.menu_button("Mező szerkesztése (inline)", |ui| {
+                        ui.menu_button(s.table_ctx_edit_inline, |ui| {
                             for field in [
                                 FieldKey::Title,
                                 FieldKey::Artist,
                                 FieldKey::Album,
+                                FieldKey::Composer,
                                 FieldKey::Year,
                                 FieldKey::Track,
                                 FieldKey::Genre,
                             ] {
-                                if ui.button(field.label()).clicked() {
+                                if ui.button(s.field_label(field)).clicked() {
                                     context_action =
                                         Some(RowContextAction::EditCell(track_id, field));
                                     ui.close();
@@ -264,7 +286,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         });
                         ui.separator();
                         if ui
-                            .add_enabled(track.is_dirty(), egui::Button::new("Sáv mentése"))
+                            .add_enabled(track.is_dirty(), egui::Button::new(s.table_ctx_save_track))
                             .clicked()
                         {
                             context_action = Some(RowContextAction::SaveOne(track_id));
@@ -273,7 +295,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         if ui
                             .add_enabled(
                                 track.is_dirty(),
-                                egui::Button::new("Visszaállítás eredetire (Revert)"),
+                                egui::Button::new(s.table_ctx_revert_track),
                             )
                             .clicked()
                         {
@@ -303,7 +325,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.sort_needed = true;
         }
 
-        if let Some((vis_idx, track_id, ctrl, shift)) = clicked_row {
+        if let Some((vis_idx, track_id, ctrl, shift, col_field)) = clicked_row {
+            if let Some(fk) = col_field {
+                app.last_clicked_editable_field = fk;
+            }
             handle_row_selection(app, vis_idx, track_id, ctrl, shift);
         }
 
@@ -338,6 +363,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 RowContextAction::EditCell(id, field) => {
                     app.selected_ids.clear();
                     app.selected_ids.insert(id);
+                    app.last_clicked_editable_field = field;
                     app.editor_sync_needed = true;
                     app.start_inline_edit(id, field);
                 }
@@ -351,7 +377,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     if let Some(&idx) = app.track_index_by_id.get(&id) {
                         app.tracks[idx].revert_all();
                     }
-                    app.push_history("Sáv visszaállítása", before, None);
+                    app.push_tag_history(s.hist_revert_track, before, None);
                     app.editor_sync_needed = true;
                     app.view_dirty = true;
                     app.sort_needed = true;
@@ -405,6 +431,7 @@ fn handle_row_selection(
 
 fn render_cell(
     ui: &mut egui::Ui,
+    s: &Strings,
     track: &Track,
     col_id: ColumnId,
     dirty_color: egui::Color32,
@@ -420,20 +447,20 @@ fn render_cell(
                     .into_iter()
                     .map(|d| {
                         format!(
-                            "{}: \"{}\" → \"{}\"",
-                            d.field.label(),
+                            "{}: \"{}\" -> \"{}\"",
+                            s.field_label(d.field),
                             d.old_value,
                             d.new_value
                         )
                     })
                     .collect();
                 if track.cover_edit.is_dirty() {
-                    lines.push("Borítókép módosítva".to_string());
+                    lines.push(s.table_diff_cover.to_string());
                 }
                 let tip = if lines.is_empty() {
-                    "Módosítva, még nincs mentve".to_string()
+                    s.table_diff_generic.to_string()
                 } else {
-                    format!("Módosítva (nincs mentve):\n{}", lines.join("\n"))
+                    format!("{}\n{}", s.table_diff_modified_hdr, lines.join("\n"))
                 };
                 draw_inline_icon(ui, IconKind::DirtyDot, 11.0, dirty_color).on_hover_text(tip);
             }
@@ -442,13 +469,14 @@ fn render_cell(
             ui.label(&track.file_name)
                 .on_hover_text(track.path.display().to_string());
         }
-        ColumnId::Title => render_tag_cell(ui, track, FieldKey::Title, dirty_color, false),
-        ColumnId::Artist => render_tag_cell(ui, track, FieldKey::Artist, dirty_color, false),
-        ColumnId::Album => render_tag_cell(ui, track, FieldKey::Album, dirty_color, false),
+        ColumnId::Title => render_tag_cell(ui, s, track, FieldKey::Title, dirty_color, false),
+        ColumnId::Artist => render_tag_cell(ui, s, track, FieldKey::Artist, dirty_color, false),
+        ColumnId::Album => render_tag_cell(ui, s, track, FieldKey::Album, dirty_color, false),
         ColumnId::AlbumArtist => {
-            render_tag_cell(ui, track, FieldKey::AlbumArtist, dirty_color, false)
+            render_tag_cell(ui, s, track, FieldKey::AlbumArtist, dirty_color, false)
         }
-        ColumnId::Year => render_tag_cell(ui, track, FieldKey::Year, dirty_color, true),
+        ColumnId::Composer => render_tag_cell(ui, s, track, FieldKey::Composer, dirty_color, false),
+        ColumnId::Year => render_tag_cell(ui, s, track, FieldKey::Year, dirty_color, true),
         ColumnId::Track => {
             let text = track.current_tags.formatted_track();
             let dirty = track.is_field_dirty(FieldKey::Track)
@@ -456,12 +484,12 @@ fn render_cell(
             if dirty {
                 let orig = track.original_tags.formatted_track();
                 ui.label(egui::RichText::new(text).monospace().color(dirty_color))
-                    .on_hover_text(format!("Eredeti: \"{orig}\""));
+                    .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
             } else {
                 ui.label(egui::RichText::new(text).monospace());
             }
         }
-        ColumnId::Genre => render_tag_cell(ui, track, FieldKey::Genre, dirty_color, false),
+        ColumnId::Genre => render_tag_cell(ui, s, track, FieldKey::Genre, dirty_color, false),
         ColumnId::Duration => {
             ui.label(egui::RichText::new(track.properties.formatted_duration()).monospace());
         }
@@ -476,6 +504,7 @@ fn render_cell(
 
 fn render_tag_cell(
     ui: &mut egui::Ui,
+    s: &Strings,
     track: &Track,
     key: FieldKey,
     dirty_color: egui::Color32,
@@ -489,7 +518,7 @@ fn render_tag_cell(
     if track.is_field_dirty(key) {
         let orig = track.original_tags.get(key);
         ui.label(rt.color(dirty_color))
-            .on_hover_text(format!("Eredeti: \"{orig}\""));
+            .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
     } else {
         ui.label(rt);
     }

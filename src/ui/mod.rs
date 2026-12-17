@@ -13,10 +13,11 @@ use eframe::egui;
 
 use crate::core::actions::{BatchAction, CaseMode, FieldTarget, NumberingOptions};
 use crate::core::filter::{SortSpec, compare_tracks, matches_filter};
-use crate::core::io::load_cover_from_image_file;
+use crate::core::i18n::Strings;
+use crate::core::io::{SaveOptions, load_cover_from_image_file};
 use crate::core::model::{
-    CoverArt, CoverEdit, FieldKey, HistoryEntry, MultiCoverSummary, Track, TrackSnapshot,
-    UndoHistory,
+    CoverArt, CoverEdit, FieldKey, HistoryEntry, HistoryPayload, MultiCoverSummary, Track,
+    TrackSnapshot, UndoHistory,
 };
 use crate::core::musicbrainz::{MbReleaseDetail, MbReleaseSummary};
 use crate::core::player::AudioPreviewPlayer;
@@ -32,6 +33,8 @@ pub enum ActiveDialog {
     BatchActions,
     MusicBrainz,
     Columns,
+    ScanErrors,
+    ConfirmClose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,9 +56,7 @@ pub struct InlineCellEdit {
 
 pub struct DialogState {
     pub active: ActiveDialog,
-    // Track numbering
     pub numbering: NumberingOptions,
-    // Batch actions & Action groups
     pub batch_tab: BatchTab,
     pub batch_target: FieldTarget,
     pub batch_case_mode: CaseMode,
@@ -69,13 +70,13 @@ pub struct DialogState {
     pub selected_group_idx: usize,
     pub draft_group_name: String,
     pub draft_group_actions: Vec<BatchAction>,
-    // MusicBrainz
     pub mb_artist_query: String,
     pub mb_album_query: String,
     pub mb_loading: bool,
     pub mb_results: Vec<MbReleaseSummary>,
     pub mb_selected_detail: Option<MbReleaseDetail>,
     pub mb_cover: Option<CoverArt>,
+    pub mb_cover_texture: Option<(String, egui::TextureHandle)>,
     pub mb_fetch_cover: bool,
     pub mb_apply_cover: bool,
     pub mb_error: Option<String>,
@@ -107,6 +108,7 @@ impl Default for DialogState {
             mb_results: Vec::new(),
             mb_selected_detail: None,
             mb_cover: None,
+            mb_cover_texture: None,
             mb_fetch_cover: true,
             mb_apply_cover: true,
             mb_error: None,
@@ -161,6 +163,8 @@ pub struct KrateApp {
     pub visible_indices: Vec<usize>,
     pub selected_ids: HashSet<u64>,
     pub selection_anchor_vis_idx: Option<usize>,
+    pub scroll_to_vis_idx: Option<usize>,
+    pub last_clicked_editable_field: FieldKey,
 
     pub filter_query: String,
     pub filter_focus_requested: bool,
@@ -168,24 +172,22 @@ pub struct KrateApp {
     pub view_dirty: bool,
     pub sort_needed: bool,
 
-    // Undo / Redo
     pub history: UndoHistory,
-
-    // Inline table cell edit
     pub inline_edit: Option<InlineCellEdit>,
 
-    // Editor panel cached state
     pub editor_buffers: HashMap<FieldKey, String>,
     pub editor_keep: HashMap<FieldKey, bool>,
     pub editor_sync_needed: bool,
 
-    // Cover art cache (for unmodified tracks selected in UI) + GPU texture cache
     pub loaded_covers: HashMap<u64, Option<CoverArt>>,
     pub pending_cover_loads: HashSet<u64>,
     pub cover_texture: Option<(u64, usize, egui::TextureHandle)>,
 
-    // Internal audio preview player
     pub player: AudioPreviewPlayer,
+    pub scan_error_log: Vec<(PathBuf, String)>,
+
+    pub allow_close: bool,
+    pub pending_close_after_save: bool,
 
     pub worker: WorkerHandle,
     pub worker_status: WorkerStatus,
@@ -208,6 +210,8 @@ impl KrateApp {
             ctx_clone.request_repaint();
         }));
 
+        let initial_msg = settings.locale.strings().ready_hint.to_string();
+
         Self {
             settings,
             tracks: Vec::new(),
@@ -215,6 +219,8 @@ impl KrateApp {
             visible_indices: Vec::new(),
             selected_ids: HashSet::new(),
             selection_anchor_vis_idx: None,
+            scroll_to_vis_idx: None,
+            last_clicked_editable_field: FieldKey::Title,
             filter_query: String::new(),
             filter_focus_requested: false,
             sort_spec: SortSpec::default(),
@@ -229,11 +235,18 @@ impl KrateApp {
             pending_cover_loads: HashSet::new(),
             cover_texture: None,
             player: AudioPreviewPlayer::default(),
+            scan_error_log: Vec::new(),
+            allow_close: false,
+            pending_close_after_save: false,
             worker,
             worker_status: WorkerStatus::default(),
-            status_message: "Kész. Húzz ide egy mappát vagy fájlokat, vagy válaszd a Mappa megnyitása gombot.".to_string(),
+            status_message: initial_msg,
             dialogs: DialogState::default(),
         }
+    }
+
+    pub fn strings(&self) -> &'static Strings {
+        self.settings.locale.strings()
     }
 
     pub fn capture_snapshots(&self, ids: &[u64]) -> Vec<TrackSnapshot> {
@@ -243,7 +256,7 @@ impl KrateApp {
             .collect()
     }
 
-    pub fn push_history(
+    pub fn push_tag_history(
         &mut self,
         label: impl Into<String>,
         before: Vec<TrackSnapshot>,
@@ -258,8 +271,7 @@ impl KrateApp {
         if changed {
             self.history.push(HistoryEntry {
                 label: label.into(),
-                before,
-                after,
+                payload: HistoryPayload::Tags { before, after },
                 coalesce_tag,
             });
         }
@@ -279,18 +291,46 @@ impl KrateApp {
     }
 
     pub fn undo(&mut self) {
+        let s = self.strings();
         if let Some(entry) = self.history.pop_undo() {
             let label = entry.label.clone();
-            self.apply_snapshots(&entry.before);
-            self.status_message = format!("Visszavonva: {label}");
+            match entry.payload {
+                HistoryPayload::Tags { before, .. } => {
+                    self.apply_snapshots(&before);
+                }
+                HistoryPayload::Rename { moves } => {
+                    let jobs: Vec<(u64, PathBuf, PathBuf)> = moves
+                        .into_iter()
+                        .map(|(id, old_p, new_p)| (id, new_p, old_p))
+                        .collect();
+                    self.worker_status.renaming = true;
+                    self.worker.send(WorkerCommand::MoveTracksExact {
+                        jobs,
+                        label: format!("{} {label}", s.undone_prefix),
+                    });
+                }
+            }
+            self.status_message = format!("{} {label}", s.undone_prefix);
         }
     }
 
     pub fn redo(&mut self) {
+        let s = self.strings();
         if let Some(entry) = self.history.pop_redo() {
             let label = entry.label.clone();
-            self.apply_snapshots(&entry.after);
-            self.status_message = format!("Újra végrehajtva: {label}");
+            match entry.payload {
+                HistoryPayload::Tags { after, .. } => {
+                    self.apply_snapshots(&after);
+                }
+                HistoryPayload::Rename { moves } => {
+                    self.worker_status.renaming = true;
+                    self.worker.send(WorkerCommand::MoveTracksExact {
+                        jobs: moves,
+                        label: format!("{} {label}", s.redone_prefix),
+                    });
+                }
+            }
+            self.status_message = format!("{} {label}", s.redone_prefix);
         }
     }
 
@@ -310,7 +350,7 @@ impl KrateApp {
 
     pub fn open_files_dialog(&mut self, append: bool) {
         let mut dlg = rfd::FileDialog::new().add_filter(
-            "Audio fájlok",
+            "Audio",
             &[
                 "mp3", "flac", "ogg", "opus", "m4a", "mp4", "aac", "wav", "aiff", "wma", "wv",
                 "ape",
@@ -340,6 +380,7 @@ impl KrateApp {
     }
 
     pub fn save_dirty_tracks(&mut self, only_selected: bool) {
+        let s = self.strings();
         let to_save: Vec<Track> = self
             .tracks
             .iter()
@@ -348,21 +389,25 @@ impl KrateApp {
             .collect();
 
         if to_save.is_empty() {
-            self.status_message = "Nincs mentésre váró módosított sáv.".to_string();
+            self.status_message = s.no_modified_to_save.to_string();
             return;
         }
 
         self.worker_status.saving = true;
         self.worker_status.save_done = 0;
         self.worker_status.save_total = to_save.len();
-        self.status_message = format!("{} sáv mentése folyamatban...", to_save.len());
+        self.status_message = format!("{} {}", to_save.len(), s.saving_progress_suffix);
         self.worker.send(WorkerCommand::SaveTracks {
             tracks: to_save,
-            use_id3v23: self.settings.use_id3v23,
+            options: SaveOptions {
+                use_id3v23: self.settings.use_id3v23,
+                remove_others: self.settings.remove_legacy_tags,
+            },
         });
     }
 
     pub fn revert_selected(&mut self) {
+        let s = self.strings();
         let dirty_ids: Vec<u64> = self
             .selected_ids
             .iter()
@@ -382,14 +427,15 @@ impl KrateApp {
                 self.tracks[idx].revert_all();
             }
         }
-        self.push_history("Kijelöltek visszaállítása", before, None);
+        self.push_tag_history(s.hist_revert_selected, before, None);
         self.editor_sync_needed = true;
         self.view_dirty = true;
         self.sort_needed = true;
-        self.status_message = format!("{} kijelölt sáv módosítása visszaállítva.", dirty_ids.len());
+        self.status_message = format!("{} {}", dirty_ids.len(), s.reverted_selected_suffix);
     }
 
     pub fn revert_all_dirty(&mut self) {
+        let s = self.strings();
         let dirty_ids: Vec<u64> = self
             .tracks
             .iter()
@@ -405,11 +451,16 @@ impl KrateApp {
                 self.tracks[idx].revert_all();
             }
         }
-        self.push_history("Összes módosítás visszaállítása", before, None);
+        self.push_tag_history(s.hist_revert_all, before, None);
         self.editor_sync_needed = true;
         self.view_dirty = true;
         self.sort_needed = true;
-        self.status_message = format!("Minden ({}) mentetlen módosítás visszaállítva.", dirty_ids.len());
+        self.status_message = format!(
+            "{} {} {}",
+            s.reverted_all_prefix,
+            dirty_ids.len(),
+            s.reverted_all_suffix
+        );
     }
 
     pub fn replace_selected_cover_from_dialog(&mut self) {
@@ -417,14 +468,16 @@ impl KrateApp {
             return;
         }
         if let Some(img_path) = rfd::FileDialog::new()
-            .add_filter("Képfájlok", &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
+            .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
             .pick_file()
         {
+            let s = self.strings();
             match load_cover_from_image_file(&img_path) {
                 Ok(art) => {
                     self.apply_cover_to_selected(Some(art));
                     self.status_message = format!(
-                        "Borító beállítva a kijelölt sávokra ({}).",
+                        "{} ({}).",
+                        s.cover_set_prefix,
                         img_path.file_name().and_then(|n| n.to_str()).unwrap_or("")
                     );
                 }
@@ -436,6 +489,7 @@ impl KrateApp {
     }
 
     pub fn apply_cover_to_selected(&mut self, cover: Option<CoverArt>) {
+        let s = self.strings();
         let ids: Vec<u64> = self.selected_ids.iter().copied().collect();
         if ids.is_empty() {
             return;
@@ -447,17 +501,18 @@ impl KrateApp {
             }
         }
         let label = if cover.is_some() {
-            "Borító cseréje"
+            s.hist_cover_replace
         } else {
-            "Borító törlése"
+            s.hist_cover_remove
         };
-        self.push_history(label, before, None);
+        self.push_tag_history(label, before, None);
         self.cover_texture = None;
         self.editor_sync_needed = true;
         self.view_dirty = true;
     }
 
     pub fn export_selected_cover(&mut self) {
+        let s = self.strings();
         let Some(first_id) = self.selected_ids.iter().next().copied() else {
             return;
         };
@@ -470,7 +525,7 @@ impl KrateApp {
             CoverEdit::Unchanged { .. } => self.loaded_covers.get(&first_id).cloned().flatten(),
         };
         let Some(art) = art else {
-            self.status_message = "Nincs exportálható borítókép.".to_string();
+            self.status_message = s.cover_none_to_export.to_string();
             return;
         };
         let ext = match art.mime_type.as_str() {
@@ -484,16 +539,18 @@ impl KrateApp {
         {
             match std::fs::write(&save_path, art.data.as_ref()) {
                 Ok(()) => {
-                    self.status_message = format!("Borító mentve: {}", save_path.display());
+                    self.status_message =
+                        format!("{} {}", s.cover_saved_prefix, save_path.display());
                 }
                 Err(e) => {
-                    self.status_message = format!("Borító exportálási hiba: {e}");
+                    self.status_message = format!("{} {e}", s.cover_export_err_prefix);
                 }
             }
         }
     }
 
     pub fn preview_selected_internally(&mut self) {
+        let s = self.strings();
         let target = self
             .visible_indices
             .iter()
@@ -514,7 +571,7 @@ impl KrateApp {
                 .play(&track.path, label.clone(), track.properties.duration_secs)
             {
                 Ok(()) => {
-                    self.status_message = format!("Belehallgatás: {label}");
+                    self.status_message = format!("{} {label}", s.previewing_prefix);
                 }
                 Err(err) => {
                     self.status_message = err;
@@ -524,6 +581,7 @@ impl KrateApp {
     }
 
     pub fn open_selected_in_player(&mut self) {
+        let s = self.strings();
         let target = self
             .visible_indices
             .iter()
@@ -532,9 +590,9 @@ impl KrateApp {
 
         if let Some(track) = target {
             if let Err(e) = open::that(&track.path) {
-                self.status_message = format!("Nem sikerült megnyitni a lejátszóban: {e}");
+                self.status_message = format!("{} {e}", s.open_player_err_prefix);
             } else {
-                self.status_message = format!("Megnyitva rendszerlejátszóban: {}", track.file_name);
+                self.status_message = format!("{} {}", s.opened_player_prefix, track.file_name);
             }
         }
     }
@@ -592,16 +650,11 @@ impl KrateApp {
             .map(|(i, _)| i)
             .collect();
 
-        if self.sort_needed && !self.worker_status.scanning {
+        if !self.worker_status.scanning {
             let sort = self.sort_spec;
             let tracks = &self.tracks;
             indices.sort_by(|&a, &b| compare_tracks(&tracks[a], &tracks[b], sort));
             self.sort_needed = false;
-        } else if !self.worker_status.scanning {
-            // Keep existing sort order consistent on filter/edit updates.
-            let sort = self.sort_spec;
-            let tracks = &self.tracks;
-            indices.sort_by(|&a, &b| compare_tracks(&tracks[a], &tracks[b], sort));
         }
 
         self.visible_indices = indices;
@@ -609,22 +662,26 @@ impl KrateApp {
     }
 
     pub fn ensure_selected_covers_loaded(&mut self) {
-        let Some(&first_id) = self.selected_ids.iter().next() else {
-            return;
-        };
-        let Some(&idx) = self.track_index_by_id.get(&first_id) else {
-            return;
-        };
-        let track = &self.tracks[idx];
-        if let CoverEdit::Unchanged { has_cover: true } = track.cover_edit
-            && !self.loaded_covers.contains_key(&first_id)
-            && !self.pending_cover_loads.contains(&first_id)
-        {
-            self.pending_cover_loads.insert(first_id);
-            self.worker.send(WorkerCommand::LoadCover {
-                track_id: first_id,
-                path: track.path.clone(),
-            });
+        let mut queued = 0usize;
+        for &id in self.selected_ids.iter().take(32) {
+            let Some(&idx) = self.track_index_by_id.get(&id) else {
+                continue;
+            };
+            let track = &self.tracks[idx];
+            if let CoverEdit::Unchanged { has_cover: true } = track.cover_edit
+                && !self.loaded_covers.contains_key(&id)
+                && !self.pending_cover_loads.contains(&id)
+            {
+                self.pending_cover_loads.insert(id);
+                self.worker.send(WorkerCommand::LoadCover {
+                    track_id: id,
+                    path: track.path.clone(),
+                });
+                queued += 1;
+                if queued >= 8 {
+                    break;
+                }
+            }
         }
     }
 
@@ -635,7 +692,7 @@ impl KrateApp {
         let mut has_any = false;
         let mut has_none = false;
         let mut sample_art: Option<CoverArt> = None;
-        let mut sample_disk_id: Option<u64> = None;
+        let mut has_unloaded_disk_cover = false;
 
         for &id in &self.selected_ids {
             let Some(&idx) = self.track_index_by_id.get(&id) else {
@@ -649,7 +706,7 @@ impl KrateApp {
                         if prev.data != art.data {
                             return MultiCoverSummary::Mixed;
                         }
-                    } else if sample_disk_id.is_some() {
+                    } else if has_unloaded_disk_cover {
                         return MultiCoverSummary::Mixed;
                     } else {
                         sample_art = Some(art.clone());
@@ -674,10 +731,8 @@ impl KrateApp {
                         } else {
                             sample_art = Some(art.clone());
                         }
-                    } else if sample_disk_id.is_none() {
-                        sample_disk_id = Some(id);
-                    } else if self.selected_ids.len() > 1 {
-                        return MultiCoverSummary::Mixed;
+                    } else {
+                        has_unloaded_disk_cover = true;
                     }
                 }
             }
@@ -686,10 +741,10 @@ impl KrateApp {
         if has_any && has_none {
             return MultiCoverSummary::Mixed;
         }
-        if let Some(art) = sample_art {
-            MultiCoverSummary::SingleLoaded(art)
-        } else if has_any {
+        if has_unloaded_disk_cover {
             MultiCoverSummary::SingleOnDisk
+        } else if let Some(art) = sample_art {
+            MultiCoverSummary::SingleLoaded(art)
         } else {
             MultiCoverSummary::None
         }
@@ -710,12 +765,13 @@ impl KrateApp {
         let Some(edit) = self.inline_edit.take() else {
             return;
         };
+        let s = self.strings();
         let before = self.capture_snapshots(&[edit.track_id]);
         if let Some(&idx) = self.track_index_by_id.get(&edit.track_id) {
             self.tracks[idx].current_tags.set(edit.field, edit.buffer);
         }
-        self.push_history(
-            format!("{} szerkesztése", edit.field.label()),
+        self.push_tag_history(
+            format!("{} {}", s.field_label(edit.field), s.hist_edit_suffix),
             before,
             None,
         );
@@ -724,7 +780,8 @@ impl KrateApp {
         self.sort_needed = true;
     }
 
-    fn process_worker_events(&mut self) {
+    fn process_worker_events(&mut self, ctx: &egui::Context) {
+        let s = self.strings();
         while let Some(ev) = self.worker.try_recv() {
             match ev {
                 WorkerEvent::ScanStarted { total_files, append } => {
@@ -739,13 +796,14 @@ impl KrateApp {
                         self.cover_texture = None;
                         self.history.clear();
                         self.inline_edit = None;
+                        self.scan_error_log.clear();
                         self.editor_sync_needed = true;
                     }
                     self.worker_status.scanning = true;
                     self.worker_status.scan_done = 0;
                     self.worker_status.scan_total = total_files;
                     self.worker_status.scan_errors = 0;
-                    self.status_message = format!("{total_files} hangfájl beolvasása...");
+                    self.status_message = format!("{total_files} {}", s.scan_starting_suffix);
                 }
                 WorkerEvent::ScanBatch {
                     tracks,
@@ -766,7 +824,8 @@ impl KrateApp {
                     }
                     self.worker_status.scan_done = scanned;
                     self.worker_status.scan_total = total;
-                    self.worker_status.scan_errors = errors;
+                    self.worker_status.scan_errors += errors.len();
+                    self.scan_error_log.extend(errors);
                 }
                 WorkerEvent::ScanFinished {
                     total,
@@ -777,15 +836,26 @@ impl KrateApp {
                     self.view_dirty = true;
                     self.sort_needed = true;
                     self.status_message = if cancelled {
-                        format!("Beolvasás megszakítva ({total} fájl betöltve).")
+                        format!(
+                            "{} ({total} {}).",
+                            s.scan_cancelled_fmt_prefix, s.editor_files_word
+                        )
                     } else if errors > 0 {
                         format!(
-                            "Beolvasás kész: {} sáv betöltve, {} hibás fájl.",
+                            "{}: {} {}, {} {}.",
+                            s.scan_done_errors_prefix,
                             self.tracks.len(),
-                            errors
+                            s.status_tracks.to_lowercase(),
+                            errors,
+                            s.status_errors.to_lowercase()
                         )
                     } else {
-                        format!("Beolvasás kész: {} sáv betöltve.", self.tracks.len())
+                        format!(
+                            "{}: {} {}.",
+                            s.scan_done_prefix,
+                            self.tracks.len(),
+                            s.status_tracks.to_lowercase()
+                        )
                     };
                 }
                 WorkerEvent::SaveProgress { done, total } => {
@@ -810,12 +880,23 @@ impl KrateApp {
                     self.editor_sync_needed = true;
                     self.view_dirty = true;
                     self.status_message = if failed == 0 {
-                        format!("{saved} sáv sikeresen mentve.")
+                        format!("{saved} {}", s.save_done_ok_suffix)
                     } else {
-                        format!("{saved} sáv mentve, {failed} sáv mentése sikertelen.")
+                        format!("{saved} {} {failed} failed.", s.save_done_err_mid)
                     };
+                    if self.pending_close_after_save {
+                        self.pending_close_after_save = false;
+                        if failed == 0 {
+                            self.allow_close = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
                 }
-                WorkerEvent::TrackRenamed { track_id, new_path } => {
+                WorkerEvent::TrackRenamed {
+                    track_id,
+                    old_path: _,
+                    new_path,
+                } => {
                     if let Some(&idx) = self.track_index_by_id.get(&track_id) {
                         self.tracks[idx].update_path(new_path);
                         self.tracks[idx].last_error = None;
@@ -828,14 +909,27 @@ impl KrateApp {
                         self.tracks[idx].last_error = Some(error);
                     }
                 }
-                WorkerEvent::RenameFinished { renamed, failed } => {
+                WorkerEvent::RenameFinished {
+                    renamed,
+                    failed,
+                    moves,
+                    record_history,
+                    label,
+                } => {
                     self.worker_status.renaming = false;
+                    if record_history && !moves.is_empty() {
+                        self.history.push(HistoryEntry {
+                            label,
+                            payload: HistoryPayload::Rename { moves },
+                            coalesce_tag: None,
+                        });
+                    }
                     self.view_dirty = true;
                     self.sort_needed = true;
                     self.status_message = if failed == 0 {
-                        format!("{renamed} fájl sikeresen átnevezve.")
+                        format!("{renamed} {}", s.rename_done_ok_suffix)
                     } else {
-                        format!("{renamed} átnevezve, {failed} átnevezés sikertelen.")
+                        format!("{renamed} {} {failed} failed.", s.rename_done_err_mid)
                     };
                 }
                 WorkerEvent::CoverLoaded { track_id, cover } => {
@@ -913,9 +1007,13 @@ impl KrateApp {
         if ctrl_y {
             self.redo();
         }
-        if f2_key && self.inline_edit.is_none() && let Some(first) = self.selected_tracks_in_display_order().first() {
+        if f2_key
+            && self.inline_edit.is_none()
+            && let Some(first) = self.selected_tracks_in_display_order().first()
+        {
             let id = first.id;
-            self.start_inline_edit(id, FieldKey::Title);
+            let field = self.last_clicked_editable_field;
+            self.start_inline_edit(id, field);
         }
         if ctrl_a {
             self.selected_ids.clear();
@@ -927,6 +1025,14 @@ impl KrateApp {
         if !dropped.is_empty() {
             let append = ctx.input(|i| i.modifiers.shift);
             self.scan_paths(dropped, append);
+        }
+    }
+
+    fn handle_close_guard(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && !self.allow_close && self.dirty_count() > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.dialogs.active = ActiveDialog::ConfirmClose;
         }
     }
 }
@@ -941,7 +1047,8 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         style.visuals.selection.bg_fill = egui::Color32::from_rgb(46, 98, 158);
-        style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(100, 165, 235));
+        style.visuals.selection.stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(100, 165, 235));
         style.spacing.item_spacing = egui::vec2(6.0, 5.0);
         style.spacing.button_padding = egui::vec2(7.0, 3.5);
     });
@@ -959,7 +1066,8 @@ impl eframe::App for KrateApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.process_worker_events();
+        self.handle_close_guard(&ctx);
+        self.process_worker_events(&ctx);
         self.handle_shortcuts_and_dnd(&ctx);
 
         if self.view_dirty {
@@ -975,6 +1083,7 @@ impl eframe::App for KrateApp {
 
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
+            let s = self.strings();
             let screen_rect = ctx.content_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
@@ -988,7 +1097,7 @@ impl eframe::App for KrateApp {
             painter.text(
                 screen_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Engedd el a mappát vagy audio fájlokat a betöltéshez\n(Shift: hozzáadás a jelenlegi listához)",
+                s.dnd_overlay,
                 egui::FontId::proportional(18.0),
                 egui::Color32::WHITE,
             );

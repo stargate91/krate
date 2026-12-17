@@ -112,10 +112,10 @@ pub enum CaseMode {
 impl CaseMode {
     pub fn label(self) -> &'static str {
         match self {
-            CaseMode::TitleCase => "Title Case (Minden Szó Nagybetűvel)",
-            CaseMode::Upper => "NAGYBETŰS (UPPERCASE)",
-            CaseMode::Lower => "kisbetűs (lowercase)",
-            CaseMode::SentenceCase => "Mondatkezdő nagybetű (Sentence case)",
+            CaseMode::TitleCase => "Title Case (Every Word Capitalized)",
+            CaseMode::Upper => "UPPERCASE",
+            CaseMode::Lower => "lowercase",
+            CaseMode::SentenceCase => "Sentence case",
         }
     }
 }
@@ -143,7 +143,7 @@ impl FieldTarget {
 
     pub fn label(self) -> &'static str {
         match self {
-            FieldTarget::AllTextFields => "Összes szöveges mező",
+            FieldTarget::AllTextFields => "All Text Fields",
             FieldTarget::Single(k) => k.label(),
         }
     }
@@ -313,12 +313,12 @@ pub fn preview_batch_action(
             case_insensitive,
         } => {
             if pattern.is_empty() {
-                return Err("A regex minta nem lehet üres.".to_string());
+                return Err("Regex pattern cannot be empty.".to_string());
             }
             let re = RegexBuilder::new(pattern)
                 .case_insensitive(*case_insensitive)
                 .build()
-                .map_err(|e| format!("Érvénytelen regex: {e}"))?;
+                .map_err(|e| format!("Invalid regex: {e}"))?;
 
             for t in tracks {
                 for key in target.fields() {
@@ -394,16 +394,16 @@ impl BatchAction {
     pub fn describe(&self) -> String {
         match self {
             BatchAction::ChangeCase { target, mode } => {
-                format!("Kis/nagybetű ({}): {}", target.label(), mode.label())
+                format!("Case ({}): {}", target.label(), mode.label())
             }
             BatchAction::TrimWhitespace {
                 target,
                 collapse_inner,
             } => {
                 if *collapse_inner {
-                    format!("Szóközök vágása + összevonása ({})", target.label())
+                    format!("Trim & collapse spaces ({})", target.label())
                 } else {
-                    format!("Szélső szóközök vágása ({})", target.label())
+                    format!("Trim spaces ({})", target.label())
                 }
             }
             BatchAction::RegexReplace {
@@ -411,10 +411,10 @@ impl BatchAction {
                 pattern,
                 replacement,
                 ..
-            } => format!("Regex ({}): /{pattern}/ → \"{replacement}\"", target.label()),
+            } => format!("Regex ({}): /{pattern}/ -> \"{replacement}\"", target.label()),
             BatchAction::FormatField {
                 target, template, ..
-            } => format!("Formázás ({}): {template}", target.label()),
+            } => format!("Format ({}): {template}", target.label()),
         }
     }
 }
@@ -422,7 +422,7 @@ impl BatchAction {
 pub fn default_action_groups() -> Vec<ActionGroup> {
     vec![
         ActionGroup {
-            name: "Alap nagytakarítás (Szóközök + Title Case + Album előadó)".to_string(),
+            name: "Standard Cleanup (Trim + Title Case + Album Artist)".to_string(),
             actions: vec![
                 BatchAction::TrimWhitespace {
                     target: FieldTarget::AllTextFields,
@@ -440,7 +440,7 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
             ],
         },
         ActionGroup {
-            name: "Featuring eltávolítása a címből".to_string(),
+            name: "Strip Featuring from Title".to_string(),
             actions: vec![
                 BatchAction::RegexReplace {
                     target: FieldTarget::Single(FieldKey::Title),
