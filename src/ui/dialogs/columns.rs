@@ -2,6 +2,7 @@ use eframe::egui;
 
 use crate::core::settings::ColumnDef;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 #[derive(Default)]
@@ -37,7 +38,7 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 ui.strong("Num");
             });
 
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            krate_scroll_vertical(ui, "columns_list_scroll", Some(300.0), |ui| {
                 for idx in 0..len {
                     let col = &mut app.settings.column_defs[idx];
                     let is_dirty_col = col.builtin_id == Some(crate::core::settings::ColumnId::Dirty);

@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod editor;
 pub mod events;
 pub mod icons;
+pub mod scrollbar;
 pub mod shortcuts;
 pub mod status;
 pub mod table;
@@ -339,11 +340,13 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
         apply_midnight_dark_visuals(&mut style.visuals);
         style.spacing.item_spacing = egui::vec2(6.0, 5.0);
         style.spacing.button_padding = egui::vec2(7.0, 3.5);
+        scrollbar::configure_krate_scroll_style(&mut style.spacing.scroll);
     });
     ctx.style_mut_of(egui::Theme::Light, |style| {
         style.visuals.selection.bg_fill = egui::Color32::from_rgb(56, 118, 194);
         style.spacing.item_spacing = egui::vec2(6.0, 5.0);
         style.spacing.button_padding = egui::vec2(7.0, 3.5);
+        scrollbar::configure_krate_scroll_style(&mut style.spacing.scroll);
     });
 }
 

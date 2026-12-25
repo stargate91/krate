@@ -6,6 +6,7 @@ use eframe::egui;
 use crate::core::settings::{FieldSize, TagInputKind};
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 use cover_section::render_cover_section;
 use state::{
@@ -31,7 +32,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         .min_size(240.0)
         .max_size(480.0)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            krate_scroll_vertical(ui, "editor_panel_scroll", None, |ui| {
                 ui.add_space(4.0);
                 // Directory switcher + Subdirectories toggle
                 ui.horizontal(|ui| {
@@ -313,14 +314,19 @@ fn render_panel_field(
                         let hist_vals = collect_field_history_values(app, &key);
                         if !hist_vals.is_empty() {
                             ui.separator();
-                            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                                for hv in hist_vals {
-                                    if ui.button(&hv).clicked() {
-                                        history_picked = Some(hv);
-                                        ui.close();
+                            krate_scroll_vertical(
+                                ui,
+                                ("editor_field_hist", key.as_str()),
+                                Some(200.0),
+                                |ui| {
+                                    for hv in hist_vals {
+                                        if ui.button(&hv).clicked() {
+                                            history_picked = Some(hv);
+                                            ui.close();
+                                        }
                                     }
-                                }
-                            });
+                                },
+                            );
                         }
                     })
                     .response

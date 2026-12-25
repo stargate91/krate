@@ -10,6 +10,7 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, BatchAction, preview_batch_action};
 use crate::core::i18n::Strings;
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use action_editor::{PatternFieldCtx, render_batch_action_editor};
@@ -282,7 +283,7 @@ fn render_single_action_preview_and_run(
     match preview_res {
         Ok(changes) => {
             ui.label(format!("Live preview ({} field changes):", changes.len()));
-            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+            krate_scroll_vertical(ui, "batch_preview_scroll", Some(200.0), |ui| {
                 egui::Grid::new("batch_preview_grid")
                     .striped(true)
                     .num_columns(4)

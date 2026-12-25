@@ -4,6 +4,7 @@ use eframe::egui;
 
 use crate::core::numbering::{NumberingOptions, apply_track_numbering, preview_track_numbering};
 use crate::ui::dialogs::format_string_field;
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
@@ -88,7 +89,7 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             };
             ui.label(format!("Live preview ({} tracks):", previews.len()));
 
-            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            krate_scroll_vertical(ui, "numbering_preview_scroll", Some(240.0), |ui| {
                 egui::Grid::new("numbering_preview_grid")
                     .striped(true)
                     .num_columns(5)

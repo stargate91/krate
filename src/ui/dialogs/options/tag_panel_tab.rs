@@ -5,6 +5,7 @@ use crate::core::settings::{
 };
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 fn render_kind_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -62,10 +63,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut swap_action: Option<(usize, usize)> = None;
     let mut remove_idx: Option<usize> = None;
 
-    egui::ScrollArea::vertical()
-        .id_salt("tag_panel_fields_scroll")
-        .max_height(240.0)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, "tag_panel_fields_scroll", Some(240.0), |ui| {
             for idx in 0..len {
                 let f = &mut app.settings.tag_panel_fields[idx];
                 ui.horizontal(|ui| {

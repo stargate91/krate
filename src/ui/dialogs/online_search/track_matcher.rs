@@ -6,6 +6,7 @@ use crate::core::online_match::{auto_align_by_duration, auto_align_by_title};
 use crate::core::workspace::WorkspaceState;
 use crate::ui::cover_preview::load_cover_texture_from_bytes;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 use super::OnlineSearchDialogState;
 
@@ -211,10 +212,7 @@ pub(super) fn render_release_detail_and_matcher(
     let mut insert_gap_at: Option<usize> = None;
     let mut remove_gap_at: Option<usize> = None;
 
-    egui::ScrollArea::vertical()
-        .id_salt("mb_tracks_scroll")
-        .max_height(190.0)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, "mb_tracks_scroll", Some(190.0), |ui| {
             for pos in 0..local_len {
                 let local_opt = online.local_track_ids[pos];
                 let local_track = local_opt.and_then(|local_id| ws.track_by_id(local_id));

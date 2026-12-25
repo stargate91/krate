@@ -12,6 +12,7 @@ use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
 use crate::ui::cover_preview::show_cover_lightbox_window;
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -226,10 +227,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
             ui.columns(2, |cols| {
                 cols[0].strong(s.lbl_mb_results);
-                egui::ScrollArea::vertical()
-                    .id_salt("mb_results_scroll")
-                    .max_height(300.0)
-                    .show(&mut cols[0], |ui| {
+                krate_scroll_vertical(&mut cols[0], "mb_results_scroll", Some(300.0), |ui| {
                         let mut fetch_id: Option<String> = None;
                         for rel in &app.dialogs.online.results {
                             let selected = app

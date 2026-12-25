@@ -7,6 +7,7 @@ use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
 use crate::ui::dialogs::common_extended_field_suggestions;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use cover_panel::render_extended_cover_panel;
@@ -140,10 +141,7 @@ fn render_fields_tab(
     let mut to_remove: Option<String> = None;
     let mut to_dup: Option<String> = None;
 
-    egui::ScrollArea::vertical()
-        .id_salt("extended_fields_scroll")
-        .max_height(300.0)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, "extended_fields_scroll", Some(300.0), |ui| {
             egui::Grid::new("extended_fields_grid")
                 .striped(true)
                 .num_columns(3)

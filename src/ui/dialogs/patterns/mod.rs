@@ -10,6 +10,7 @@ use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
 use crate::core::pattern::RenamePreview;
 use crate::ui::KrateApp;
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::worker::WorkerCommand;
 
 pub(super) type TagUpdate = (String, String, String);
@@ -26,9 +27,7 @@ pub(super) fn render_rename_preview_grid(
     max_height: f32,
     previews: &[RenamePreview],
 ) {
-    egui::ScrollArea::vertical()
-        .max_height(max_height)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, (id_salt, "rename_scroll"), Some(max_height), |ui| {
             egui::Grid::new(id_salt)
                 .striped(true)
                 .num_columns(2)
@@ -100,9 +99,7 @@ pub(super) fn render_extracted_tag_preview_grid<'a>(
     rows: impl Iterator<Item = (&'a str, bool, &'a [TagUpdate])>,
     resolve_field_label: bool,
 ) {
-    egui::ScrollArea::vertical()
-        .max_height(max_height)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, (id_salt, "f2t_scroll"), Some(max_height), |ui| {
             egui::Grid::new(id_salt)
                 .striped(true)
                 .num_columns(2)

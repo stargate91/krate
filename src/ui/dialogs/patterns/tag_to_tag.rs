@@ -3,6 +3,7 @@ use eframe::egui;
 use crate::core::model::FieldKey;
 use crate::core::pattern::{preview_tag_to_filename_with_rules, preview_tag_to_tag};
 use crate::ui::dialogs::{common_extended_field_suggestions, format_string_field};
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::dispatch_rename_jobs;
@@ -87,7 +88,7 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             };
             let changed_rows = rows.iter().filter(|r| r.changed).count();
 
-            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            krate_scroll_vertical(ui, "t2t_preview_scroll", Some(240.0), |ui| {
                 egui::Grid::new("t2t_preview_grid")
                     .striped(true)
                     .num_columns(3)

@@ -7,6 +7,7 @@ use crate::core::platform::paste_cover_from_clipboard;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 #[derive(Default)]
@@ -53,10 +54,7 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             let mut remove_idx: Option<usize> = None;
             let mut export_idx: Option<usize> = None;
 
-            egui::ScrollArea::vertical()
-                .id_salt("manage_covers_scroll")
-                .max_height(320.0)
-                .show(ui, |ui| {
+            krate_scroll_vertical(ui, "manage_covers_scroll", Some(320.0), |ui| {
                     if len == 0 {
                         ui.label("No covers in list.");
                     }

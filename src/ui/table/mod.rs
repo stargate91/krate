@@ -8,6 +8,7 @@ use egui_extras::{Column, TableBuilder};
 use crate::core::settings::ColumnId;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, icon_button};
+use crate::ui::scrollbar::KrateTableScrollCtx;
 
 use cells::render_dynamic_cell;
 use context_menu::{RowContextAction, handle_row_context_action, render_row_context_menu};
@@ -113,31 +114,6 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
         }
 
-        let mut table = TableBuilder::new(ui)
-            .id_salt("tracks_table")
-            .striped(app.settings.show_grid_lines)
-            .resizable(true)
-            .sense(egui::Sense::click())
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
-
-        if let Some(scroll_row) = app.ws.scroll_to_vis_idx.take() {
-            table = table.scroll_to_row(scroll_row, None);
-        }
-
-        let col_count = visible_cols.len();
-        for (idx, vc) in visible_cols.iter().enumerate() {
-            let col_def = &app.settings.column_defs[vc.col_i];
-            let is_last = idx + 1 == col_count;
-            let col = if col_def.builtin_id == Some(ColumnId::Dirty) {
-                Column::exact(col_def.width).clip(true)
-            } else if is_last {
-                Column::remainder().at_least(60.0).clip(true)
-            } else {
-                Column::initial(col_def.width).at_least(40.0).clip(true)
-            };
-            table = table.column(col);
-        }
-
         let dirty_color = egui::Color32::from_rgb(235, 165, 50);
         let error_color = egui::Color32::from_rgb(225, 80, 80);
 
@@ -146,9 +122,45 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let column_defs = &app.settings.column_defs;
         let external_tools = &app.settings.external_tools;
         let was_pressed_on_down = app.row_pressed_on_down;
+        let col_count = visible_cols.len();
+        let scroll_to_row = app.ws.scroll_to_vis_idx.take();
+        let table_scroll_ctx = KrateTableScrollCtx::prepare(ui, "tracks_table_krate_scroll");
 
-        table
-            .header(24.0, |mut header| {
+        let scroll_out = ui
+            .scope_builder(
+                egui::UiBuilder::new().max_rect(table_scroll_ctx.max_table_rect),
+                |ui| {
+                    let mut table = TableBuilder::new(ui)
+                        .id_salt("tracks_table")
+                        .striped(app.settings.show_grid_lines)
+                        .resizable(true)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .sense(egui::Sense::click())
+                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+
+                    if let Some(scroll_row) = scroll_to_row {
+                        table = table.scroll_to_row(scroll_row, None);
+                    } else if let Some(offset_y) = table_scroll_ctx.pending_offset_y {
+                        table = table.vertical_scroll_offset(offset_y);
+                    }
+
+                    for (idx, vc) in visible_cols.iter().enumerate() {
+                        let col_def = &column_defs[vc.col_i];
+                        let is_last = idx + 1 == col_count;
+                        let col = if col_def.builtin_id == Some(ColumnId::Dirty) {
+                            Column::exact(col_def.width).clip(true)
+                        } else if is_last {
+                            Column::remainder().at_least(60.0).clip(true)
+                        } else {
+                            Column::initial(col_def.width).at_least(40.0).clip(true)
+                        };
+                        table = table.column(col);
+                    }
+
+                    table
+                        .header(24.0, |mut header| {
                 for (c_idx, vc) in visible_cols.iter().enumerate() {
                     let col_i = vc.col_i;
                     let col_def = &column_defs[col_i];
@@ -282,8 +294,13 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                             &mut context_action,
                         );
                     });
-                });
-            });
+                })
+            })
+                },
+            )
+            .inner;
+
+        table_scroll_ctx.finish(ui, &scroll_out);
 
         app.inline_edit = inline_edit;
 

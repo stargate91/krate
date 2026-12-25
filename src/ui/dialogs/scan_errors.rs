@@ -1,5 +1,6 @@
 use eframe::egui;
 
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub fn show_scan_errors_dialog(app: &mut KrateApp, ctx: &egui::Context) {
@@ -16,7 +17,7 @@ pub fn show_scan_errors_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 s.lbl_scan_err_suffix
             ));
             ui.separator();
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            krate_scroll_vertical(ui, "scan_errors_scroll", Some(300.0), |ui| {
                 egui::Grid::new("scan_errors_grid")
                     .striped(true)
                     .num_columns(2)

@@ -4,6 +4,7 @@ use crate::core::actions::{ActionGroup, default_action_groups, preview_action_gr
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 use super::action_editor::{PatternFieldCtx, render_batch_action_editor};
 use super::registry::{QuickActionChoice, default_action_for_choice};
@@ -42,10 +43,7 @@ fn render_groups_list_column(
     let groups_len = app.settings.action_groups.len();
 
     ui.strong(s.grp_saved_chains);
-    egui::ScrollArea::vertical()
-        .id_salt("action_groups_list")
-        .max_height(210.0)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, "action_groups_list", Some(210.0), |ui| {
             for (idx, grp) in app.settings.action_groups.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut grp.enabled, "");
@@ -340,10 +338,7 @@ fn render_group_preview_panel(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui
                 "Group '{grp_name}' preview ({} net field changes):",
                 changes.len()
             ));
-            egui::ScrollArea::vertical()
-                .id_salt("group_preview_scroll")
-                .max_height(140.0)
-                .show(ui, |ui| {
+            krate_scroll_vertical(ui, "group_preview_scroll", Some(140.0), |ui| {
                     egui::Grid::new("group_preview_grid")
                         .striped(true)
                         .num_columns(4)

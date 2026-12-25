@@ -9,6 +9,7 @@ use crate::core::export::{
 };
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 pub(super) fn show_metadata_tab(
     app: &mut KrateApp,
@@ -78,10 +79,7 @@ pub(super) fn show_metadata_tab(
 
     ui.separator();
     ui.label(s.lbl_preview_output);
-    egui::ScrollArea::vertical()
-        .id_salt("export_preview_scroll")
-        .max_height(220.0)
-        .show(ui, |ui| {
+    krate_scroll_vertical(ui, "export_preview_scroll", Some(220.0), |ui| {
             let mut preview_ro = preview_head;
             ui.add(
                 egui::TextEdit::multiline(&mut preview_ro)
