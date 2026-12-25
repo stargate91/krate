@@ -22,6 +22,8 @@ pub mod model;
 pub mod musicbrainz;
 pub mod numbering;
 pub mod online_dispatch;
+pub mod online_http;
+pub mod online_match;
 pub mod online_types;
 pub mod pattern;
 pub mod platform;

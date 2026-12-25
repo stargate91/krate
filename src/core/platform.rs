@@ -155,27 +155,44 @@ pub fn detect_portable_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-pub fn default_library_db_path() -> std::path::PathBuf {
+fn resolve_app_base_dir(
+    #[cfg_attr(windows, allow(unused_variables))] xdg_env: &str,
+    #[cfg_attr(windows, allow(unused_variables))] unix_home_parts: &[&str],
+) -> Option<std::path::PathBuf> {
     if let Some(portable) = detect_portable_dir() {
-        return portable.join("krate_data").join("library.db");
+        return Some(portable.join("krate_data"));
     }
     #[cfg(windows)]
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return std::path::PathBuf::from(appdata).join("krate").join("library.db");
+        return Some(std::path::PathBuf::from(appdata).join("krate"));
     }
     #[cfg(not(windows))]
     {
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-            return std::path::PathBuf::from(xdg).join("krate").join("library.db");
+        if let Some(xdg) = std::env::var_os(xdg_env) {
+            return Some(std::path::PathBuf::from(xdg).join("krate"));
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return std::path::PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("krate")
-                .join("library.db");
+            let mut path = std::path::PathBuf::from(home);
+            for part in unix_home_parts {
+                path.push(part);
+            }
+            return Some(path.join("krate"));
         }
     }
-    std::path::PathBuf::from("krate_library.db")
+    None
+}
+
+/// Resolves a configuration subdirectory (portable `krate_data/<subdir>` or OS config dir).
+pub fn app_config_dir(subdir: &str) -> std::path::PathBuf {
+    resolve_app_base_dir("XDG_CONFIG_HOME", &[".config"])
+        .map(|base| base.join(subdir))
+        .unwrap_or_else(|| std::path::PathBuf::from(subdir))
+}
+
+/// Resolves the library database file path (portable `krate_data/library.db` or OS data dir).
+pub fn default_library_db_path() -> std::path::PathBuf {
+    resolve_app_base_dir("XDG_DATA_HOME", &[".local", "share"])
+        .map(|base| base.join("library.db"))
+        .unwrap_or_else(|| std::path::PathBuf::from("krate_library.db"))
 }
 

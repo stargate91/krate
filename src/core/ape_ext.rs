@@ -44,15 +44,7 @@ struct EnvelopeSlices {
 }
 
 fn locate_envelope(bytes: &[u8]) -> EnvelopeSlices {
-    let mut id3v2_len = 0usize;
-    if bytes.len() >= 10 && &bytes[0..3] == b"ID3" {
-        let sz = ((bytes[6] as usize & 0x7f) << 21)
-            | ((bytes[7] as usize & 0x7f) << 14)
-            | ((bytes[8] as usize & 0x7f) << 7)
-            | (bytes[9] as usize & 0x7f);
-        let footer = if (bytes[5] & 0x10) != 0 { 10 } else { 0 };
-        id3v2_len = (10 + sz + footer).min(bytes.len());
-    }
+    let id3v2_len = crate::core::io::id3v2_header_len(bytes);
 
     let mut end = bytes.len();
     let has_id3v1 = end >= id3v2_len + 128 && &bytes[end - 128..end - 125] == b"TAG";

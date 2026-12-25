@@ -2,10 +2,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::core::model::CoverArt;
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
-};
+use crate::core::model::{CoverArt, CoverKind};
+use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 use crate::core::websources::{
     builtin_web_sources, json_extract_string, parse_websource_search_json,
 };
@@ -253,26 +252,14 @@ pub fn fetch_itunes_release_with_options(
     match parse_itunes_release_json(id, &body, opts) {
         Ok((detail, cover_url_opt)) => {
             let cover = if fetch_cover && let Some(cu) = cover_url_opt {
-                Some(
-                    agent
-                        .get(&cu)
-                        .header("User-Agent", "Krate/0.1.0")
-                        .call()
-                        .map_err(|e| format!("Cover download failed: {e}"))
-                        .and_then(|r| {
-                            r.into_body()
-                                .read_to_vec()
-                                .map_err(|e| format!("Cover read error: {e}"))
-                        })
-                        .map(|bytes| {
-                            let mime = match image::guess_format(&bytes) {
-                                Ok(image::ImageFormat::Png) => "image/png",
-                                Ok(image::ImageFormat::WebP) => "image/webp",
-                                _ => "image/jpeg",
-                            };
-                            CoverArt::from_bytes(mime, bytes)
-                        }),
-                )
+                Some(fetch_cover_from_url(
+                    &agent,
+                    &cu,
+                    "Krate/0.1.0",
+                    CoverKind::Front,
+                    "Cover download failed",
+                    "Cover read error",
+                ))
             } else {
                 None
             };

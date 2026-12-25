@@ -1,0 +1,147 @@
+use eframe::egui;
+
+use crate::core::i18n::Strings;
+use crate::core::model::{FieldKey, Track};
+use crate::core::pattern::format_track_template;
+use crate::core::settings::{ColumnDef, ColumnId};
+use crate::ui::icons::{IconKind, draw_inline_icon};
+
+pub(super) fn render_dynamic_cell(
+    ui: &mut egui::Ui,
+    s: &Strings,
+    track: &Track,
+    vis_idx: usize,
+    row_count: usize,
+    col_def: &ColumnDef,
+    (dirty_color, error_color): (egui::Color32, egui::Color32),
+) {
+    if let Some(builtin_id) = col_def.builtin_id {
+        let def_pat = ColumnDef::from_builtin(builtin_id, true, col_def.width).value_pattern;
+        if col_def.value_pattern == def_pat {
+            render_cell(ui, s, track, builtin_id, dirty_color, error_color);
+            return;
+        }
+    }
+
+    let text = format_track_template(track, vis_idx + 1, row_count, &col_def.value_pattern, false);
+    let dirty = col_def.edit_field.as_deref().is_some_and(|ef| {
+        !ef.trim().is_empty() && track.current_tags.get_any(ef) != track.original_tags.get_any(ef)
+    });
+    let mut rt = egui::RichText::new(text);
+    if col_def.numeric_sort {
+        rt = rt.monospace();
+    }
+    if dirty {
+        if let Some(ef) = col_def.edit_field.as_deref() {
+            let orig = track.original_tags.get_any(ef);
+            ui.label(rt.color(dirty_color))
+                .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+        } else {
+            ui.label(rt.color(dirty_color));
+        }
+    } else {
+        ui.label(rt);
+    }
+}
+
+fn render_cell(
+    ui: &mut egui::Ui,
+    s: &Strings,
+    track: &Track,
+    col_id: ColumnId,
+    dirty_color: egui::Color32,
+    error_color: egui::Color32,
+) {
+    match col_id {
+        ColumnId::Dirty => {
+            if let Some(err) = &track.last_error {
+                draw_inline_icon(ui, IconKind::Warning, 13.0, error_color).on_hover_text(err);
+            } else if track.is_dirty() {
+                let mut lines: Vec<String> = track
+                    .diffs()
+                    .into_iter()
+                    .map(|d| {
+                        format!(
+                            "{}: \"{}\" -> \"{}\"",
+                            s.field_label(d.field),
+                            d.old_value,
+                            d.new_value
+                        )
+                    })
+                    .collect();
+                for (name, old_val, new_val) in track.extra_diffs() {
+                    lines.push(format!("{name}: \"{old_val}\" -> \"{new_val}\""));
+                }
+                if track.cover_edit.is_dirty() {
+                    lines.push(s.table_diff_cover.to_string());
+                }
+                let tip = if lines.is_empty() {
+                    s.table_diff_generic.to_string()
+                } else {
+                    format!("{}\n{}", s.table_diff_modified_hdr, lines.join("\n"))
+                };
+                draw_inline_icon(ui, IconKind::DirtyDot, 11.0, dirty_color).on_hover_text(tip);
+            }
+        }
+        ColumnId::FileName => {
+            ui.label(&track.file_name)
+                .on_hover_text(track.path.display().to_string());
+        }
+        ColumnId::Title => render_tag_cell(ui, s, track, FieldKey::Title, dirty_color, false),
+        ColumnId::Artist => render_tag_cell(ui, s, track, FieldKey::Artist, dirty_color, false),
+        ColumnId::Album => render_tag_cell(ui, s, track, FieldKey::Album, dirty_color, false),
+        ColumnId::AlbumArtist => {
+            render_tag_cell(ui, s, track, FieldKey::AlbumArtist, dirty_color, false)
+        }
+        ColumnId::Composer => render_tag_cell(ui, s, track, FieldKey::Composer, dirty_color, false),
+        ColumnId::Year => render_tag_cell(ui, s, track, FieldKey::Year, dirty_color, true),
+        ColumnId::Track => {
+            let text = track.current_tags.formatted_track();
+            let dirty = track.is_field_dirty(FieldKey::Track)
+                || track.is_field_dirty(FieldKey::TrackTotal);
+            if dirty {
+                let orig = track.original_tags.formatted_track();
+                ui.label(egui::RichText::new(text).monospace().color(dirty_color))
+                    .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+            } else {
+                ui.label(egui::RichText::new(text).monospace());
+            }
+        }
+        ColumnId::Genre => render_tag_cell(ui, s, track, FieldKey::Genre, dirty_color, false),
+        ColumnId::Duration => {
+            ui.label(egui::RichText::new(track.properties.formatted_duration()).monospace());
+        }
+        ColumnId::Bitrate => {
+            ui.label(egui::RichText::new(track.properties.formatted_bitrate()).monospace());
+        }
+        ColumnId::Format => {
+            ui.label(&track.properties.format_name);
+        }
+        ColumnId::TagTypes => {
+            ui.label(egui::RichText::new(&track.tag_summary).small());
+        }
+    }
+}
+
+fn render_tag_cell(
+    ui: &mut egui::Ui,
+    s: &Strings,
+    track: &Track,
+    key: FieldKey,
+    dirty_color: egui::Color32,
+    monospace: bool,
+) {
+    let val = track.current_tags.get(key);
+    let mut rt = egui::RichText::new(val);
+    if monospace {
+        rt = rt.monospace();
+    }
+    if track.is_field_dirty(key) {
+        let orig = track.original_tags.get(key);
+        ui.label(rt.color(dirty_color))
+            .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+    } else {
+        ui.label(rt);
+    }
+}
+

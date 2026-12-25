@@ -360,13 +360,7 @@ pub fn export_script_presets() -> &'static [(&'static str, &'static str)] {
 
 
 pub fn default_export_configs_dir() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        PathBuf::from(appdata).join("krate").join("export")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".config").join("krate").join("export")
-    } else {
-        PathBuf::from("export")
-    }
+    crate::core::platform::app_config_dir("export")
 }
 
 pub fn load_export_templates(dir_override: Option<&Path>) -> Vec<(String, String)> {

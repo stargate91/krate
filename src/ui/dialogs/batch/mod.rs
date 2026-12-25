@@ -1,6 +1,7 @@
 mod action_editor;
 mod cover_tab;
 mod groups_tab;
+mod registry;
 
 use std::collections::HashSet;
 
@@ -19,7 +20,8 @@ use crate::worker::WorkerCommand;
 
 use action_editor::{PatternFieldCtx, render_batch_action_editor};
 use cover_tab::show_cover_actions_tab;
-use groups_tab::{QuickActionChoice, show_action_groups_tab};
+use groups_tab::show_action_groups_tab;
+use registry::QuickActionChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchTab {

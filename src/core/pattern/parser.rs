@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
-use super::eval::{RenamePreview, TemplateContext, eval_template_ctx, sanitize_segment_with_rules};
+use super::eval::{TemplateContext, eval_template_ctx};
+use super::rename::{RenamePreview, sanitize_segment_with_rules};
 use crate::core::model::{FieldKey, Track};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,78 @@ fn token_to_capture_kind(token: &str) -> Option<CaptureKind> {
     }
 }
 
+fn segment_capture_group(dir_depth: usize, remaining: &str) -> &'static str {
+    let is_segment_end = remaining.is_empty() || remaining.starts_with('/');
+    if dir_depth > 0 && is_segment_end {
+        "([^/]+)"
+    } else if dir_depth > 0 {
+        "([^/]+?)"
+    } else if remaining.is_empty() {
+        "(.+)"
+    } else {
+        "(.+?)"
+    }
+}
+
+struct CompiledPattern<T> {
+    regex: Regex,
+    captures: Vec<T>,
+    dir_depth: usize,
+}
+
+/// Compiles a `%token%` pattern into an anchored regex and capture descriptors.
+fn compile_pattern_regex<T>(
+    pattern: &str,
+    path_mode: bool,
+    empty_captures_msg: &str,
+    mut match_token: impl FnMut(&str, usize) -> Option<(T, &'static str, usize)>,
+) -> Result<CompiledPattern<T>, String> {
+    let trimmed_raw = pattern.trim();
+    let normalized;
+    let trimmed = if path_mode {
+        normalized = trimmed_raw.replace('\\', "/");
+        normalized.as_str()
+    } else {
+        trimmed_raw
+    };
+    if trimmed.is_empty() {
+        return Err("Pattern cannot be empty.".to_string());
+    }
+    let dir_depth = if path_mode {
+        trimmed.matches('/').count()
+    } else {
+        0
+    };
+    let mut regex_src = String::from("^");
+    let mut captures = Vec::new();
+    let mut rest = trimmed;
+
+    while let Some(start) = rest.find('%') {
+        regex_src.push_str(&regex::escape(&rest[..start]));
+        let after = &rest[start..];
+        if let Some((kind, group, consumed)) = match_token(after, dir_depth) {
+            regex_src.push_str(group);
+            captures.push(kind);
+            rest = &after[consumed..];
+            continue;
+        }
+        regex_src.push_str(&regex::escape("%"));
+        rest = &after[1..];
+    }
+    regex_src.push_str(&regex::escape(rest));
+    regex_src.push('$');
+
+    if captures.is_empty() {
+        return Err(empty_captures_msg.to_string());
+    }
+    let regex = Regex::new(&regex_src).map_err(|e| format!("Pattern compile error: {e}"))?;
+    Ok(CompiledPattern {
+        regex,
+        captures,
+        dir_depth,
+    })
+}
+
 pub struct FilenameParser {
     regex: Regex,
     captures: Vec<CaptureKind>,
@@ -69,58 +142,33 @@ pub struct FilenameParser {
 
 impl FilenameParser {
     pub fn compile(pattern: &str) -> Result<Self, String> {
-        let trimmed = pattern.trim().replace('\\', "/");
-        if trimmed.is_empty() {
-            return Err("Pattern cannot be empty.".to_string());
-        }
-
-        let dir_depth = trimmed.matches('/').count();
-        let mut regex_src = String::from("^");
-        let mut captures = Vec::new();
-        let mut rest = trimmed.as_str();
-
-        while let Some(start) = rest.find('%') {
-            regex_src.push_str(&regex::escape(&rest[..start]));
-            let after = &rest[start..];
-            if let Some(end_rel) = after[1..].find('%') {
+        let compiled = compile_pattern_regex(
+            pattern,
+            true,
+            "Include at least one tag token (e.g. %artist% - %title%).",
+            |after, dir_depth| {
+                let end_rel = after[1..].find('%')?;
                 let token = &after[..end_rel + 2];
-                if let Some(kind) = token_to_capture_kind(token) {
-                    let remaining = &after[end_rel + 2..];
-                    let is_segment_end = remaining.is_empty() || remaining.starts_with('/');
-                    let group = match &kind {
-                        CaptureKind::Field(
-                            FieldKey::Track
-                            | FieldKey::TrackTotal
-                            | FieldKey::Disc
-                            | FieldKey::DiscTotal
-                            | FieldKey::Year,
-                        ) => r"(\d+)",
-                        _ if dir_depth > 0 && is_segment_end => "([^/]+)",
-                        _ if dir_depth > 0 => "([^/]+?)",
-                        _ if remaining.is_empty() => "(.+)",
-                        _ => "(.+?)",
-                    };
-                    regex_src.push_str(group);
-                    captures.push(kind);
-                    rest = remaining;
-                    continue;
-                }
-            }
-            regex_src.push_str(&regex::escape("%"));
-            rest = &after[1..];
-        }
-        regex_src.push_str(&regex::escape(rest));
-        regex_src.push('$');
-
-        if captures.is_empty() {
-            return Err("Include at least one tag token (e.g. %artist% - %title%).".to_string());
-        }
-
-        let regex = Regex::new(&regex_src).map_err(|e| format!("Pattern compile error: {e}"))?;
+                let kind = token_to_capture_kind(token)?;
+                let consumed = end_rel + 2;
+                let remaining = &after[consumed..];
+                let group = match &kind {
+                    CaptureKind::Field(
+                        FieldKey::Track
+                        | FieldKey::TrackTotal
+                        | FieldKey::Disc
+                        | FieldKey::DiscTotal
+                        | FieldKey::Year,
+                    ) => r"(\d+)",
+                    _ => segment_capture_group(dir_depth, remaining),
+                };
+                Some((kind, group, consumed))
+            },
+        )?;
         Ok(Self {
-            regex,
-            captures,
-            dir_depth,
+            regex: compiled.regex,
+            captures: compiled.captures,
+            dir_depth: compiled.dir_depth,
         })
     }
 
@@ -311,95 +359,43 @@ impl GenericPatternParser {
     }
 
     fn compile_inner(pattern: &str, path_mode: bool) -> Result<Self, String> {
-        let trimmed_raw = pattern.trim();
-        let normalized;
-        let trimmed = if path_mode {
-            normalized = trimmed_raw.replace('\\', "/");
-            normalized.as_str()
-        } else {
-            trimmed_raw
-        };
-        if trimmed.is_empty() {
-            return Err("Pattern cannot be empty.".to_string());
-        }
-        let dir_depth = if path_mode {
-            trimmed.matches('/').count()
-        } else {
-            0
-        };
-        let mut regex_src = String::from("^");
-        let mut captures = Vec::new();
-        let mut rest = trimmed;
-
-        while let Some(start) = rest.find('%') {
-            regex_src.push_str(&regex::escape(&rest[..start]));
-            let after = &rest[start..];
-            if matches!(after.as_bytes().get(1), Some(b'1'..=b'9'))
-                && !matches!(after.as_bytes().get(2), Some(b'0'..=b'9' | b'%'))
-            {
-                let digit = &after[1..2];
-                let remaining = &after[2..];
-                let is_segment_end = remaining.is_empty() || remaining.starts_with('/');
-                let group = if dir_depth > 0 && is_segment_end {
-                    "([^/]+)"
-                } else if dir_depth > 0 {
-                    "([^/]+?)"
-                } else if remaining.is_empty() {
-                    "(.+)"
-                } else {
-                    "(.+?)"
-                };
-                regex_src.push_str(group);
-                captures.push(AnyCaptureKind::Named(digit.to_string()));
-                rest = remaining;
-                continue;
-            }
-            if let Some(end_rel) = after[1..].find('%') {
-                let token = &after[..end_rel + 2];
-                let inner = &token[1..token.len() - 1];
-                if !inner.is_empty()
-                    && inner
+        let compiled = compile_pattern_regex(
+            pattern,
+            path_mode,
+            "Include at least one %field% token.",
+            |after, dir_depth| {
+                if matches!(after.as_bytes().get(1), Some(b'1'..=b'9'))
+                    && !matches!(after.as_bytes().get(2), Some(b'0'..=b'9' | b'%'))
+                {
+                    let digit = &after[1..2];
+                    let group = segment_capture_group(dir_depth, &after[2..]);
+                    return Some((AnyCaptureKind::Named(digit.to_string()), group, 2));
+                }
+                let end_rel = after[1..].find('%')?;
+                let inner = &after[1..end_rel + 1];
+                if inner.is_empty()
+                    || !inner
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '_')
                 {
-                    let remaining = &after[end_rel + 2..];
-                    let upper = inner.to_ascii_uppercase();
-                    let kind = match upper.as_str() {
-                        "DUMMY" => AnyCaptureKind::Dummy,
-                        "_FILENAME_EXT" => AnyCaptureKind::FilenameExt,
-                        "_FILENAME" => AnyCaptureKind::FilenameStem,
-                        _ => AnyCaptureKind::Named(upper),
-                    };
-                    let is_segment_end = remaining.is_empty() || remaining.starts_with('/');
-                    let group = if dir_depth > 0 && is_segment_end {
-                        "([^/]+)"
-                    } else if dir_depth > 0 {
-                        "([^/]+?)"
-                    } else if remaining.is_empty() {
-                        "(.+)"
-                    } else {
-                        "(.+?)"
-                    };
-                    regex_src.push_str(group);
-                    captures.push(kind);
-                    rest = remaining;
-                    continue;
+                    return None;
                 }
-            }
-            regex_src.push_str(&regex::escape("%"));
-            rest = &after[1..];
-        }
-        regex_src.push_str(&regex::escape(rest));
-        regex_src.push('$');
-
-        if captures.is_empty() {
-            return Err("Include at least one %field% token.".to_string());
-        }
-        let regex = Regex::new(&regex_src).map_err(|e| format!("Pattern compile error: {e}"))?;
+                let consumed = end_rel + 2;
+                let upper = inner.to_ascii_uppercase();
+                let kind = match upper.as_str() {
+                    "DUMMY" => AnyCaptureKind::Dummy,
+                    "_FILENAME_EXT" => AnyCaptureKind::FilenameExt,
+                    "_FILENAME" => AnyCaptureKind::FilenameStem,
+                    _ => AnyCaptureKind::Named(upper),
+                };
+                let group = segment_capture_group(dir_depth, &after[consumed..]);
+                Some((kind, group, consumed))
+            },
+        )?;
         Ok(Self {
-            regex,
-            captures,
-            dir_depth,
+            regex: compiled.regex,
+            captures: compiled.captures,
+            dir_depth: compiled.dir_depth,
         })
     }
 

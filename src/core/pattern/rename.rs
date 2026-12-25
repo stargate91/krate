@@ -1,0 +1,216 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use super::eval::format_track_template;
+use crate::core::model::Track;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenamePreview {
+    pub track_id: u64,
+    pub old_name: String,
+    pub new_name: String,
+    pub changed: bool,
+    pub error: Option<String>,
+}
+
+pub(super) fn sanitize_segment_with(input: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => out.push_str(replacement),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().trim_end_matches('.').to_string()
+}
+
+pub fn sanitize_segment_with_rules(input: &str, rules: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            let mut buf = [0u8; 4];
+            let s = ch.encode_utf8(&mut buf);
+            if let Some((_, repl)) = rules.iter().find(|(src, _)| src == s) {
+                out.push_str(repl);
+            } else {
+                out.push('_');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim().trim_end_matches('.').to_string()
+}
+
+/// Evaluates Tag -> Filename for a single track, returning the target relative filename (including extension).
+pub fn format_filename(track: &Track, pattern: &str, pad_track: bool) -> Result<String, String> {
+    format_filename_with_counter(track, 1, 1, pattern, pad_track)
+}
+
+pub fn format_filename_with_counter(
+    track: &Track,
+    counter: usize,
+    total_files: usize,
+    pattern: &str,
+    pad_track: bool,
+) -> Result<String, String> {
+    format_filename_with_rules(track, counter, total_files, pattern, pad_track, &[])
+}
+
+pub fn format_filename_with_rules(
+    track: &Track,
+    counter: usize,
+    total_files: usize,
+    pattern: &str,
+    pad_track: bool,
+    char_rules: &[(String, String)],
+) -> Result<String, String> {
+    let trimmed_pattern = pattern.trim();
+    if trimmed_pattern.is_empty() {
+        return Err("Pattern cannot be empty.".to_string());
+    }
+
+    let bytes = trimmed_pattern.as_bytes();
+    let (root_prefix, rel_pattern) = if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        (
+            format!("{}:{}", bytes[0] as char, std::path::MAIN_SEPARATOR),
+            &trimmed_pattern[3..],
+        )
+    } else if let Some(stripped) = trimmed_pattern.strip_prefix('/') {
+        ("/".to_string(), stripped)
+    } else {
+        (String::new(), trimmed_pattern)
+    };
+
+    let segments: Vec<&str> = rel_pattern
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return Err("Pattern produced an empty filename.".to_string());
+    }
+    let mut sanitized_parts = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let formatted = format_track_template(track, counter, total_files, seg, pad_track);
+        let cleaned = sanitize_segment_with_rules(&formatted, char_rules);
+        if cleaned.is_empty() {
+            return Err("Pattern produced an empty filename segment.".to_string());
+        }
+        sanitized_parts.push(cleaned);
+    }
+
+    let mut joined = format!(
+        "{root_prefix}{}",
+        sanitized_parts.join(std::path::MAIN_SEPARATOR_STR)
+    );
+    let ext = track
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    if !ext.is_empty() {
+        joined.push('.');
+        joined.push_str(ext);
+    }
+
+    Ok(joined)
+}
+
+pub fn preview_tag_to_filename(
+    tracks: &[&Track],
+    pattern: &str,
+    pad_track: bool,
+) -> Vec<RenamePreview> {
+    preview_tag_to_filename_with_rules(tracks, pattern, pad_track, &[])
+}
+
+pub fn preview_tag_to_filename_with_rules(
+    tracks: &[&Track],
+    pattern: &str,
+    pad_track: bool,
+    char_rules: &[(String, String)],
+) -> Vec<RenamePreview> {
+    let total = tracks.len().max(1);
+    let mut target_counts: HashMap<PathBuf, usize> = HashMap::new();
+    let mut resolved: Vec<(usize, Option<PathBuf>, RenamePreview)> = Vec::with_capacity(tracks.len());
+
+    for (idx, track) in tracks.iter().enumerate() {
+        match format_filename_with_rules(track, idx + 1, total, pattern, pad_track, char_rules) {
+            Ok(new_name) => {
+                let p_new = Path::new(&new_name);
+                let target_path = if p_new.is_absolute() {
+                    Some(p_new.to_path_buf())
+                } else {
+                    track.path.parent().map(|p| p.join(&new_name))
+                };
+                let changed = target_path.as_ref() != Some(&track.path);
+                if let Some(tp) = &target_path {
+                    let key = if cfg!(windows) {
+                        PathBuf::from(tp.to_string_lossy().to_lowercase())
+                    } else {
+                        tp.clone()
+                    };
+                    *target_counts.entry(key).or_insert(0) += 1;
+                }
+                resolved.push((
+                    idx,
+                    target_path,
+                    RenamePreview {
+                        track_id: track.id,
+                        old_name: track.file_name.clone(),
+                        new_name,
+                        changed,
+                        error: None,
+                    },
+                ));
+            }
+            Err(err) => {
+                resolved.push((
+                    idx,
+                    None,
+                    RenamePreview {
+                        track_id: track.id,
+                        old_name: track.file_name.clone(),
+                        new_name: track.file_name.clone(),
+                        changed: false,
+                        error: Some(err),
+                    },
+                ));
+            }
+        }
+    }
+
+    resolved
+        .into_iter()
+        .map(|(idx, target_path, mut preview)| {
+            if preview.error.is_none()
+                && let Some(tp) = target_path
+            {
+                let key = if cfg!(windows) {
+                    PathBuf::from(tp.to_string_lossy().to_lowercase())
+                } else {
+                    tp.clone()
+                };
+                let case_only = tracks[idx]
+                    .path
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&tp.to_string_lossy());
+                if target_counts.get(&key).copied().unwrap_or(0) > 1 {
+                    preview.error = Some("Collision: multiple files map to the same path.".to_string());
+                } else if preview.changed && tp != tracks[idx].path && !case_only && tp.exists() {
+                    preview.error = Some("Collision: target file already exists on disk.".to_string());
+                }
+            }
+            preview
+        })
+        .collect()
+}
+

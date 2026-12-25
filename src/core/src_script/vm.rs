@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use regex::RegexBuilder;
 use serde_json::Value;
 
-use crate::core::online_types::encode_query_component;
+use crate::core::online_http::encode_query_component;
 
 pub fn apply_src_settings_placeholders(
     raw: &str,

@@ -37,6 +37,7 @@ pub struct OnlineSearchRequest {
     pub web_sources: Vec<WebSourceDef>,
     pub src_scripts: Vec<SrcScriptDef>,
     pub src_settings: HashMap<String, String>,
+    pub src_search_by_idx: usize,
 }
 
 pub struct OnlineReleaseFetchRequest {
@@ -52,6 +53,24 @@ pub struct OnlineReleaseFetchRequest {
     pub web_sources: Vec<WebSourceDef>,
     pub src_scripts: Vec<SrcScriptDef>,
     pub src_settings: HashMap<String, String>,
+}
+
+pub fn format_src_search_query(
+    def: &SrcScriptDef,
+    artist: &str,
+    album: &str,
+    search_by_idx: usize,
+) -> String {
+    let artist_t = artist.trim();
+    let album_t = album.trim();
+    let combined = format!("{artist_t} {album_t}").trim().to_string();
+    if let Some((_, tpl)) = def.search_by.get(search_by_idx) {
+        tpl.replace("%artist%", artist_t)
+            .replace("%album%", album_t)
+            .replace("%s", &combined)
+    } else {
+        combined
+    }
 }
 
 pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseSummary>, String> {
@@ -92,9 +111,12 @@ pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseS
         }
         OnlineProvider::SrcScript(name) => {
             if let Some(def) = req.src_scripts.iter().find(|s| &s.name == name) {
-                let q = format!("{} {}", req.artist.trim(), req.album.trim())
-                    .trim()
-                    .to_string();
+                let q = format_src_search_query(
+                    def,
+                    &req.artist,
+                    &req.album,
+                    req.src_search_by_idx,
+                );
                 search_src_script_with_settings(def, &q, &req.src_settings)
             } else {
                 Err(format!(".src script '{name}' not found."))

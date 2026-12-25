@@ -3,9 +3,8 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::core::online_types::{
-    MbReleaseSummary, build_agent, encode_query_component,
-};
+use crate::core::online_http::{build_agent, encode_query_component};
+use crate::core::online_types::MbReleaseSummary;
 
 #[derive(Debug, Deserialize)]
 struct FpCalcOutput {

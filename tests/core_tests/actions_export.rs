@@ -500,9 +500,8 @@ fn extracted_core_helpers_cue_online_and_cover_modify() {
     use std::collections::HashMap;
     use krate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
     use krate::core::cue::{CueSheet, CueTrackInfo, apply_cue_sheet_to_tracks};
-    use krate::core::online_types::{
-        MbReleaseDetail, MbTrackEntry, OnlineImportFields, apply_online_release_to_tracks,
-    };
+    use krate::core::online_match::apply_online_release_to_tracks;
+    use krate::core::online_types::{MbReleaseDetail, MbTrackEntry, OnlineImportFields};
 
     // 1. CUE sheet application by path + positional fallback
     let mut t1 = make_track(1, "01.flac", "", "", "");

@@ -16,8 +16,8 @@ fn mp3tag_full_parity_phases1_to_7() {
     use krate::core::fs_ops::{move_companion_files_between_dirs, optimize_flac_file};
     use krate::core::io::{ID3V1_GENRES, id3v1_truncation_warnings};
     use krate::core::matroska::{read_matroska_tags_with_mappings, save_matroska_tags_with_mappings};
+    use krate::core::online_match::auto_align_by_title;
     use krate::core::online_types::MbTrackEntry;
-    use krate::core::musicbrainz::auto_align_by_title;
     use krate::core::date::format_unix_date;
     use krate::core::io::compute_tag_size_breakdown;
     use krate::core::pattern::{

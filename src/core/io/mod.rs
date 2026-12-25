@@ -10,6 +10,7 @@ pub use inspect::{
     TagSizeBreakdown, compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes,
     extract_mp4_chapters,
 };
+pub(crate) use inspect::id3v2_header_len;
 pub use mapping::{
     ID3V1_GENRES, common_extended_field_suggestions, extra_name_to_item_key,
     id3v1_truncation_warnings, is_supported_audio, item_key_to_extra_name,

@@ -4,9 +4,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::core::model::{CoverArt, CoverKind};
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
-};
+use crate::core::online_http::{build_agent, detect_image_mime, encode_query_component};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 static LAST_DISCOGS_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -569,11 +568,7 @@ pub fn fetch_discogs_covers(
         if let Ok(resp) = img_req.call()
             && let Ok(bytes) = resp.into_body().read_to_vec()
         {
-            let mime = match image::guess_format(&bytes) {
-                Ok(image::ImageFormat::Png) => "image/png",
-                Ok(image::ImageFormat::WebP) => "image/webp",
-                _ => "image/jpeg",
-            };
+            let mime = detect_image_mime(&bytes);
             let mut art = CoverArt::from_bytes(mime, bytes);
             art.pic_type = kind;
             covers.push(art);

@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use crate::core::model::CoverArt;
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, build_agent, encode_query_component,
-};
+use crate::core::model::{CoverArt, CoverKind};
+use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary};
 
 use super::mapper::{parse_src_album_output_with_settings, parse_src_index_output_with_settings};
 use super::parser::SrcScriptDef;
@@ -70,26 +69,14 @@ pub fn fetch_src_release_with_settings(
     };
     let (detail, cover_url) = parse_src_album_output_with_settings(def, id, &body, settings);
     let cover = if fetch_cover && let Some(cu) = cover_url {
-        Some(
-            agent
-                .get(&cu)
-                .header("User-Agent", &def.user_agent)
-                .call()
-                .map_err(|e| format!("Cover fetch failed: {e}"))
-                .and_then(|r| {
-                    r.into_body()
-                        .read_to_vec()
-                        .map_err(|e| format!("Cover read error: {e}"))
-                })
-                .map(|bytes| {
-                    let mime = match image::guess_format(&bytes) {
-                        Ok(image::ImageFormat::Png) => "image/png",
-                        Ok(image::ImageFormat::WebP) => "image/webp",
-                        _ => "image/jpeg",
-                    };
-                    CoverArt::from_bytes(mime, bytes)
-                }),
-        )
+        Some(fetch_cover_from_url(
+            &agent,
+            &cu,
+            &def.user_agent,
+            CoverKind::Front,
+            "Cover fetch failed",
+            "Cover read error",
+        ))
     } else {
         None
     };

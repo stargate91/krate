@@ -7,23 +7,7 @@ use crate::core::export::PlaylistFormat;
 use crate::core::model::{CoverKind, FieldKey};
 
 pub fn default_actions_dir() -> PathBuf {
-    if let Some(portable) = crate::core::platform::detect_portable_dir() {
-        return portable.join("krate_data").join("actions");
-    }
-    #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join("krate").join("actions");
-    }
-    #[cfg(not(windows))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-            return PathBuf::from(xdg).join("krate").join("actions");
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".config").join("krate").join("actions");
-        }
-    }
-    PathBuf::from("actions")
+    crate::core::platform::app_config_dir("actions")
 }
 
 fn sanitize_mta_filename(name: &str) -> String {

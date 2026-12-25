@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::core::model::{CoverArt, CoverKind, Track};
+use crate::core::model::{CoverArt, CoverKind};
+use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
 use crate::core::online_types::{
-    CoverResolution, MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent,
-    encode_query_component,
+    CoverResolution, MbReleaseDetail, MbReleaseSummary, MbTrackEntry,
 };
 
 const USER_AGENT: &str = "Krate/0.1.0 (https://github.com/stargate91/krate)";
@@ -395,19 +395,15 @@ pub fn fetch_cover_art_with_options(
             if chosen_url.is_empty() {
                 continue;
             }
-            if let Ok(r) = agent.get(chosen_url).header("User-Agent", USER_AGENT).call()
-                && let Ok(bytes) = r.into_body().read_to_vec()
-            {
-                let mime = match image::guess_format(&bytes) {
-                    Ok(image::ImageFormat::Png) => "image/png",
-                    Ok(image::ImageFormat::WebP) => "image/webp",
-                    _ => "image/jpeg",
-                };
-                covers.push(CoverArt::from_bytes_typed(
-                    caa_types_to_kind(img),
-                    mime,
-                    bytes,
-                ));
+            if let Ok(art) = fetch_cover_from_url(
+                &agent,
+                chosen_url,
+                USER_AGENT,
+                caa_types_to_kind(img),
+                "Cover Art Archive download failed",
+                "Cover Art Archive read error",
+            ) {
+                covers.push(art);
             }
         }
         if !covers.is_empty() {
@@ -423,20 +419,15 @@ pub fn fetch_cover_art_with_options(
         CoverResolution::Original => "front",
     };
     let url = format!("https://coverartarchive.org/release/{mbid}/{suffix}");
-    let bytes = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .call()
-        .map_err(|e| format!("Cover Art Archive download failed: {e}"))?
-        .into_body()
-        .read_to_vec()
-        .map_err(|e| format!("Cover Art Archive read error: {e}"))?;
-    let mime = match image::guess_format(&bytes) {
-        Ok(image::ImageFormat::Png) => "image/png",
-        Ok(image::ImageFormat::WebP) => "image/webp",
-        _ => "image/jpeg",
-    };
-    Ok(vec![CoverArt::from_bytes(mime, bytes)])
+    let art = fetch_cover_from_url(
+        &agent,
+        &url,
+        USER_AGENT,
+        CoverKind::Front,
+        "Cover Art Archive download failed",
+        "Cover Art Archive read error",
+    )?;
+    Ok(vec![art])
 }
 
 pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
@@ -444,79 +435,4 @@ pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
         .into_iter()
         .next()
         .ok_or_else(|| "No cover art found.".to_string())
-}
-
-/// Orders `local_tracks` to best match `mb_tracks` by track duration (`length_ms`).
-pub fn auto_align_by_duration(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {
-    let mut remaining: Vec<&Track> = local_tracks.to_vec();
-    let mut ordered_ids = Vec::with_capacity(local_tracks.len());
-
-    for mb in mb_tracks {
-        if remaining.is_empty() {
-            break;
-        }
-        let target_ms = mb.length_ms.unwrap_or(0);
-        if target_ms == 0 {
-            let next = remaining.remove(0);
-            ordered_ids.push(next.id);
-            continue;
-        }
-        let mut best_idx = 0usize;
-        let mut best_diff = u64::MAX;
-        for (i, tr) in remaining.iter().enumerate() {
-            let local_ms = tr.properties.duration_secs * 1000;
-            let diff = local_ms.abs_diff(target_ms);
-            if diff < best_diff {
-                best_diff = diff;
-                best_idx = i;
-            }
-        }
-        let chosen = remaining.remove(best_idx);
-        ordered_ids.push(chosen.id);
-    }
-
-    for tr in remaining {
-        ordered_ids.push(tr.id);
-    }
-    ordered_ids
-}
-
-/// Orders `local_tracks` to best match `mb_tracks` by title similarity (Levenshtein edit distance).
-pub fn auto_align_by_title(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {
-    let mut remaining: Vec<&Track> = local_tracks.to_vec();
-    let mut ordered_ids = Vec::with_capacity(local_tracks.len());
-
-    for mb in mb_tracks {
-        if remaining.is_empty() {
-            break;
-        }
-        let target_norm = mb.title.trim().to_lowercase();
-        if target_norm.is_empty() {
-            let next = remaining.remove(0);
-            ordered_ids.push(next.id);
-            continue;
-        }
-        let mut best_idx = 0usize;
-        let mut best_dist = usize::MAX;
-        for (i, tr) in remaining.iter().enumerate() {
-            let local_norm = tr.current_tags.title.trim().to_lowercase();
-            let candidate = if local_norm.is_empty() {
-                tr.file_name.to_lowercase()
-            } else {
-                local_norm
-            };
-            let dist = crate::core::pattern::levenshtein_distance(&candidate, &target_norm);
-            if dist < best_dist {
-                best_dist = dist;
-                best_idx = i;
-            }
-        }
-        let chosen = remaining.remove(best_idx);
-        ordered_ids.push(chosen.id);
-    }
-
-    for tr in remaining {
-        ordered_ids.push(tr.id);
-    }
-    ordered_ids
 }

@@ -66,7 +66,7 @@ fn md5_hex(data: &[u8]) -> String {
     out
 }
 
-pub(super) fn id3v2_header_len(bytes: &[u8]) -> usize {
+pub(crate) fn id3v2_header_len(bytes: &[u8]) -> usize {
     if bytes.len() >= 10 && &bytes[0..3] == b"ID3" {
         let size = ((bytes[6] as usize & 0x7f) << 21)
             | ((bytes[7] as usize & 0x7f) << 14)

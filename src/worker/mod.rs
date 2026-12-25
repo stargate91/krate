@@ -98,6 +98,7 @@ pub enum WorkerCommand {
         web_sources: Vec<WebSourceDef>,
         src_scripts: Vec<SrcScriptDef>,
         src_settings: HashMap<String, String>,
+        src_search_by_idx: usize,
     },
     FetchOnlineRelease {
         provider: OnlineProvider,
@@ -375,6 +376,7 @@ fn dispatch_command(
             web_sources,
             src_scripts,
             src_settings,
+            src_search_by_idx,
         } => {
             let req = OnlineSearchRequest {
                 provider,
@@ -390,6 +392,7 @@ fn dispatch_command(
                 web_sources,
                 src_scripts,
                 src_settings,
+                src_search_by_idx,
             };
             emit(WorkerEvent::OnlineSearchResult(execute_online_search(&req)));
         }

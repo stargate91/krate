@@ -1,9 +1,8 @@
 use serde::Deserialize;
 
-use crate::core::model::CoverArt;
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
-};
+use crate::core::model::{CoverArt, CoverKind};
+use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 
@@ -242,19 +241,14 @@ pub fn fetch_deezer_release(
     match parse_deezer_release_json(&body) {
         Ok((detail, cover_url_opt)) => {
             let cover = if fetch_cover && let Some(cu) = cover_url_opt {
-                Some(
-                    agent
-                        .get(&cu)
-                        .header("User-Agent", USER_AGENT)
-                        .call()
-                        .map_err(|e| format!("Deezer cover failed: {e}"))
-                        .and_then(|r| {
-                            r.into_body()
-                                .read_to_vec()
-                                .map_err(|e| format!("Deezer cover read error: {e}"))
-                        })
-                        .map(|bytes| CoverArt::from_bytes("image/jpeg", bytes)),
-                )
+                Some(fetch_cover_from_url(
+                    &agent,
+                    &cu,
+                    USER_AGENT,
+                    CoverKind::Front,
+                    "Deezer cover failed",
+                    "Deezer cover read error",
+                ))
             } else {
                 None
             };

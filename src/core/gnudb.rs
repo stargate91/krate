@@ -1,6 +1,5 @@
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
-};
+use crate::core::online_http::{build_agent, encode_query_component};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 fn cddb_sum_digits(mut n: u32) -> u32 {
     let mut sum = 0;

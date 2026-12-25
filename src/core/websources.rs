@@ -4,10 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::core::model::CoverArt;
-use crate::core::online_types::{
-    MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
-};
+use crate::core::model::{CoverArt, CoverKind};
+use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebSourceDef {
@@ -121,13 +120,7 @@ pub fn builtin_web_sources() -> Vec<WebSourceDef> {
 }
 
 pub fn default_websources_dir() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        PathBuf::from(appdata).join("krate").join("websources")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".config").join("krate").join("websources")
-    } else {
-        PathBuf::from("websources")
-    }
+    crate::core::platform::app_config_dir("websources")
 }
 
 pub fn load_web_sources(extra_dir: Option<&Path>) -> Vec<WebSourceDef> {
@@ -409,26 +402,14 @@ pub fn fetch_websource_release(
     match parse_websource_release_json(def, id, &body) {
         Ok((detail, cover_url_opt)) => {
             let cover = if fetch_cover && let Some(cu) = cover_url_opt {
-                Some(
-                    agent
-                        .get(&cu)
-                        .header("User-Agent", "Krate/0.1.0")
-                        .call()
-                        .map_err(|e| format!("Cover download failed: {e}"))
-                        .and_then(|r| {
-                            r.into_body()
-                                .read_to_vec()
-                                .map_err(|e| format!("Cover read error: {e}"))
-                        })
-                        .map(|bytes| {
-                            let mime = match image::guess_format(&bytes) {
-                                Ok(image::ImageFormat::Png) => "image/png",
-                                Ok(image::ImageFormat::WebP) => "image/webp",
-                                _ => "image/jpeg",
-                            };
-                            CoverArt::from_bytes(mime, bytes)
-                        }),
-                )
+                Some(fetch_cover_from_url(
+                    &agent,
+                    &cu,
+                    "Krate/0.1.0",
+                    CoverKind::Front,
+                    "Cover download failed",
+                    "Cover read error",
+                ))
             } else {
                 None
             };
