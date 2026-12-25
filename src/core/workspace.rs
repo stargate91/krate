@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::core::filter::CompiledFilter;
 use crate::core::model::{FieldKey, HistoryEntry, HistoryPayload, Track, TrackSnapshot, UndoHistory};
 use crate::core::settings::{ColumnDef, ViewRefreshOpts};
-use crate::core::sort::{SortColumnSpec, compare_tracks_multi_with_options};
+use crate::core::sort::{SortColumnSpec, sort_visible_indices};
 
 /// Pure UI-independent state for the loaded track list, filter/sort view, selection, and undo history.
 pub struct WorkspaceState {
@@ -81,15 +81,19 @@ impl WorkspaceState {
         show_only_dirty: bool,
     ) {
         let start_idx = self.tracks.len();
-        let compiled = if show_filter_bar {
-            CompiledFilter::parse(&self.filter_query)
+        let compiled = if show_filter_bar && !self.filter_query.trim().is_empty() {
+            Some(CompiledFilter::parse(&self.filter_query))
         } else {
-            CompiledFilter::parse("")
+            None
         };
         for (offset, t) in tracks.into_iter().enumerate() {
             let global_idx = start_idx + offset;
             self.track_index_by_id.insert(t.id, global_idx);
-            if compiled.matches(&t, show_only_dirty) {
+            let visible = (!show_only_dirty || t.is_dirty())
+                && compiled
+                    .as_ref()
+                    .is_none_or(|c| c.matches(&t, show_only_dirty));
+            if visible {
                 self.visible_indices.push(global_idx);
             }
             self.tracks.push(t);
@@ -191,13 +195,13 @@ impl WorkspaceState {
             .collect();
 
         if !scanning && !self.manual_order_mode {
-            let stack = &self.sort_stack;
-            let defs = opts.column_defs;
-            let tracks = &self.tracks;
-            let natural = opts.natural_sorting;
-            indices.sort_by(|&a, &b| {
-                compare_tracks_multi_with_options(&tracks[a], &tracks[b], stack, defs, natural)
-            });
+            sort_visible_indices(
+                &self.tracks,
+                &mut indices,
+                &self.sort_stack,
+                opts.column_defs,
+                opts.natural_sorting,
+            );
             self.sort_needed = false;
         }
 
@@ -447,7 +451,10 @@ impl WorkspaceState {
         }
 
         if moved {
-            self.rebuild_track_index();
+            for &vis_idx in &self.visible_indices {
+                self.track_index_by_id
+                    .insert(self.tracks[vis_idx].id, vis_idx);
+            }
             if let Some(vis) = first_moved_vis {
                 self.selection_anchor_vis_idx = Some(vis);
                 self.scroll_to_vis_idx = Some(vis);

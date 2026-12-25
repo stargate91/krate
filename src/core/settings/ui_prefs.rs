@@ -74,6 +74,25 @@ impl ColumnId {
         }
     }
 
+    pub fn default_value_pattern(self) -> &'static str {
+        match self {
+            ColumnId::Dirty => "",
+            ColumnId::FileName => "%_filename_ext%",
+            ColumnId::Title => "%title%",
+            ColumnId::Artist => "%artist%",
+            ColumnId::Album => "%album%",
+            ColumnId::AlbumArtist => "%albumartist%",
+            ColumnId::Composer => "%composer%",
+            ColumnId::Year => "%year%",
+            ColumnId::Track => "%track%",
+            ColumnId::Genre => "%genre%",
+            ColumnId::Duration => "%_length%",
+            ColumnId::Bitrate => "%_bitrate%",
+            ColumnId::Format => "%_codec%",
+            ColumnId::TagTypes => "%_tag%",
+        }
+    }
+
     pub fn default_visible(self) -> bool {
         !matches!(
             self,
@@ -104,26 +123,26 @@ pub struct ColumnDef {
 
 impl ColumnDef {
     pub fn from_builtin(id: ColumnId, visible: bool, width: f32) -> Self {
-        let (value_pattern, edit_field, numeric_sort) = match id {
-            ColumnId::Dirty => ("", None, false),
-            ColumnId::FileName => ("%_filename_ext%", Some("_FILENAME"), false),
-            ColumnId::Title => ("%title%", Some("TITLE"), false),
-            ColumnId::Artist => ("%artist%", Some("ARTIST"), false),
-            ColumnId::Album => ("%album%", Some("ALBUM"), false),
-            ColumnId::AlbumArtist => ("%albumartist%", Some("ALBUMARTIST"), false),
-            ColumnId::Composer => ("%composer%", Some("COMPOSER"), false),
-            ColumnId::Year => ("%year%", Some("YEAR"), false),
-            ColumnId::Track => ("%track%", Some("TRACK"), true),
-            ColumnId::Genre => ("%genre%", Some("GENRE"), false),
-            ColumnId::Duration => ("%_length%", None, true),
-            ColumnId::Bitrate => ("%_bitrate%", None, true),
-            ColumnId::Format => ("%_codec%", None, false),
-            ColumnId::TagTypes => ("%_tag%", None, false),
+        let (edit_field, numeric_sort) = match id {
+            ColumnId::Dirty => (None, false),
+            ColumnId::FileName => (Some("_FILENAME"), false),
+            ColumnId::Title => (Some("TITLE"), false),
+            ColumnId::Artist => (Some("ARTIST"), false),
+            ColumnId::Album => (Some("ALBUM"), false),
+            ColumnId::AlbumArtist => (Some("ALBUMARTIST"), false),
+            ColumnId::Composer => (Some("COMPOSER"), false),
+            ColumnId::Year => (Some("YEAR"), false),
+            ColumnId::Track => (Some("TRACK"), true),
+            ColumnId::Genre => (Some("GENRE"), false),
+            ColumnId::Duration => (None, true),
+            ColumnId::Bitrate => (None, true),
+            ColumnId::Format => (None, false),
+            ColumnId::TagTypes => (None, false),
         };
         Self {
             id: format!("builtin:{id:?}"),
             name: id.label().to_string(),
-            value_pattern: value_pattern.to_string(),
+            value_pattern: id.default_value_pattern().to_string(),
             edit_field: edit_field.map(str::to_string),
             sort_pattern: None,
             numeric_sort,

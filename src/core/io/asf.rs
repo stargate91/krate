@@ -112,31 +112,56 @@ pub fn read_asf_tags_with_mappings(
     path: &Path,
     rules: &[FieldMappingRule],
 ) -> Result<(TagData, Vec<CoverArt>, AudioProperties), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read ASF/WMA: {e}"))?;
-    if bytes.len() < 30 || bytes[0..16] != GUID_HEADER {
+    let (tags, _count, covers, props) = read_asf_tags_internal(path, rules, true)?;
+    Ok((tags, covers, props))
+}
+
+pub(super) fn read_asf_tags_scan(
+    path: &Path,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+) -> Result<(TagData, usize, Vec<CoverArt>, AudioProperties), String> {
+    read_asf_tags_internal(path, rules, parse_covers)
+}
+
+fn read_asf_tags_internal(
+    path: &Path,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+) -> Result<(TagData, usize, Vec<CoverArt>, AudioProperties), String> {
+    use std::io::Read;
+    let mut f = fs::File::open(path).map_err(|e| format!("Failed to read ASF/WMA: {e}"))?;
+    let file_len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let mut prefix = [0u8; 30];
+    if file_len < 30 || f.read_exact(&mut prefix).is_err() || prefix[0..16] != GUID_HEADER {
         return Err("Not a valid ASF/WMA header.".to_string());
     }
-    let header_size = (read_u64_le(&bytes[16..24]) as usize).min(bytes.len());
-    let num_objs = read_u32_le(&bytes[24..28]) as usize;
+    let header_size = (read_u64_le(&prefix[16..24]) as usize).min(file_len);
+    let num_objs = read_u32_le(&prefix[24..28]) as usize;
+    let rem_len = header_size.saturating_sub(30);
+    let mut header_body = vec![0u8; rem_len];
+    f.read_exact(&mut header_body)
+        .map_err(|e| format!("Failed to read ASF/WMA header: {e}"))?;
 
     let mut tags = TagData::default();
     let mut covers = Vec::new();
+    let mut cover_count = 0usize;
     let mut props = AudioProperties {
         format_name: "WMA".to_string(),
         ..Default::default()
     };
 
-    let mut pos = 30usize;
+    let mut pos = 0usize;
     for _ in 0..num_objs {
-        if pos + 24 > header_size {
+        if pos + 24 > header_body.len() {
             break;
         }
-        let guid = &bytes[pos..pos + 16];
-        let obj_size = read_u64_le(&bytes[pos + 16..pos + 24]) as usize;
-        if obj_size < 24 || pos + obj_size > header_size {
+        let guid = &header_body[pos..pos + 16];
+        let obj_size = read_u64_le(&header_body[pos + 16..pos + 24]) as usize;
+        if obj_size < 24 || pos + obj_size > header_body.len() {
             break;
         }
-        let body = &bytes[pos + 24..pos + obj_size];
+        let body = &header_body[pos + 24..pos + obj_size];
 
         if guid == GUID_FILE_PROPS && body.len() >= 80 {
             let play_100ns = read_u64_le(&body[40..48]);
@@ -204,8 +229,13 @@ pub fn read_asf_tags_with_mappings(
                 off += vlen;
 
                 if name.eq_ignore_ascii_case("WM/Picture") {
-                    if let Some(art) = parse_wm_picture(vbytes) {
-                        covers.push(art);
+                    if parse_covers {
+                        if let Some(art) = parse_wm_picture(vbytes) {
+                            cover_count += 1;
+                            covers.push(art);
+                        }
+                    } else if vbytes.len() >= 6 {
+                        cover_count += 1;
                     }
                     continue;
                 }
@@ -264,7 +294,7 @@ pub fn read_asf_tags_with_mappings(
         pos += obj_size;
     }
 
-    Ok((tags, covers, props))
+    Ok((tags, cover_count, covers, props))
 }
 
 fn build_content_desc_object(tags: &TagData) -> Vec<u8> {

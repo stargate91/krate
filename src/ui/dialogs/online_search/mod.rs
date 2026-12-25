@@ -18,7 +18,7 @@ use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
 use provider_options::render_provider_options;
-use track_matcher::{ensure_mb_cover_texture, render_release_detail_and_matcher};
+use track_matcher::{ensure_mb_cover_zoom_texture, render_release_detail_and_matcher};
 
 pub struct OnlineSearchDialogState {
     pub provider: OnlineProvider,
@@ -32,6 +32,7 @@ pub struct OnlineSearchDialogState {
     pub cover_resolution: CoverResolution,
     pub fetch_all_covers: bool,
     pub cover_texture: Option<(String, egui::TextureHandle)>,
+    pub cover_zoom_texture: Option<(String, egui::TextureHandle)>,
     pub fetch_cover: bool,
     pub apply_cover: bool,
     pub cover_only_mode: bool,
@@ -62,6 +63,7 @@ impl Default for OnlineSearchDialogState {
             cover_resolution: CoverResolution::Medium500,
             fetch_all_covers: false,
             cover_texture: None,
+            cover_zoom_texture: None,
             fetch_cover: true,
             apply_cover: true,
             cover_only_mode: false,
@@ -201,6 +203,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     app.dialogs.online.covers.clear();
                     app.dialogs.online.cover_preview_idx = 0;
                     app.dialogs.online.cover_texture = None;
+                    app.dialogs.online.cover_zoom_texture = None;
                     app.worker.send(WorkerCommand::SearchOnline {
                         provider: app.dialogs.online.provider.clone(),
                         artist: app.dialogs.online.artist_query.clone(),
@@ -273,6 +276,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             app.dialogs.online.track_offset = 0;
                             app.dialogs.online.cover_preview_idx = 0;
                             app.dialogs.online.cover_texture = None;
+                            app.dialogs.online.cover_zoom_texture = None;
                             app.worker.send(WorkerCommand::FetchOnlineRelease {
                                 provider: app.dialogs.online.provider.clone(),
                                 id: rel_id,
@@ -329,7 +333,8 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         && let Some(detail) = app.dialogs.online.selected_detail.clone()
     {
         let tex_key = format!("{}_{}", detail.id, app.dialogs.online.cover_preview_idx);
-        if let Some(tex_id) = ensure_mb_cover_texture(&mut app.dialogs.online, ctx, &art, &tex_key)
+        if let Some(tex_id) =
+            ensure_mb_cover_zoom_texture(&mut app.dialogs.online, ctx, &art, &tex_key)
         {
             show_cover_lightbox_window(
                 ctx,

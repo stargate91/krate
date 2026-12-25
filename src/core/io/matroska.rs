@@ -159,106 +159,232 @@ pub fn read_matroska_tags_with_mappings(
     path: &Path,
     rules: &[FieldMappingRule],
 ) -> Result<(TagData, Vec<CoverArt>, AudioProperties, Vec<ChapterInfo>), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read Matroska file: {e}"))?;
-    if bytes.len() < 4 || &bytes[0..4] != [0x1A, 0x45, 0xDF, 0xA3] {
+    let (tags, _count, covers, props, chapters) =
+        read_matroska_tags_internal(path, rules, true, true)?;
+    Ok((tags, covers, props, chapters))
+}
+
+pub(super) type MatroskaScanResult = (TagData, usize, Vec<CoverArt>, AudioProperties, Vec<ChapterInfo>);
+
+pub(super) fn read_matroska_tags_scan(
+    path: &Path,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+    parse_chapters: bool,
+) -> Result<MatroskaScanResult, String> {
+    read_matroska_tags_internal(path, rules, parse_covers, parse_chapters)
+}
+
+fn read_vint_from_file(f: &mut fs::File, is_size: bool) -> Option<(u64, usize, bool)> {
+    use std::io::Read;
+    let mut first = [0u8; 1];
+    f.read_exact(&mut first).ok()?;
+    let len = first[0].leading_zeros() as usize + 1;
+    let max_len = if is_size { 8 } else { 4 };
+    if len > max_len {
+        return None;
+    }
+    let mut rest = [0u8; 7];
+    if len > 1 {
+        f.read_exact(&mut rest[..len - 1]).ok()?;
+    }
+    if !is_size {
+        let mut id = first[0] as u64;
+        for &b in &rest[..len - 1] {
+            id = (id << 8) | (b as u64);
+        }
+        return Some((id, len, false));
+    }
+    let mask = if len == 8 { 0 } else { 0xFFu8 >> len };
+    let mut val = (first[0] & mask) as u64;
+    let mut all_ones = (first[0] & mask) == mask;
+    for &b in &rest[..len - 1] {
+        if b != 0xFF {
+            all_ones = false;
+        }
+        val = (val << 8) | (b as u64);
+    }
+    Some((val, len, all_ones))
+}
+
+fn read_matroska_tags_internal(
+    path: &Path,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+    parse_chapters: bool,
+) -> Result<MatroskaScanResult, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).map_err(|e| format!("Failed to read Matroska file: {e}"))?;
+    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut magic = [0u8; 4];
+    if file_len < 4 || f.read_exact(&mut magic).is_err() || magic != [0x1A, 0x45, 0xDF, 0xA3] {
         return Err("Not a valid EBML / Matroska file.".to_string());
     }
+    f.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Failed to seek Matroska file: {e}"))?;
 
     let mut tags = TagData::default();
     let mut covers = Vec::new();
+    let mut cover_count = 0usize;
     let mut chapters = Vec::new();
     let mut timecode_scale_ns = 1_000_000u64;
     let mut raw_duration = 0.0f64;
 
-    iter_children(&bytes, |id, body, _, _| {
-        if id != 0x18538067 {
-            return; // Segment
+    // Walk top-level EBML elements to locate Segment (0x18538067), skipping EBML header payload.
+    let mut seg_range: Option<(u64, u64)> = None;
+    let mut pos = 0u64;
+    while pos < file_len {
+        if f.seek(SeekFrom::Start(pos)).is_err() {
+            break;
         }
-        iter_children(body, |sid, sbody, _, _| match sid {
-            0x1549A966 => {
-                // Info
-                iter_children(sbody, |iid, ibody, _, _| match iid {
-                    0x2AD7B1 => {
-                        let v = read_uint_be(ibody);
-                        if v > 0 {
-                            timecode_scale_ns = v;
-                        }
-                    }
-                    0x4489 => raw_duration = read_float_be(ibody),
-                    _ => {}
-                });
+        let Some((id, id_len, _)) = read_vint_from_file(&mut f, false) else {
+            break;
+        };
+        let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true) else {
+            break;
+        };
+        let body_start = pos + id_len as u64 + sz_len as u64;
+        let end = if unknown {
+            file_len
+        } else {
+            body_start.saturating_add(sz).min(file_len)
+        };
+        if id as u32 == 0x18538067 {
+            seg_range = Some((body_start, end));
+            break;
+        }
+        pos = end;
+        if unknown {
+            break;
+        }
+    }
+
+    if let Some((seg_body_start, seg_end)) = seg_range {
+        let mut spos = seg_body_start;
+        while spos < seg_end {
+            if f.seek(SeekFrom::Start(spos)).is_err() {
+                break;
             }
-            0x1254C367 => {
-                // Tags
-                iter_children(sbody, |tid, tbody, _, _| {
-                    if tid == 0x7373 {
-                        // Tag
-                        iter_children(tbody, |ctid, ctbody, _, _| {
-                            if ctid == 0x67C8 {
-                                parse_simple_tag(ctbody, &mut tags, rules);
+            let Some((sid, id_len, _)) = read_vint_from_file(&mut f, false) else {
+                break;
+            };
+            let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true) else {
+                break;
+            };
+            let body_start = spos + id_len as u64 + sz_len as u64;
+            let end = if unknown {
+                seg_end
+            } else {
+                body_start.saturating_add(sz).min(seg_end)
+            };
+            let payload_len = end.saturating_sub(body_start) as usize;
+            match sid as u32 {
+                0x1549A966 => {
+                    let mut sbody = vec![0u8; payload_len];
+                    if f.read_exact(&mut sbody).is_ok() {
+                        iter_children(&sbody, |iid, ibody, _, _| match iid {
+                            0x2AD7B1 => {
+                                let v = read_uint_be(ibody);
+                                if v > 0 {
+                                    timecode_scale_ns = v;
+                                }
+                            }
+                            0x4489 => raw_duration = read_float_be(ibody),
+                            _ => {}
+                        });
+                    }
+                }
+                0x1254C367 => {
+                    let mut sbody = vec![0u8; payload_len];
+                    if f.read_exact(&mut sbody).is_ok() {
+                        iter_children(&sbody, |tid, tbody, _, _| {
+                            if tid == 0x7373 {
+                                iter_children(tbody, |ctid, ctbody, _, _| {
+                                    if ctid == 0x67C8 {
+                                        parse_simple_tag(ctbody, &mut tags, rules);
+                                    }
+                                });
                             }
                         });
                     }
-                });
-            }
-            0x1941A469 => {
-                // Attachments
-                iter_children(sbody, |aid, abody, _, _| {
-                    if aid == 0x61A7 {
-                        let mut fname = String::new();
-                        let mut mime = String::new();
-                        let mut fdata = Vec::new();
-                        iter_children(abody, |fid, fbody, _, _| match fid {
-                            0x466E => fname = String::from_utf8_lossy(fbody).to_string(),
-                            0x4660 => mime = String::from_utf8_lossy(fbody).to_string(),
-                            0x465C => fdata = fbody.to_vec(),
-                            _ => {}
-                        });
-                        if !fdata.is_empty() && mime.starts_with("image/") {
-                            let kind = if fname.to_ascii_lowercase().contains("back") {
-                                CoverKind::Back
-                            } else {
-                                CoverKind::Front
-                            };
-                            covers.push(CoverArt::from_bytes_typed(kind, mime, fdata));
-                        }
-                    }
-                });
-            }
-            0x1043A770 => {
-                // Chapters
-                iter_children(sbody, |eid, ebody, _, _| {
-                    if eid == 0x45B9 {
-                        iter_children(ebody, |chid, chbody, _, _| {
-                            if chid == 0xB6 {
-                                let mut start_ns = 0u64;
-                                let mut end_ns = None;
-                                let mut title = String::new();
-                                iter_children(chbody, |aid, abody, _, _| match aid {
-                                    0x91 => start_ns = read_uint_be(abody),
-                                    0x92 => end_ns = Some(read_uint_be(abody)),
-                                    0x80 => {
-                                        iter_children(abody, |did, dbody, _, _| {
-                                            if did == 0x85 {
-                                                title = String::from_utf8_lossy(dbody).to_string();
-                                            }
-                                        });
+                }
+                0x1941A469 => {
+                    let mut sbody = vec![0u8; payload_len];
+                    if f.read_exact(&mut sbody).is_ok() {
+                        iter_children(&sbody, |aid, abody, _, _| {
+                            if aid == 0x61A7 {
+                                let mut fname = String::new();
+                                let mut mime = String::new();
+                                let mut has_data = false;
+                                let mut fdata = Vec::new();
+                                iter_children(abody, |fid, fbody, _, _| match fid {
+                                    0x466E => fname = String::from_utf8_lossy(fbody).to_string(),
+                                    0x4660 => mime = String::from_utf8_lossy(fbody).to_string(),
+                                    0x465C => {
+                                        has_data = !fbody.is_empty();
+                                        if parse_covers {
+                                            fdata = fbody.to_vec();
+                                        }
                                     }
                                     _ => {}
                                 });
-                                chapters.push(ChapterInfo {
-                                    title,
-                                    start_ms: start_ns / 1_000_000,
-                                    end_ms: end_ns.map(|v| v / 1_000_000),
+                                if has_data && mime.starts_with("image/") {
+                                    cover_count += 1;
+                                    if parse_covers && !fdata.is_empty() {
+                                        let kind = if fname.to_ascii_lowercase().contains("back") {
+                                            CoverKind::Back
+                                        } else {
+                                            CoverKind::Front
+                                        };
+                                        covers.push(CoverArt::from_bytes_typed(kind, mime, fdata));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+                0x1043A770 if parse_chapters => {
+                    let mut sbody = vec![0u8; payload_len];
+                    if f.read_exact(&mut sbody).is_ok() {
+                        iter_children(&sbody, |eid, ebody, _, _| {
+                            if eid == 0x45B9 {
+                                iter_children(ebody, |chid, chbody, _, _| {
+                                    if chid == 0xB6 {
+                                        let mut start_ns = 0u64;
+                                        let mut end_ns = None;
+                                        let mut title = String::new();
+                                        iter_children(chbody, |aid, abody, _, _| match aid {
+                                            0x91 => start_ns = read_uint_be(abody),
+                                            0x92 => end_ns = Some(read_uint_be(abody)),
+                                            0x80 => {
+                                                iter_children(abody, |did, dbody, _, _| {
+                                                    if did == 0x85 {
+                                                        title = String::from_utf8_lossy(dbody)
+                                                            .to_string();
+                                                    }
+                                                });
+                                            }
+                                            _ => {}
+                                        });
+                                        chapters.push(ChapterInfo {
+                                            title,
+                                            start_ms: start_ns / 1_000_000,
+                                            end_ms: end_ns.map(|v| v / 1_000_000),
+                                        });
+                                    }
                                 });
                             }
                         });
                     }
-                });
+                }
+                _ => {}
             }
-            _ => {}
-        });
-    });
+            spos = end;
+            if unknown {
+                break;
+            }
+        }
+    }
 
     let duration_secs = ((raw_duration * (timecode_scale_ns as f64)) / 1_000_000_000.0)
         .round()
@@ -271,9 +397,7 @@ pub fn read_matroska_tags_with_mappings(
 
     let props = AudioProperties {
         duration_secs,
-        bitrate_kbps: (duration_secs > 0).then(|| {
-            ((bytes.len() as u64 * 8) / (duration_secs * 1000)) as u32
-        }),
+        bitrate_kbps: (duration_secs > 0).then(|| ((file_len * 8) / (duration_secs * 1000)) as u32),
         sample_rate_hz: None,
         channels: None,
         bit_depth: None,
@@ -282,7 +406,7 @@ pub fn read_matroska_tags_with_mappings(
         format_name: ext,
     };
 
-    Ok((tags, covers, props, chapters))
+    Ok((tags, cover_count, covers, props, chapters))
 }
 
 fn build_matroska_tags_elem(tags: &TagData, rules: &[FieldMappingRule]) -> Vec<u8> {

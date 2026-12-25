@@ -3,7 +3,7 @@ mod state;
 
 use eframe::egui;
 
-use crate::core::settings::{FieldSize, TagInputKind, TagPanelFieldDef};
+use crate::core::settings::{FieldSize, TagInputKind};
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
 
@@ -97,40 +97,41 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 let mut any_field_changed = false;
                 let dirty_color = egui::Color32::from_rgb(235, 165, 50);
 
-                let fields: Vec<TagPanelFieldDef> = app
+                let visible_indices: Vec<usize> = app
                     .settings
                     .tag_panel_fields
                     .iter()
-                    .filter(|f| f.visible && !f.field_name.trim().is_empty())
-                    .cloned()
+                    .enumerate()
+                    .filter(|(_, f)| f.visible && !f.field_name.trim().is_empty())
+                    .map(|(idx, _)| idx)
                     .collect();
 
                 let mut i = 0;
-                while i < fields.len() {
-                    let def = &fields[i];
-                    if def.size == FieldSize::Half
-                        && i + 1 < fields.len()
-                        && fields[i + 1].size == FieldSize::Half
-                    {
-                        let left = &fields[i];
-                        let right = &fields[i + 1];
+                while i < visible_indices.len() {
+                    let idx_a = visible_indices[i];
+                    let is_half_pair = app.settings.tag_panel_fields[idx_a].size == FieldSize::Half
+                        && i + 1 < visible_indices.len()
+                        && app.settings.tag_panel_fields[visible_indices[i + 1]].size
+                            == FieldSize::Half;
+                    if is_half_pair {
+                        let idx_b = visible_indices[i + 1];
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width((ui.available_width() - 8.0) * 0.5);
-                                if render_panel_field(app, ui, left, dirty_color) {
+                                if render_panel_field(app, ui, idx_a, dirty_color) {
                                     any_field_changed = true;
                                 }
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(ui.available_width());
-                                if render_panel_field(app, ui, right, dirty_color) {
+                                if render_panel_field(app, ui, idx_b, dirty_color) {
                                     any_field_changed = true;
                                 }
                             });
                         });
                         i += 2;
                     } else {
-                        if render_panel_field(app, ui, def, dirty_color) {
+                        if render_panel_field(app, ui, idx_a, dirty_color) {
                             any_field_changed = true;
                         }
                         i += 1;
@@ -143,11 +144,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
 
                 ui.add_space(6.0);
-                let extra_dirty = app.ws.selected_ids.iter().any(|id| {
-                    app.ws
-                        .track_by_id(*id)
-                        .is_some_and(|t| !t.extra_diffs().is_empty())
-                });
+                let extra_dirty = app.editor_extra_dirty;
                 ui.horizontal(|ui| {
                     if ui.button(s.editor_extended_btn).clicked() {
                         app.open_extended_tags_dialog();
@@ -173,18 +170,21 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 fn render_panel_field(
     app: &mut KrateApp,
     ui: &mut egui::Ui,
-    def: &TagPanelFieldDef,
+    field_idx: usize,
     dirty_color: egui::Color32,
 ) -> bool {
     let s = app.strings();
-    if def.kind == TagInputKind::Heading {
+    let kind = app.settings.tag_panel_fields[field_idx].kind;
+    let desired_rows = app.settings.tag_panel_fields[field_idx].desired_rows;
+    if kind == TagInputKind::Heading {
         ui.add_space(4.0);
-        ui.strong(&def.label);
+        ui.strong(&app.settings.tag_panel_fields[field_idx].label);
         ui.separator();
         return false;
     }
 
-    if def.kind == TagInputKind::ReadOnlyInfo {
+    if kind == TagInputKind::ReadOnlyInfo {
+        let def = &app.settings.tag_panel_fields[field_idx];
         let expr = if !def.default_value.trim().is_empty() {
             def.default_value.as_str()
         } else {
@@ -220,12 +220,15 @@ fn render_panel_field(
         return false;
     }
 
-    let key = def.field_name.trim().to_ascii_uppercase();
-    let label = field_display_label(app, def);
+    let key = app.settings.tag_panel_fields[field_idx]
+        .field_name
+        .trim()
+        .to_ascii_uppercase();
+    let label = field_display_label(app, &app.settings.tag_panel_fields[field_idx]);
     let dirty = is_field_dirty_in_selection(app, &key);
     let is_keep = app.editor_keep.get(&key).copied().unwrap_or(false);
 
-    if def.kind == TagInputKind::Checkbox {
+    if kind == TagInputKind::Checkbox {
         let cur_val = app.editor_buffers.get(&key).map(String::as_str).unwrap_or("");
         let mut checked = !is_keep && matches!(cur_val.trim(), "1" | "true" | "TRUE" | "yes" | "YES");
         let mut changed = false;
@@ -276,12 +279,12 @@ fn render_panel_field(
             {
                 revert_field_in_selection(app, &key, &label);
             }
-            if def.kind == TagInputKind::GenreCombo {
-                let genres = collect_genre_options(app);
+            if kind == TagInputKind::GenreCombo {
                 egui::ComboBox::from_id_salt(("genre_presets_combo", &key))
                     .width(18.0)
                     .selected_text("")
                     .show_ui(ui, |ui| {
+                        let genres = collect_genre_options(app);
                         for g in &genres {
                             if ui.selectable_label(false, g).clicked() {
                                 genre_picked = Some(g.clone());
@@ -289,34 +292,34 @@ fn render_panel_field(
                         }
                     });
             } else {
-                if def.kind == TagInputKind::Text {
-                    let hist_vals = collect_field_history_values(app, &key);
-                    if !hist_vals.is_empty() || app.ws.selected_ids.len() > 1 {
-                        ui.menu_button("▾", |ui| {
-                            ui.set_min_width(180.0);
-                            if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
-                                revert_to_keep = true;
-                                ui.close();
-                            }
-                            if ui.button("<blank>").clicked() {
-                                history_picked = Some(String::new());
-                                ui.close();
-                            }
-                            if !hist_vals.is_empty() {
-                                ui.separator();
-                                egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                                    for hv in hist_vals {
-                                        if ui.button(&hv).clicked() {
-                                            history_picked = Some(hv);
-                                            ui.close();
-                                        }
+                if kind == TagInputKind::Text
+                    && (!app.ws.tracks.is_empty() || app.ws.selected_ids.len() > 1)
+                {
+                    ui.menu_button("▾", |ui| {
+                        ui.set_min_width(180.0);
+                        if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
+                            revert_to_keep = true;
+                            ui.close();
+                        }
+                        if ui.button("<blank>").clicked() {
+                            history_picked = Some(String::new());
+                            ui.close();
+                        }
+                        let hist_vals = collect_field_history_values(app, &key);
+                        if !hist_vals.is_empty() {
+                            ui.separator();
+                            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                                for hv in hist_vals {
+                                    if ui.button(&hv).clicked() {
+                                        history_picked = Some(hv);
+                                        ui.close();
                                     }
-                                });
-                            }
-                        })
-                        .response
-                        .on_hover_text("Pick <keep>, <blank>, or existing value");
-                    }
+                                }
+                            });
+                        }
+                    })
+                    .response
+                    .on_hover_text("Pick <keep>, <blank>, or existing value");
                 }
                 if app.ws.selected_ids.len() > 1
                     && !is_keep
@@ -346,9 +349,9 @@ fn render_panel_field(
     }
 
     let buf = app.editor_buffers.entry(key.clone()).or_default();
-    let mut edit = if def.kind == TagInputKind::Multiline {
+    let mut edit = if kind == TagInputKind::Multiline {
         egui::TextEdit::multiline(buf)
-            .desired_rows(def.desired_rows.max(1) as usize)
+            .desired_rows(desired_rows.max(1) as usize)
             .desired_width(f32::INFINITY)
     } else {
         egui::TextEdit::singleline(buf).desired_width(f32::INFINITY)

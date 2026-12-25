@@ -5,7 +5,7 @@ mod scan;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use crate::core::actions::CoverBatchAction;
@@ -240,27 +240,34 @@ pub type RepaintCallback = Arc<dyn Fn() + Send + Sync>;
 
 pub struct WorkerHandle {
     cmd_tx: mpsc::Sender<WorkerCommand>,
+    fast_tx: mpsc::Sender<WorkerCommand>,
     event_rx: mpsc::Receiver<WorkerEvent>,
     cancel_scan: Arc<AtomicBool>,
     _join: thread::JoinHandle<()>,
+    _fast_join: thread::JoinHandle<()>,
 }
 
 impl WorkerHandle {
     pub fn spawn(on_event: RepaintCallback) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
+        let (fast_tx, fast_rx) = mpsc::channel::<WorkerCommand>();
         let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
         let cancel_scan = Arc::new(AtomicBool::new(false));
         let cancel_clone = Arc::clone(&cancel_scan);
         let next_id = Arc::new(AtomicU64::new(1));
+        let shared_db_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
 
+        let shared_heavy = Arc::clone(&shared_db_path);
+        let event_tx_heavy = event_tx.clone();
+        let on_event_heavy = Arc::clone(&on_event);
         let join = thread::Builder::new()
             .name("krate-worker".to_string())
             .spawn(move || {
                 let emit = |ev: WorkerEvent| {
-                    let _ = event_tx.send(ev);
-                    on_event();
+                    let _ = event_tx_heavy.send(ev);
+                    on_event_heavy();
                 };
-                let mut lib_state = WorkerLibraryState::default();
+                let mut lib_state = WorkerLibraryState::with_shared(shared_heavy);
 
                 while let Ok(cmd) = cmd_rx.recv() {
                     dispatch_command(cmd, &mut lib_state, &cancel_clone, &next_id, &emit);
@@ -268,11 +275,33 @@ impl WorkerHandle {
             })
             .expect("Failed to spawn worker thread");
 
+        let fast_join = thread::Builder::new()
+            .name("krate-fast-worker".to_string())
+            .spawn(move || {
+                let emit = |ev: WorkerEvent| {
+                    let _ = event_tx.send(ev);
+                    on_event();
+                };
+                let mut fast_lib = WorkerLibraryState::default();
+                let dummy_cancel = AtomicBool::new(false);
+                let dummy_id = AtomicU64::new(0);
+
+                while let Ok(cmd) = fast_rx.recv() {
+                    if let Ok(guard) = shared_db_path.lock() {
+                        fast_lib.active_db = guard.clone();
+                    }
+                    dispatch_command(cmd, &mut fast_lib, &dummy_cancel, &dummy_id, &emit);
+                }
+            })
+            .expect("Failed to spawn fast worker thread");
+
         Self {
             cmd_tx,
+            fast_tx,
             event_rx,
             cancel_scan,
             _join: join,
+            _fast_join: fast_join,
         }
     }
 
@@ -280,7 +309,16 @@ impl WorkerHandle {
         if matches!(cmd, WorkerCommand::ScanPaths { .. }) {
             self.cancel_scan.store(true, Ordering::Relaxed);
         }
-        let _ = self.cmd_tx.send(cmd);
+        if matches!(
+            cmd,
+            WorkerCommand::LoadCovers { .. }
+                | WorkerCommand::SearchOnline { .. }
+                | WorkerCommand::FetchOnlineRelease { .. }
+        ) {
+            let _ = self.fast_tx.send(cmd);
+        } else {
+            let _ = self.cmd_tx.send(cmd);
+        }
     }
 
     pub fn cancel_current_scan(&self) {
@@ -315,6 +353,7 @@ fn dispatch_command(
                 recursive,
                 &options,
                 &library,
+                lib_state,
                 cancel_scan,
                 next_id,
                 emit,
@@ -326,7 +365,7 @@ fn dispatch_command(
             library_db_path,
         } => {
             lib_state.set_if_present(&library_db_path);
-            handle_save(tracks, options, library_db_path, emit);
+            handle_save(tracks, options, library_db_path, lib_state, emit);
         }
         WorkerCommand::RenameTracks {
             jobs,

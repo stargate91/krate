@@ -11,21 +11,27 @@ pub mod table;
 pub mod toolbar;
 pub mod view_state;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
 
+use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange};
 use crate::core::cover_cache::CoverCache;
+use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat};
 use crate::core::i18n::Strings;
-use crate::core::model::{CoverArt, TagData, TrackSnapshot};
-use crate::core::numbering::NumberingOptions;
+use crate::core::model::{CoverArt, MultiCoverSummary, TagData, TrackSnapshot};
+use crate::core::numbering::{NumberingOptions, NumberingPreviewRow};
+use crate::core::pattern::{
+    ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
+};
 use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
 use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
 use definitions::ExternalDefinitions;
+use dialogs::PreviewCache;
 
 pub use crate::core::platform::split_command_args;
 
@@ -66,6 +72,18 @@ pub struct InlineCellEdit {
     pub just_started: bool,
 }
 
+type CharReplaceRules = Vec<(String, String)>;
+type MetadataExportPreviewKey = (
+    u64,
+    ExportFormat,
+    String,
+    String,
+    String,
+    Option<String>,
+    Vec<(String, String)>,
+);
+type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
+
 #[derive(Default)]
 pub struct DialogState {
     pub active: ActiveDialog,
@@ -79,6 +97,18 @@ pub struct DialogState {
     pub covers: ManageCoversDialogState,
     pub text_to_tag_content: String,
     pub cover_zoom_open: bool,
+    pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
+    pub f2f_preview:
+        PreviewCache<(u64, String, String, CharReplaceRules), Result<Vec<RenamePreview>, String>>,
+    pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,
+    pub text2tag_preview: PreviewCache<(u64, String, String), Result<Vec<TextTagPreview>, String>>,
+    pub t2t_preview:
+        PreviewCache<(u64, String, String, CharReplaceRules), Vec<TagToTagPreviewRow>>,
+    pub numbering_preview: PreviewCache<(u64, NumberingOptions), Vec<NumberingPreviewRow>>,
+    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, bool, String), (String, String)>,
+    pub metadata_preview: PreviewCache<MetadataExportPreviewKey, (ExportOutput, String)>,
+    pub batch_single_preview: PreviewCache<(u64, BatchAction), BatchSinglePreviewVal>,
+    pub batch_group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
 }
 
 #[derive(Debug, Default)]
@@ -104,13 +134,20 @@ pub struct KrateApp {
 
     pub editor_buffers: HashMap<String, String>,
     pub editor_keep: HashMap<String, bool>,
+    pub editor_dirty_fields: HashSet<String>,
+    pub editor_extra_dirty: bool,
     pub editor_sync_needed: bool,
 
     pub cover_cache: CoverCache,
+    pub cached_cover_summary: Option<MultiCoverSummary>,
     pub pending_cover_history: Option<(String, Vec<TrackSnapshot>)>,
     pub cover_texture: Option<(u64, usize, egui::TextureHandle)>,
+    pub cover_zoom_texture: Option<(u64, usize, egui::TextureHandle)>,
     pub selected_cover_idx: usize,
     pub cover_drop_rect: Option<egui::Rect>,
+
+    pub frame_dirty_count: usize,
+    pub ui_rev: u64,
 
     pub last_scan_paths: Vec<PathBuf>,
     pub pending_delete_ids: Vec<u64>,
@@ -161,12 +198,18 @@ impl KrateApp {
             tag_clipboard: Vec::new(),
             editor_buffers: HashMap::new(),
             editor_keep: HashMap::new(),
+            editor_dirty_fields: HashSet::new(),
+            editor_extra_dirty: false,
             editor_sync_needed: true,
             cover_cache: CoverCache::default(),
+            cached_cover_summary: None,
             pending_cover_history: None,
             cover_texture: None,
+            cover_zoom_texture: None,
             selected_cover_idx: 0,
             cover_drop_rect: None,
+            frame_dirty_count: 0,
+            ui_rev: 1,
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
             pending_strip_ids: Vec::new(),
@@ -185,6 +228,14 @@ impl KrateApp {
 
     pub fn strings(&self) -> &'static Strings {
         self.settings.locale.strings()
+    }
+
+    pub fn invalidate_selection_caches(&mut self) {
+        self.cover_texture = None;
+        self.cover_zoom_texture = None;
+        self.cached_cover_summary = None;
+        self.editor_sync_needed = true;
+        self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 }
 
@@ -235,11 +286,15 @@ impl eframe::App for KrateApp {
         self.process_worker_events(&ctx);
         self.handle_shortcuts_and_dnd(&ctx);
 
+        if self.ws.view_dirty || self.editor_sync_needed {
+            self.ui_rev = self.ui_rev.wrapping_add(1);
+        }
         if self.ws.view_dirty {
             self.ws
                 .refresh_visible_view(&self.settings, self.worker_status.scanning);
         }
         self.ensure_selected_covers_loaded();
+        self.frame_dirty_count = self.ws.dirty_count();
 
         toolbar::show_toolbar(self, ui);
         status::show_status_bar(self, ui);

@@ -242,12 +242,15 @@ impl KrateApp {
         }
         if alt_up {
             self.ws.move_selected_rows(-1);
+            self.ui_rev = self.ui_rev.wrapping_add(1);
         }
         if alt_down {
             self.ws.move_selected_rows(1);
+            self.ui_rev = self.ui_rev.wrapping_add(1);
         }
         if alt_pgdn {
             self.ws.move_selected_to_bottom();
+            self.ui_rev = self.ui_rev.wrapping_add(1);
         }
         if f5_key {
             self.refresh_workspace();
@@ -271,15 +274,15 @@ impl KrateApp {
         }
         if ctrl_a {
             self.ws.select_all_visible();
-            self.editor_sync_needed = true;
+            self.invalidate_selection_caches();
         }
         if ctrl_shift_a {
             self.ws.invert_selection();
-            self.editor_sync_needed = true;
+            self.invalidate_selection_caches();
         }
         if ctrl_u {
             self.ws.unselect_all();
-            self.editor_sync_needed = true;
+            self.invalidate_selection_caches();
         }
         if !dropped.is_empty() {
             let over_cover = match (self.cover_drop_rect, drop_pos) {

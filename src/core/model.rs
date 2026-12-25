@@ -214,9 +214,10 @@ impl CoverArt {
         description: impl Into<String>,
         bytes: Vec<u8>,
     ) -> Self {
-        let dims = image::load_from_memory(&bytes)
+        let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
             .ok()
-            .map(|img| (img.width(), img.height()));
+            .and_then(|r| r.into_dimensions().ok());
         Self {
             pic_type,
             mime_type: mime_type.into(),

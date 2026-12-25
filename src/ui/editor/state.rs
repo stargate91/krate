@@ -44,6 +44,8 @@ fn aggregate_field_dyn(tracks: &[&Track], field_name: &str) -> (String, bool) {
 pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
     app.editor_buffers.clear();
     app.editor_keep.clear();
+    app.editor_dirty_fields.clear();
+    app.editor_extra_dirty = false;
     if app.ws.selected_ids.is_empty() {
         app.editor_sync_needed = false;
         return;
@@ -55,6 +57,8 @@ pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
         .iter()
         .filter_map(|id| app.ws.track_by_id(*id))
         .collect();
+
+    app.editor_extra_dirty = selected.iter().any(|t| !t.extra_diffs().is_empty());
 
     for def in &app.settings.tag_panel_fields {
         let key = def.field_name.trim().to_ascii_uppercase();
@@ -77,18 +81,55 @@ pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
                 val = dv.to_string();
             }
         }
+        if is_field_dirty_in_tracks(&selected, &key) {
+            app.editor_dirty_fields.insert(key.clone());
+        }
         app.editor_buffers.insert(key.clone(), val);
         app.editor_keep.insert(key, keep);
     }
     app.editor_sync_needed = false;
 }
 
+fn is_field_dirty_in_tracks(tracks: &[&Track], field_name: &str) -> bool {
+    if let Some(fk) = FieldKey::from_name(field_name) {
+        tracks.iter().any(|t| t.is_field_dirty(fk))
+    } else {
+        tracks
+            .iter()
+            .any(|t| t.current_tags.get_extra_joined(field_name) != t.original_tags.get_extra_joined(field_name))
+    }
+}
+
 pub(super) fn is_field_dirty_in_selection(app: &KrateApp, field_name: &str) -> bool {
-    app.ws.selected_ids.iter().any(|id| {
-        app.ws.track_by_id(*id).is_some_and(|t| {
-            t.current_tags.get_any(field_name) != t.original_tags.get_any(field_name)
+    app.editor_dirty_fields.contains(field_name)
+}
+
+pub(super) fn refresh_field_dirty_flag(app: &mut KrateApp, field_name: &str) {
+    let dirty = if let Some(fk) = FieldKey::from_name(field_name) {
+        app.ws
+            .selected_ids
+            .iter()
+            .any(|id| app.ws.track_by_id(*id).is_some_and(|t| t.is_field_dirty(fk)))
+    } else {
+        app.ws.selected_ids.iter().any(|id| {
+            app.ws.track_by_id(*id).is_some_and(|t| {
+                t.current_tags.get_extra_joined(field_name)
+                    != t.original_tags.get_extra_joined(field_name)
+            })
         })
-    })
+    };
+    if dirty {
+        app.editor_dirty_fields.insert(field_name.to_string());
+    } else {
+        app.editor_dirty_fields.remove(field_name);
+    }
+    if FieldKey::from_name(field_name).is_none() {
+        app.editor_extra_dirty = app.ws.selected_ids.iter().any(|id| {
+            app.ws
+                .track_by_id(*id)
+                .is_some_and(|t| !t.extra_diffs().is_empty())
+        });
+    }
 }
 
 pub(super) fn field_display_label(app: &KrateApp, def: &TagPanelFieldDef) -> String {
@@ -115,22 +156,37 @@ pub(super) fn apply_field_to_selection(
     let s = app.strings();
     let mut ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
     ids.sort_unstable();
-    let before = app.ws.capture_snapshots(&ids);
-    for &id in &ids {
-        if let Some(tr) = app.ws.track_by_id_mut(id) {
-            tr.current_tags.set_any(field_name, value.to_string());
-        }
-    }
     let coalesce_tag = if coalesce {
         FieldKey::from_name(field_name).map(|fk| (ids.first().copied().unwrap_or(0), fk))
     } else {
         None
     };
-    app.ws.push_tag_history(
-        format!("{label} {}", s.hist_edit_suffix),
-        before,
-        coalesce_tag,
-    );
+
+    if let Some(tag) = coalesce_tag
+        && app.ws.history.matches_coalesce(Some(tag), ids.len())
+    {
+        for &id in &ids {
+            if let Some(tr) = app.ws.track_by_id_mut(id) {
+                tr.current_tags.set_any(field_name, value.to_string());
+            }
+        }
+        let after = app.ws.capture_snapshots(&ids);
+        let _ = app.ws.history.update_coalesced_after(tag, after);
+    } else {
+        let before = app.ws.capture_snapshots(&ids);
+        for &id in &ids {
+            if let Some(tr) = app.ws.track_by_id_mut(id) {
+                tr.current_tags.set_any(field_name, value.to_string());
+            }
+        }
+        app.ws.push_tag_history(
+            format!("{label} {}", s.hist_edit_suffix),
+            before,
+            coalesce_tag,
+        );
+    }
+    refresh_field_dirty_flag(app, field_name);
+    app.ui_rev = app.ui_rev.wrapping_add(1);
 }
 
 pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, label: &str) {
@@ -148,6 +204,7 @@ pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, la
     app.editor_sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
+    app.ui_rev = app.ui_rev.wrapping_add(1);
 }
 
 pub(super) fn collect_genre_options(app: &KrateApp) -> Vec<String> {

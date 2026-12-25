@@ -1,31 +1,39 @@
 use std::fs;
-use std::io::Write;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 /// Rebuilds a FLAC file's metadata block header to standardize a single trailing PADDING block
 /// of `target_padding` bytes (default 4096). Returns `Ok(true)` if modified, `Ok(false)` if already optimal.
 pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read FLAC ({}): {e}", path.display()))?;
-    if bytes.len() < 8 || &bytes[0..4] != b"fLaC" {
+    let f = fs::File::open(path).map_err(|e| format!("Failed to read FLAC ({}): {e}", path.display()))?;
+    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut reader = BufReader::new(f);
+
+    let mut magic = [0u8; 4];
+    if file_len < 8 || reader.read_exact(&mut magic).is_err() || &magic != b"fLaC" {
         return Err(format!("Not a valid FLAC file: {}", path.display()));
     }
 
-    let mut pos = 4usize;
-    let mut blocks: Vec<(u8, &[u8])> = Vec::new();
+    let mut pos = 4u64;
+    let mut blocks: Vec<(u8, Vec<u8>)> = Vec::new();
     let mut padding_blocks = 0usize;
     let mut last_was_exact_padding = false;
     let mut finished = false;
+    let mut hdr_buf = [0u8; 4];
 
-    while pos + 4 <= bytes.len() {
-        let hdr = bytes[pos];
+    while pos + 4 <= file_len {
+        reader
+            .read_exact(&mut hdr_buf)
+            .map_err(|e| format!("Corrupt FLAC metadata block in {}: {e}", path.display()))?;
+        let hdr = hdr_buf[0];
         let is_last = (hdr & 0x80) != 0;
         let btype = hdr & 0x7F;
-        let len = ((bytes[pos + 1] as usize) << 16)
-            | ((bytes[pos + 2] as usize) << 8)
-            | (bytes[pos + 3] as usize);
+        let len = ((hdr_buf[1] as usize) << 16)
+            | ((hdr_buf[2] as usize) << 8)
+            | (hdr_buf[3] as usize);
         let data_start = pos + 4;
-        let data_end = data_start.saturating_add(len);
-        if data_end > bytes.len() {
+        let data_end = data_start.saturating_add(len as u64);
+        if data_end > file_len {
             return Err(format!("Corrupt FLAC metadata block in {}", path.display()));
         }
         if btype == 1 {
@@ -33,8 +41,15 @@ pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, St
             if is_last && len == target_padding {
                 last_was_exact_padding = true;
             }
+            reader
+                .seek(SeekFrom::Current(len as i64))
+                .map_err(|e| format!("Failed to seek FLAC ({}): {e}", path.display()))?;
         } else {
-            blocks.push((btype, &bytes[data_start..data_end]));
+            let mut payload = vec![0u8; len];
+            reader
+                .read_exact(&mut payload)
+                .map_err(|e| format!("Corrupt FLAC metadata block in {}: {e}", path.display()))?;
+            blocks.push((btype, payload));
         }
         pos = data_end;
         if is_last {
@@ -53,40 +68,53 @@ pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, St
         return Ok(false);
     }
 
-    let audio_frames = &bytes[pos..];
-    let mut out = Vec::with_capacity(bytes.len() + target_padding + 16);
-    out.extend_from_slice(b"fLaC");
-
-    let has_pad = target_padding > 0;
-    for (idx, (btype, payload)) in blocks.iter().enumerate() {
-        let is_last = !has_pad && idx + 1 == blocks.len();
-        let hdr = (if is_last { 0x80 } else { 0x00 }) | (*btype & 0x7F);
-        let len = payload.len();
-        out.push(hdr);
-        out.push(((len >> 16) & 0xFF) as u8);
-        out.push(((len >> 8) & 0xFF) as u8);
-        out.push((len & 0xFF) as u8);
-        out.extend_from_slice(payload);
-    }
-
-    if has_pad {
-        let pad_len = target_padding.min(0xFF_FFFF);
-        out.push(0x80 | 1);
-        out.push(((pad_len >> 16) & 0xFF) as u8);
-        out.push(((pad_len >> 8) & 0xFF) as u8);
-        out.push((pad_len & 0xFF) as u8);
-        out.resize(out.len() + pad_len, 0);
-    }
-
-    out.extend_from_slice(audio_frames);
-
     let tmp_path = path.with_extension("flac_krate_tmp");
     {
-        let mut f = fs::File::create(&tmp_path)
+        let out_file = fs::File::create(&tmp_path)
             .map_err(|e| format!("Failed to create temp FLAC: {e}"))?;
-        f.write_all(&out)
+        let mut writer = BufWriter::with_capacity(65536, out_file);
+        writer
+            .write_all(b"fLaC")
             .map_err(|e| format!("Failed to write temp FLAC: {e}"))?;
+
+        let has_pad = target_padding > 0;
+        for (idx, (btype, payload)) in blocks.iter().enumerate() {
+            let is_last = !has_pad && idx + 1 == blocks.len();
+            let hdr = (if is_last { 0x80 } else { 0x00 }) | (*btype & 0x7F);
+            let len = payload.len();
+            let block_hdr = [
+                hdr,
+                ((len >> 16) & 0xFF) as u8,
+                ((len >> 8) & 0xFF) as u8,
+                (len & 0xFF) as u8,
+            ];
+            writer
+                .write_all(&block_hdr)
+                .and_then(|()| writer.write_all(payload))
+                .map_err(|e| format!("Failed to write temp FLAC: {e}"))?;
+        }
+
+        if has_pad {
+            let pad_len = target_padding.min(0xFF_FFFF);
+            let pad_hdr = [
+                0x80 | 1,
+                ((pad_len >> 16) & 0xFF) as u8,
+                ((pad_len >> 8) & 0xFF) as u8,
+                (pad_len & 0xFF) as u8,
+            ];
+            writer
+                .write_all(&pad_hdr)
+                .and_then(|()| writer.write_all(&vec![0u8; pad_len]))
+                .map_err(|e| format!("Failed to write temp FLAC: {e}"))?;
+        }
+
+        std::io::copy(&mut reader, &mut writer)
+            .map_err(|e| format!("Failed to copy FLAC audio frames: {e}"))?;
+        writer
+            .flush()
+            .map_err(|e| format!("Failed to flush temp FLAC: {e}"))?;
     }
+    drop(reader);
     fs::rename(&tmp_path, path).map_err(|e| {
         let _ = fs::remove_file(&tmp_path);
         format!("Failed to replace FLAC ({}): {e}", path.display())

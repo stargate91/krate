@@ -28,7 +28,24 @@ fn is_standard_ape_key(key: &str) -> bool {
 }
 
 pub(super) fn read_ape_into(ape: &ApeTag, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
-    let generic = Tag::from(ape.clone());
+    let pic_count = ape
+        .into_iter()
+        .filter(|item| {
+            matches!(item.value(), ItemValue::Binary(_))
+                || item.key().trim().to_ascii_lowercase().starts_with("cover art")
+        })
+        .count();
+    let generic = if pic_count == 0 {
+        Tag::from(ape.clone())
+    } else {
+        let mut stripped = ApeTag::new();
+        for item in ape {
+            if !matches!(item.value(), ItemValue::Binary(_)) {
+                stripped.insert(item.clone());
+            }
+        }
+        Tag::from(stripped)
+    };
     read_generic_tag_into(&generic, Some(TagFamily::Ape), rules, tags);
 
     for item in ape {
@@ -66,7 +83,7 @@ pub(super) fn read_ape_into(ape: &ApeTag, rules: &[FieldMappingRule], tags: &mut
         }
     }
 
-    generic.pictures().len()
+    pic_count
 }
 
 pub(super) fn build_updated_ape(

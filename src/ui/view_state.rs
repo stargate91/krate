@@ -13,8 +13,7 @@ impl KrateApp {
             match entry.payload {
                 HistoryPayload::Tags { before, .. } => {
                     self.ws.apply_snapshots(&before);
-                    self.cover_texture = None;
-                    self.editor_sync_needed = true;
+                    self.invalidate_selection_caches();
                 }
                 HistoryPayload::Rename { moves } => {
                     let jobs: Vec<(u64, PathBuf, PathBuf)> = moves
@@ -39,8 +38,7 @@ impl KrateApp {
             match entry.payload {
                 HistoryPayload::Tags { after, .. } => {
                     self.ws.apply_snapshots(&after);
-                    self.cover_texture = None;
-                    self.editor_sync_needed = true;
+                    self.invalidate_selection_caches();
                 }
                 HistoryPayload::Rename { moves } => {
                     self.worker_status.renaming = true;

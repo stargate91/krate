@@ -45,8 +45,16 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            let targets = app.ws.target_tracks_for_tool();
-            match preview_filename_to_tag_any(&targets, &app.settings.filename_to_tag_pattern) {
+            let cache_key = (app.ui_rev, app.settings.filename_to_tag_pattern.clone());
+            let preview_res = {
+                let ws = &app.ws;
+                let pat = &app.settings.filename_to_tag_pattern;
+                app.dialogs.f2t_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_filename_to_tag_any(&targets, pat)
+                })
+            };
+            match preview_res {
                 Ok(previews) => {
                     let matched_count = previews.iter().filter(|p| p.matched).count();
                     ui.label(format!(
@@ -157,12 +165,21 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             );
             ui.separator();
 
-            let targets = app.ws.target_tracks_for_tool();
-            match preview_text_file_to_tag(
-                &targets,
-                &app.dialogs.text_to_tag_content,
-                &app.settings.text_to_tag_pattern,
-            ) {
+            let cache_key = (
+                app.ui_rev,
+                app.dialogs.text_to_tag_content.clone(),
+                app.settings.text_to_tag_pattern.clone(),
+            );
+            let preview_res = {
+                let ws = &app.ws;
+                let content = &app.dialogs.text_to_tag_content;
+                let pat = &app.settings.text_to_tag_pattern;
+                app.dialogs.text2tag_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_text_file_to_tag(&targets, content, pat)
+                })
+            };
+            match preview_res {
                 Ok(previews) => {
                     let matched_count = previews.iter().filter(|p| p.matched).count();
                     ui.label(format!("Matched {matched_count}/{} lines:", previews.len()));

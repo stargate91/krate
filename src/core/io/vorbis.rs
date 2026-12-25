@@ -37,7 +37,16 @@ pub(super) fn read_vorbis_into(
     rules: &[FieldMappingRule],
     tags: &mut TagData,
 ) -> usize {
-    let generic = Tag::from(vc.clone());
+    let pic_count = vc.pictures().len();
+    let generic = if pic_count == 0 {
+        Tag::from(vc.clone())
+    } else {
+        let mut stripped = VorbisComments::new();
+        for (k, v) in vc.items() {
+            stripped.push(k.to_string(), v.to_string());
+        }
+        Tag::from(stripped)
+    };
     read_generic_tag_into(&generic, Some(TagFamily::Vorbis), rules, tags);
 
     for (k, v) in vc.items() {
@@ -63,7 +72,7 @@ pub(super) fn read_vorbis_into(
         }
     }
 
-    vc.pictures().len()
+    pic_count
 }
 
 pub(super) fn build_updated_vorbis(

@@ -5,12 +5,13 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use crate::core::io::{
-    ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk,
-    read_tracks_with_chapters, save_track_with_options,
+    ReadOptions, SaveOptions, is_supported_audio, read_tracks_with_chapters_and_covers,
+    save_track_with_options,
 };
 use crate::core::library_db::LibraryDb;
 use crate::core::model::{CoverArt, CoverEdit, Track};
 
+use super::library::WorkerLibraryState;
 use super::{LibraryScanOptions, WorkerEvent};
 
 fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
@@ -51,6 +52,7 @@ pub(super) fn handle_scan(
     recursive: bool,
     options: &ReadOptions,
     library: &LibraryScanOptions,
+    lib_state: &mut WorkerLibraryState,
     cancel: &AtomicBool,
     next_id: &AtomicU64,
     emit: &impl Fn(WorkerEvent),
@@ -76,10 +78,11 @@ pub(super) fn handle_scan(
         library
             .db_path
             .as_deref()
-            .and_then(|p| LibraryDb::open(p).ok())
+            .and_then(|p| lib_state.open_or_reuse(p).ok())
     } else {
         None
     };
+    let norm_include_dirs = LibraryDb::normalize_include_dirs(&library.include_dirs);
 
     let mut scanned = 0usize;
     let mut errors = 0usize;
@@ -100,7 +103,7 @@ pub(super) fn handle_scan(
 
         for path in chunk {
             if let Some(ref db) = lib_db
-                && LibraryDb::should_cache_path(path, &library.include_dirs)
+                && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs)
             {
                 let id = next_id.fetch_add(1, Ordering::Relaxed);
                 if let Some(cached_track) = db.get_if_fresh(path, id) {
@@ -119,19 +122,15 @@ pub(super) fn handle_scan(
             .map(|path| {
                 let alloc = || next_id.fetch_add(1, Ordering::Relaxed);
                 let cache_this = has_lib_db
-                    && LibraryDb::should_cache_path(path, &library.include_dirs);
-                match read_tracks_with_chapters(path, &alloc, options) {
-                    Ok(ts) => {
-                        let covs = if cache_this
-                            && ts.len() == 1
-                            && ts[0].subsong_index.is_none()
-                            && ts[0].original_cover_count > 0
-                        {
-                            read_covers_from_disk(path).ok()
+                    && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs);
+                match read_tracks_with_chapters_and_covers(path, &alloc, options, cache_this) {
+                    Ok((ts, covs)) => {
+                        let keep_covs = if cache_this && ts.len() == 1 && ts[0].subsong_index.is_none() {
+                            covs
                         } else {
                             None
                         };
-                        (path.clone(), Ok((ts, covs)))
+                        (path.clone(), Ok((ts, keep_covs)))
                     }
                     Err(e) => (path.clone(), Err(e)),
                 }
@@ -147,7 +146,7 @@ pub(super) fn handle_scan(
                     if lib_db.is_some()
                         && ts.len() == 1
                         && ts[0].subsong_index.is_none()
-                        && LibraryDb::should_cache_path(&path, &library.include_dirs)
+                        && LibraryDb::should_cache_path_normalized(&path, &norm_include_dirs)
                     {
                         to_cache.push((ts[0].clone(), covs));
                     }
@@ -198,6 +197,7 @@ pub(super) fn handle_save(
     tracks: Vec<Track>,
     options: SaveOptions,
     library_db_path: Option<PathBuf>,
+    lib_state: &mut WorkerLibraryState,
     emit: &impl Fn(WorkerEvent),
 ) {
     let total = tracks.len();
@@ -205,7 +205,7 @@ pub(super) fn handle_save(
     let mut failed = 0usize;
     let mut lib_db = library_db_path
         .as_deref()
-        .and_then(|p| LibraryDb::open(p).ok());
+        .and_then(|p| lib_state.open_or_reuse(p).ok());
 
     for (idx, chunk) in tracks.chunks(32).enumerate() {
         let results: Vec<(usize, Result<(), String>)> = chunk

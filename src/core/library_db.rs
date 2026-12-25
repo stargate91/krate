@@ -58,6 +58,27 @@ impl LibraryDb {
         Ok(Self { conn })
     }
 
+    pub fn normalize_include_dirs(include_dirs: &[PathBuf]) -> Vec<String> {
+        include_dirs
+            .iter()
+            .map(|dir| {
+                let norm = normalize_path_key(dir);
+                format!("{norm}/")
+            })
+            .collect()
+    }
+
+    pub fn should_cache_path_normalized(path: &Path, normalized_prefixes: &[String]) -> bool {
+        if normalized_prefixes.is_empty() {
+            return true;
+        }
+        let norm_path = normalize_path_key(path);
+        normalized_prefixes.iter().any(|prefix| {
+            let dir_no_slash = &prefix[..prefix.len().saturating_sub(1)];
+            norm_path == dir_no_slash || norm_path.starts_with(prefix)
+        })
+    }
+
     pub fn should_cache_path(path: &Path, include_dirs: &[PathBuf]) -> bool {
         if include_dirs.is_empty() {
             return true;
@@ -85,26 +106,28 @@ impl LibraryDb {
         let (mtime_ns, file_size) = Self::file_mtime_and_size(path)?;
         let key = normalize_path_key(path);
 
-        let row: Option<(i64, i64, String, String, String, String, String, String, String)> = self
+        let mut stmt = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT mtime_ns, file_size, tag_data_json, properties_json, tag_summary, tag_read, cover_hashes_json, file_mod_date, file_create_date
                  FROM files WHERE path = ?1",
-                params![key],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                        r.get(8)?,
-                    ))
-                },
             )
+            .ok()?;
+
+        let row: Option<(i64, i64, String, String, String, String, String, String, String)> = stmt
+            .query_row(params![key], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
             .optional()
             .ok()
             .flatten();
@@ -158,26 +181,24 @@ impl LibraryDb {
 
     pub fn get_covers(&self, path: &Path) -> Option<Vec<CoverArt>> {
         let key = normalize_path_key(path);
-        let hashes_json: String = self
+        let mut f_stmt = self
             .conn
-            .query_row(
-                "SELECT cover_hashes_json FROM files WHERE path = ?1",
-                params![key],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT cover_hashes_json FROM files WHERE path = ?1")
+            .ok()?;
+        let hashes_json: String = f_stmt
+            .query_row(params![key], |r| r.get(0))
             .optional()
             .ok()
             .flatten()?;
         let hashes: Vec<String> = serde_json::from_str(&hashes_json).ok()?;
+        let mut c_stmt = self
+            .conn
+            .prepare_cached("SELECT pic_type, mime_type, description, data FROM covers WHERE hash = ?1")
+            .ok()?;
         let mut covers = Vec::with_capacity(hashes.len());
         for h in hashes {
-            let row: Option<(String, String, String, Vec<u8>)> = self
-                .conn
-                .query_row(
-                    "SELECT pic_type, mime_type, description, data FROM covers WHERE hash = ?1",
-                    params![h],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )
+            let row: Option<(String, String, String, Vec<u8>)> = c_stmt
+                .query_row(params![h], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .optional()
                 .ok()
                 .flatten();
@@ -280,68 +301,76 @@ impl LibraryDb {
             .conn
             .transaction()
             .map_err(|e| format!("Begin library transaction failed: {e}"))?;
-        for (track, covers) in items {
-            let (mtime_ns, file_size) = Self::file_mtime_and_size(&track.path)
-                .unwrap_or((0, track.file_size_bytes));
-            let key = normalize_path_key(&track.path);
-            let cover_hashes: Vec<String> = if let Some(list) = covers {
-                let mut hashes = Vec::with_capacity(list.len());
-                for art in *list {
-                    let h = hash_cover(art);
-                    let _ = tx.execute(
-                        "INSERT OR IGNORE INTO covers (hash, pic_type, mime_type, description, data)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![
+        {
+            let mut cov_stmt = tx
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO covers (hash, pic_type, mime_type, description, data)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(|e| format!("Prepare cover insert failed: {e}"))?;
+            let mut file_stmt = tx
+                .prepare_cached(
+                    "INSERT INTO files (
+                         path, mtime_ns, file_size, tag_data_json, properties_json,
+                         tag_summary, tag_read, cover_hashes_json, file_mod_date, file_create_date
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     ON CONFLICT(path) DO UPDATE SET
+                         mtime_ns = excluded.mtime_ns,
+                         file_size = excluded.file_size,
+                         tag_data_json = excluded.tag_data_json,
+                         properties_json = excluded.properties_json,
+                         tag_summary = excluded.tag_summary,
+                         tag_read = excluded.tag_read,
+                         cover_hashes_json = excluded.cover_hashes_json,
+                         file_mod_date = excluded.file_mod_date,
+                         file_create_date = excluded.file_create_date",
+                )
+                .map_err(|e| format!("Prepare file upsert failed: {e}"))?;
+
+            for (track, covers) in items {
+                let (mtime_ns, file_size) = Self::file_mtime_and_size(&track.path)
+                    .unwrap_or((0, track.file_size_bytes));
+                let key = normalize_path_key(&track.path);
+                let cover_hashes: Vec<String> = if let Some(list) = covers {
+                    let mut hashes = Vec::with_capacity(list.len());
+                    for art in *list {
+                        let h = hash_cover(art);
+                        let _ = cov_stmt.execute(params![
                             h,
                             art.pic_type.label(),
                             art.mime_type,
                             art.description,
                             art.data.as_slice()
-                        ],
-                    );
-                    hashes.push(h);
-                }
-                hashes
-            } else {
-                Vec::new()
-            };
+                        ]);
+                        hashes.push(h);
+                    }
+                    hashes
+                } else {
+                    Vec::new()
+                };
 
-            let tag_json = serde_json::to_string(&track.current_tags)
-                .map_err(|e| format!("Serialize TagData failed: {e}"))?;
-            let props_json = serde_json::to_string(&track.properties)
-                .map_err(|e| format!("Serialize AudioProperties failed: {e}"))?;
-            let hashes_json = serde_json::to_string(&cover_hashes)
-                .map_err(|e| format!("Serialize cover hashes failed: {e}"))?;
+                let tag_json = serde_json::to_string(&track.current_tags)
+                    .map_err(|e| format!("Serialize TagData failed: {e}"))?;
+                let props_json = serde_json::to_string(&track.properties)
+                    .map_err(|e| format!("Serialize AudioProperties failed: {e}"))?;
+                let hashes_json = serde_json::to_string(&cover_hashes)
+                    .map_err(|e| format!("Serialize cover hashes failed: {e}"))?;
 
-            tx.execute(
-                "INSERT INTO files (
-                     path, mtime_ns, file_size, tag_data_json, properties_json,
-                     tag_summary, tag_read, cover_hashes_json, file_mod_date, file_create_date
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                 ON CONFLICT(path) DO UPDATE SET
-                     mtime_ns = excluded.mtime_ns,
-                     file_size = excluded.file_size,
-                     tag_data_json = excluded.tag_data_json,
-                     properties_json = excluded.properties_json,
-                     tag_summary = excluded.tag_summary,
-                     tag_read = excluded.tag_read,
-                     cover_hashes_json = excluded.cover_hashes_json,
-                     file_mod_date = excluded.file_mod_date,
-                     file_create_date = excluded.file_create_date",
-                params![
-                    key,
-                    mtime_ns,
-                    file_size as i64,
-                    tag_json,
-                    props_json,
-                    track.tag_summary,
-                    track.tag_read,
-                    hashes_json,
-                    track.file_mod_date,
-                    track.file_create_date
-                ],
-            )
-            .map_err(|e| format!("Failed to upsert library track: {e}"))?;
+                file_stmt
+                    .execute(params![
+                        key,
+                        mtime_ns,
+                        file_size as i64,
+                        tag_json,
+                        props_json,
+                        track.tag_summary,
+                        track.tag_read,
+                        hashes_json,
+                        track.file_mod_date,
+                        track.file_create_date
+                    ])
+                    .map_err(|e| format!("Failed to upsert library track: {e}"))?;
+            }
         }
         tx.commit()
             .map_err(|e| format!("Commit library transaction failed: {e}"))
@@ -352,6 +381,21 @@ impl LibraryDb {
         let _ = self.conn.execute("DELETE FROM files WHERE path = ?1", params![key]);
     }
 
+    pub fn remove_paths_batch(&self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        if let Ok(tx) = self.conn.unchecked_transaction() {
+            if let Ok(mut stmt) = tx.prepare_cached("DELETE FROM files WHERE path = ?1") {
+                for p in paths {
+                    let key = normalize_path_key(p);
+                    let _ = stmt.execute(params![key]);
+                }
+            }
+            let _ = tx.commit();
+        }
+    }
+
     pub fn rename_path(&self, old_path: &Path, new_path: &Path) {
         let old_key = normalize_path_key(old_path);
         let new_key = normalize_path_key(new_path);
@@ -359,6 +403,24 @@ impl LibraryDb {
             "UPDATE OR REPLACE files SET path = ?2 WHERE path = ?1",
             params![old_key, new_key],
         );
+    }
+
+    pub fn rename_paths_batch(&self, moves: &[(PathBuf, PathBuf)]) {
+        if moves.is_empty() {
+            return;
+        }
+        if let Ok(tx) = self.conn.unchecked_transaction() {
+            if let Ok(mut stmt) =
+                tx.prepare_cached("UPDATE OR REPLACE files SET path = ?2 WHERE path = ?1")
+            {
+                for (old_p, new_p) in moves {
+                    let old_key = normalize_path_key(old_p);
+                    let new_key = normalize_path_key(new_p);
+                    let _ = stmt.execute(params![old_key, new_key]);
+                }
+            }
+            let _ = tx.commit();
+        }
     }
 
     pub fn cleanup_missing(&self) -> Result<(usize, usize), String> {
@@ -386,9 +448,6 @@ impl LibraryDb {
         }
 
         let removed_files = missing_paths.len();
-        for p in missing_paths {
-            let _ = self.conn.execute("DELETE FROM files WHERE path = ?1", params![p]);
-        }
 
         let mut cov_stmt = self
             .conn
@@ -401,12 +460,35 @@ impl LibraryDb {
             .collect();
         drop(cov_stmt);
 
-        let mut removed_covers = 0usize;
-        for h in all_hashes {
-            if !referenced_hashes.contains(&h) {
-                let _ = self.conn.execute("DELETE FROM covers WHERE hash = ?1", params![h]);
-                removed_covers += 1;
+        let orphaned_hashes: Vec<String> = all_hashes
+            .into_iter()
+            .filter(|h| !referenced_hashes.contains(h))
+            .collect();
+        let removed_covers = orphaned_hashes.len();
+
+        if removed_files > 0 || removed_covers > 0 {
+            let tx = self
+                .conn
+                .unchecked_transaction()
+                .map_err(|e| format!("Begin cleanup transaction failed: {e}"))?;
+            if removed_files > 0 {
+                let mut del_file = tx
+                    .prepare_cached("DELETE FROM files WHERE path = ?1")
+                    .map_err(|e| format!("Prepare file delete failed: {e}"))?;
+                for p in missing_paths {
+                    let _ = del_file.execute(params![p]);
+                }
             }
+            if removed_covers > 0 {
+                let mut del_cov = tx
+                    .prepare_cached("DELETE FROM covers WHERE hash = ?1")
+                    .map_err(|e| format!("Prepare cover delete failed: {e}"))?;
+                for h in orphaned_hashes {
+                    let _ = del_cov.execute(params![h]);
+                }
+            }
+            tx.commit()
+                .map_err(|e| format!("Commit cleanup transaction failed: {e}"))?;
         }
 
         Ok((removed_files, removed_covers))

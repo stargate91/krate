@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -47,10 +47,15 @@ pub(crate) fn encode_query_component(input: &str) -> String {
 }
 
 pub(crate) fn build_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .into()
+    static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    SHARED_AGENT
+        .get_or_init(|| {
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(15)))
+                .build()
+                .into()
+        })
+        .clone()
 }
 
 pub(crate) fn detect_image_mime(bytes: &[u8]) -> &'static str {

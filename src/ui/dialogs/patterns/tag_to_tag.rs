@@ -69,13 +69,22 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             });
             ui.separator();
 
-            let targets = app.ws.target_tracks_for_tool();
-            let rows = preview_tag_to_tag(
-                &targets,
-                &app.settings.t2t_target_field,
-                &app.settings.t2t_pattern,
-                &app.settings.filename_char_replacements,
+            let cache_key = (
+                app.ui_rev,
+                app.settings.t2t_target_field.clone(),
+                app.settings.t2t_pattern.clone(),
+                app.settings.filename_char_replacements.clone(),
             );
+            let rows = {
+                let ws = &app.ws;
+                let tf = &app.settings.t2t_target_field;
+                let pat = &app.settings.t2t_pattern;
+                let rules = &app.settings.filename_char_replacements;
+                app.dialogs.t2t_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_tag_to_tag(&targets, tf, pat, rules)
+                })
+            };
             let changed_rows = rows.iter().filter(|r| r.changed).count();
 
             egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {

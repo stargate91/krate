@@ -11,7 +11,7 @@ use menus::{MenuBarState, show_menu_bar};
 pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let s = app.strings();
-    let dirty_total = app.ws.dirty_count();
+    let dirty_total = app.frame_dirty_count;
     let has_selection = !app.ws.selected_ids.is_empty();
     let has_tracks = !app.ws.tracks.is_empty();
     let can_undo = app.ws.history.can_undo();

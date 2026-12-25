@@ -56,13 +56,22 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            let targets = app.ws.target_tracks_for_tool();
-            let previews = preview_tag_to_filename_with_rules(
-                &targets,
-                &app.settings.tag_to_filename_pattern,
+            let cache_key = (
+                app.ui_rev,
+                app.settings.tag_to_filename_pattern.clone(),
                 app.settings.pad_track_in_pattern,
-                &app.settings.filename_char_replacements,
+                app.settings.filename_char_replacements.clone(),
             );
+            let previews = {
+                let ws = &app.ws;
+                let pat = &app.settings.tag_to_filename_pattern;
+                let pad = app.settings.pad_track_in_pattern;
+                let rules = &app.settings.filename_char_replacements;
+                app.dialogs.t2f_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_tag_to_filename_with_rules(&targets, pat, pad, rules)
+                })
+            };
             let changed_count = previews
                 .iter()
                 .filter(|p| p.changed && p.error.is_none())
@@ -76,7 +85,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                 error_count
             ));
 
-            render_rename_preview_grid(ui, s, "t2f_preview_grid", 260.0, &previews);
+            render_rename_preview_grid(ui, s, "t2f_preview_grid", 260.0, previews);
 
             ui.separator();
             ui.horizontal(|ui| {
@@ -179,13 +188,23 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
             });
             ui.separator();
 
-            let targets = app.ws.target_tracks_for_tool();
-            match preview_filename_to_filename_with_rules(
-                &targets,
-                &app.settings.f2f_from_pattern,
-                &app.settings.f2f_to_pattern,
-                &app.settings.filename_char_replacements,
-            ) {
+            let cache_key = (
+                app.ui_rev,
+                app.settings.f2f_from_pattern.clone(),
+                app.settings.f2f_to_pattern.clone(),
+                app.settings.filename_char_replacements.clone(),
+            );
+            let preview_res = {
+                let ws = &app.ws;
+                let from_pat = &app.settings.f2f_from_pattern;
+                let to_pat = &app.settings.f2f_to_pattern;
+                let rules = &app.settings.filename_char_replacements;
+                app.dialogs.f2f_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_filename_to_filename_with_rules(&targets, from_pat, to_pat, rules)
+                })
+            };
+            match preview_res {
                 Ok(previews) => {
                     let changed_count = previews
                         .iter()
@@ -200,7 +219,7 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                         error_count
                     ));
 
-                    render_rename_preview_grid(ui, s, "f2f_preview_grid", 240.0, &previews);
+                    render_rename_preview_grid(ui, s, "f2f_preview_grid", 240.0, previews);
 
                     ui.separator();
                     ui.horizontal(|ui| {

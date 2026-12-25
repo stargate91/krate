@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use super::formats::{is_matroska_path, is_mp4_path};
-use super::matroska::read_matroska_tags;
+use super::matroska::read_matroska_tags_scan;
 use super::mp4::extract_mp4_chapters;
-use super::read::{ReadOptions, read_track_with_options};
-use crate::core::model::Track;
+use super::read::{ReadOptions, read_track_and_covers_with_options};
+use crate::core::model::{CoverArt, Track};
 
 /// Reads a track and, when `opts.list_chapters_as_files` is enabled and the container
 /// embeds chapters (Matroska / MP4), expands each chapter into its own subsong `Track`.
@@ -13,14 +13,25 @@ pub fn read_tracks_with_chapters(
     alloc_id: &dyn Fn() -> u64,
     opts: &ReadOptions,
 ) -> Result<Vec<Track>, String> {
-    let base = read_track_with_options(path, alloc_id(), opts)?;
+    let (tracks, _) = read_tracks_with_chapters_and_covers(path, alloc_id, opts, false)?;
+    Ok(tracks)
+}
+
+pub fn read_tracks_with_chapters_and_covers(
+    path: &Path,
+    alloc_id: &dyn Fn() -> u64,
+    opts: &ReadOptions,
+    extract_covers: bool,
+) -> Result<(Vec<Track>, Option<Vec<CoverArt>>), String> {
+    let (base, covs) =
+        read_track_and_covers_with_options(path, alloc_id(), opts, extract_covers)?;
     if !opts.list_chapters_as_files {
-        return Ok(vec![base]);
+        return Ok((vec![base], covs));
     }
 
     let chapters = if is_matroska_path(path) {
-        read_matroska_tags(path)
-            .map(|(_, _, _, ch)| ch)
+        read_matroska_tags_scan(path, &[], false, true)
+            .map(|(_, _, _, _, ch)| ch)
             .unwrap_or_default()
     } else if is_mp4_path(path) {
         extract_mp4_chapters(path)
@@ -29,7 +40,7 @@ pub fn read_tracks_with_chapters(
     };
 
     if chapters.is_empty() {
-        return Ok(vec![base]);
+        return Ok((vec![base], covs));
     }
 
     let total_secs = base.properties.duration_secs;
@@ -59,6 +70,6 @@ pub fn read_tracks_with_chapters(
         out.push(tr);
     }
 
-    Ok(out)
+    Ok((out, covs))
 }
 

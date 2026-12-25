@@ -43,17 +43,24 @@ impl ExportOutput {
 }
 
 fn find_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
-    let lower = haystack.to_ascii_lowercase();
-    lower.find(needle_lower)
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return Some(0);
+    }
+    if n.len() > h.len() {
+        return None;
+    }
+    h.windows(n.len())
+        .position(|win| win.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b))
 }
 
 fn find_matching_loop_end(body: &str) -> Option<(usize, usize)> {
-    let lower = body.to_ascii_lowercase();
     let mut pos = 0usize;
     let mut depth = 1usize;
-    while pos < lower.len() {
-        let next_start = lower[pos..].find("$loop(").map(|p| pos + p);
-        let next_end = lower[pos..].find("$loopend()").map(|p| pos + p);
+    while pos < body.len() {
+        let next_start = find_ci(&body[pos..], "$loop(").map(|p| pos + p);
+        let next_end = find_ci(&body[pos..], "$loopend()").map(|p| pos + p);
         match (next_start, next_end) {
             (Some(s), Some(e)) if s < e => {
                 depth += 1;
@@ -154,22 +161,27 @@ pub(super) fn eval_export_for_track(
     state: &mut EvalState,
     ectx: &ExportRenderContext<'_>,
 ) -> String {
-    let col_vals: Vec<String> = ectx
-        .column_patterns
-        .iter()
-        .map(|pat| {
-            let c = TemplateContext::from_track(tr, idx_1, total_files, false)
-                .with_totals(total_secs, total_bytes)
-                .with_working_dir(ectx.working_dir)
-                .with_export_dir(ectx.export_target_dir);
-            eval_template_ctx(c, pat)
-        })
-        .collect();
+    let needs_cols = !ectx.column_headers.is_empty()
+        && (find_ci(tpl, "columnvalues").is_some() || find_ci(tpl, "columnnames").is_some());
+    let col_vals: Vec<String> = if needs_cols {
+        ectx.column_patterns
+            .iter()
+            .map(|pat| {
+                let c = TemplateContext::from_track(tr, idx_1, total_files, false)
+                    .with_totals(total_secs, total_bytes)
+                    .with_working_dir(ectx.working_dir)
+                    .with_export_dir(ectx.export_target_dir);
+                eval_template_ctx(c, pat)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut ctx = TemplateContext::from_track(tr, idx_1, total_files, true)
         .with_totals(total_secs, total_bytes)
         .with_working_dir(ectx.working_dir)
         .with_export_dir(ectx.export_target_dir);
-    if !ectx.column_headers.is_empty() {
+    if needs_cols {
         ctx = ctx.with_columns(&ectx.column_headers, &col_vals);
     }
     eval_template_with_state(ctx, tpl, state)

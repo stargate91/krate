@@ -76,6 +76,34 @@ impl UndoHistory {
         }
     }
 
+    pub fn matches_coalesce(&self, tag: Option<(u64, FieldKey)>, track_count: usize) -> bool {
+        let Some(tag) = tag else {
+            return false;
+        };
+        let Some(last) = self.undo_stack.last() else {
+            return false;
+        };
+        last.coalesce_tag == Some(tag)
+            && matches!(&last.payload, HistoryPayload::Tags { after, .. } if after.len() == track_count)
+    }
+
+    pub fn update_coalesced_after(
+        &mut self,
+        tag: (u64, FieldKey),
+        new_after: Vec<TrackSnapshot>,
+    ) -> bool {
+        if let Some(last) = self.undo_stack.last_mut()
+            && last.coalesce_tag == Some(tag)
+            && let HistoryPayload::Tags { after, .. } = &mut last.payload
+            && after.len() == new_after.len()
+        {
+            self.redo_stack.clear();
+            *after = new_after;
+            return true;
+        }
+        false
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }

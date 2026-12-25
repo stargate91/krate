@@ -143,10 +143,15 @@ pub(super) fn handle_move_exact(
 }
 
 pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(WorkerEvent)) {
+    use rayon::prelude::*;
+    let results: Vec<(u64, Result<String, String>)> = jobs
+        .par_iter()
+        .map(|(track_id, path)| (*track_id, strip_all_tags_from_path(path)))
+        .collect();
     let mut stripped = 0usize;
     let mut failed = 0usize;
-    for (track_id, path) in jobs {
-        match strip_all_tags_from_path(&path) {
+    for (track_id, res) in results {
+        match res {
             Ok(summary) => {
                 stripped += 1;
                 emit(WorkerEvent::TagsStripped {
@@ -164,11 +169,16 @@ pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Worker
 }
 
 pub(super) fn handle_optimize_flac(paths: Vec<PathBuf>, emit: &impl Fn(WorkerEvent)) {
+    use rayon::prelude::*;
+    let results: Vec<Result<bool, String>> = paths
+        .par_iter()
+        .map(|p| optimize_flac_file(p, 4096))
+        .collect();
     let mut optimized = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
-    for p in paths {
-        match optimize_flac_file(&p, 4096) {
+    for r in results {
+        match r {
             Ok(true) => optimized += 1,
             Ok(false) => skipped += 1,
             Err(_) => failed += 1,

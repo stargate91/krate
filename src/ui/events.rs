@@ -15,11 +15,11 @@ impl KrateApp {
                     if !append {
                         self.ws.clear_for_scan();
                         self.cover_cache.clear();
-                        self.cover_texture = None;
+                        self.invalidate_selection_caches();
                         self.inline_edit = None;
                         self.scan_error_log.clear();
-                        self.editor_sync_needed = true;
                     }
+                    self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.worker_status.scanning = true;
                     self.worker_status.scan_done = 0;
                     self.worker_status.scan_total = total_files;
@@ -41,6 +41,7 @@ impl KrateApp {
                     self.worker_status.scan_total = total;
                     self.worker_status.scan_errors += errors.len();
                     self.scan_error_log.extend(errors);
+                    self.ui_rev = self.ui_rev.wrapping_add(1);
                 }
                 WorkerEvent::ScanFinished {
                     total,
@@ -82,7 +83,7 @@ impl KrateApp {
                         tr.mark_saved();
                         self.cover_cache.invalidate_track(track_id);
                     }
-                    self.editor_sync_needed = true;
+                    self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                 }
                 WorkerEvent::TrackSaveError { track_id, error } => {
@@ -162,13 +163,14 @@ impl KrateApp {
                 WorkerEvent::CoversLoaded { track_id, covers } => {
                     self.cover_cache.finish_load(track_id, covers.ok());
                     self.cover_texture = None;
+                    self.cover_zoom_texture = None;
+                    self.cached_cover_summary = None;
                 }
                 WorkerEvent::CoverBatchTrackUpdated { track_id, covers } => {
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.cover_edit = CoverEdit::Modified(covers);
                     }
-                    self.cover_texture = None;
-                    self.editor_sync_needed = true;
+                    self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                 }
                 WorkerEvent::CoverBatchFinished {
@@ -193,8 +195,7 @@ impl KrateApp {
                         tr.clear_tags_after_strip(tag_summary);
                         self.cover_cache.invalidate_track(track_id);
                     }
-                    self.cover_texture = None;
-                    self.editor_sync_needed = true;
+                    self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
                 }
@@ -222,8 +223,7 @@ impl KrateApp {
                     if !del_set.is_empty() {
                         self.ws.retain_tracks(&del_set);
                         self.cover_cache.remove_tracks(&del_set);
-                        self.cover_texture = None;
-                        self.editor_sync_needed = true;
+                        self.invalidate_selection_caches();
                     }
                     self.status_message = if failed == 0 {
                         format!("Deleted {} file(s) from disk.", deleted_ids.len())

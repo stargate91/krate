@@ -34,6 +34,9 @@ pub fn run_cover_batch(
             pic_type,
             delete_existing,
         } => {
+            use std::collections::HashMap;
+            use std::path::PathBuf;
+            let mut img_cache: HashMap<PathBuf, CoverArt> = HashMap::new();
             for (idx, tr) in tracks.iter().enumerate() {
                 let Some(dir) = tr.path.parent() else {
                     failed += 1;
@@ -44,7 +47,14 @@ pub fn run_cover_batch(
                     failed += 1;
                     continue;
                 };
-                match load_cover_from_image_file_typed(&img_path, pic_type) {
+                let loaded = if let Some(cached) = img_cache.get(&img_path) {
+                    Ok(cached.clone())
+                } else {
+                    load_cover_from_image_file_typed(&img_path, pic_type).inspect(|art| {
+                        img_cache.insert(img_path.clone(), art.clone());
+                    })
+                };
+                match loaded {
                     Ok(art) => {
                         let mut existing = if delete_existing {
                             Vec::new()
@@ -87,37 +97,46 @@ pub fn run_cover_batch(
             max_size_kb,
             filter_kind,
         } => {
-            for tr in tracks {
-                let covers = load_effective_covers(tr);
-                if covers.is_empty() {
-                    continue;
-                }
-                let mut adjusted = Vec::with_capacity(covers.len());
-                let mut err = false;
-                for c in &covers {
-                    if filter_kind.is_some_and(|fk| fk != c.pic_type) {
-                        adjusted.push(c.clone());
-                        continue;
+            use rayon::prelude::*;
+            type AdjustCoverResult = (u64, Option<Result<Vec<CoverArt>, ()>>);
+            let results: Vec<AdjustCoverResult> = tracks
+                .par_iter()
+                .map(|tr| {
+                    let covers = load_effective_covers(tr);
+                    if covers.is_empty() {
+                        return (tr.id, None);
                     }
-                    match adjust_cover_image_with_budget(
-                        c,
-                        max_dim,
-                        target_format,
-                        quality,
-                        max_size_kb,
-                    ) {
-                        Ok(next) => adjusted.push(next),
-                        Err(_) => {
-                            err = true;
-                            break;
+                    let mut adjusted = Vec::with_capacity(covers.len());
+                    for c in &covers {
+                        if filter_kind.is_some_and(|fk| fk != c.pic_type) {
+                            adjusted.push(c.clone());
+                            continue;
+                        }
+                        match adjust_cover_image_with_budget(
+                            c,
+                            max_dim,
+                            target_format,
+                            quality,
+                            max_size_kb,
+                        ) {
+                            Ok(next) => adjusted.push(next),
+                            Err(_) => return (tr.id, Some(Err(()))),
                         }
                     }
-                }
-                if err {
-                    failed += 1;
-                } else {
-                    processed += 1;
-                    on_track_updated(tr.id, adjusted);
+                    (tr.id, Some(Ok(adjusted)))
+                })
+                .collect();
+
+            for (id, res_opt) in results {
+                match res_opt {
+                    None => {}
+                    Some(Ok(adjusted)) => {
+                        processed += 1;
+                        on_track_updated(id, adjusted);
+                    }
+                    Some(Err(())) => {
+                        failed += 1;
+                    }
                 }
             }
             CoverBatchResult {

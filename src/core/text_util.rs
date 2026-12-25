@@ -7,21 +7,34 @@ use regex::{Regex, RegexBuilder};
 pub fn levenshtein_distance(a: &str, b: &str) -> usize {
     let va: Vec<char> = a.chars().collect();
     let vb: Vec<char> = b.chars().collect();
+    let mut prev = Vec::new();
+    let mut curr = Vec::new();
+    levenshtein_chars_with_bufs(&va, &vb, &mut prev, &mut curr)
+}
+
+/// Computes Levenshtein distance on pre-decoded char slices reusing caller-provided scratch buffers.
+pub fn levenshtein_chars_with_bufs(
+    va: &[char],
+    vb: &[char],
+    prev: &mut Vec<usize>,
+    curr: &mut Vec<usize>,
+) -> usize {
     if va.is_empty() {
         return vb.len();
     }
     if vb.is_empty() {
         return va.len();
     }
-    let mut prev: Vec<usize> = (0..=vb.len()).collect();
-    let mut curr = vec![0usize; vb.len() + 1];
+    prev.clear();
+    prev.extend(0..=vb.len());
+    curr.resize(vb.len() + 1, 0);
     for (i, &ca) in va.iter().enumerate() {
         curr[0] = i + 1;
         for (j, &cb) in vb.iter().enumerate() {
             let cost = usize::from(ca != cb);
             curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
-        std::mem::swap(&mut prev, &mut curr);
+        std::mem::swap(prev, curr);
     }
     prev[vb.len()]
 }
@@ -121,53 +134,59 @@ pub fn cmp_ignore_case(a: &str, b: &str) -> Ordering {
 }
 
 pub fn cmp_natural_ci(a: &str, b: &str) -> Ordering {
-    let mut ia = a.chars().peekable();
-    let mut ib = b.chars().peekable();
-    loop {
-        match (ia.peek().copied(), ib.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(&c) = ia.peek() {
-                    if c.is_ascii_digit() {
-                        na.push(c);
-                        ia.next();
-                    } else {
-                        break;
-                    }
-                }
-                let mut nb = String::new();
-                while let Some(&c) = ib.peek() {
-                    if c.is_ascii_digit() {
-                        nb.push(c);
-                        ib.next();
-                    } else {
-                        break;
-                    }
-                }
-                let va = na.trim_start_matches('0');
-                let vb = nb.trim_start_matches('0');
-                let ord = va
-                    .len()
-                    .cmp(&vb.len())
-                    .then_with(|| va.cmp(vb))
-                    .then_with(|| na.len().cmp(&nb.len()));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let mut ia = 0usize;
+    let mut ib = 0usize;
+
+    while ia < ab.len() && ib < bb.len() {
+        let ba = ab[ia];
+        let bb_byte = bb[ib];
+        if ba.is_ascii_digit() && bb_byte.is_ascii_digit() {
+            let mut ea = ia + 1;
+            while ea < ab.len() && ab[ea].is_ascii_digit() {
+                ea += 1;
             }
-            (Some(ca), Some(cb)) => {
-                ia.next();
-                ib.next();
-                let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+            let mut eb = ib + 1;
+            while eb < bb.len() && bb[eb].is_ascii_digit() {
+                eb += 1;
             }
+            let da = &ab[ia..ea];
+            let db = &bb[ib..eb];
+            let va_start = da.iter().position(|&c| c != b'0').unwrap_or(da.len());
+            let vb_start = db.iter().position(|&c| c != b'0').unwrap_or(db.len());
+            let va = &da[va_start..];
+            let vb = &db[vb_start..];
+            let ord = va
+                .len()
+                .cmp(&vb.len())
+                .then_with(|| va.cmp(vb))
+                .then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ia = ea;
+            ib = eb;
+        } else if ba < 0x80 && bb_byte < 0x80 {
+            let ord = ba.to_ascii_lowercase().cmp(&bb_byte.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ia += 1;
+            ib += 1;
+        } else {
+            let ca = a[ia..].chars().next().unwrap();
+            let cb = b[ib..].chars().next().unwrap();
+            let ord = ca.to_lowercase().cmp(cb.to_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ia += ca.len_utf8();
+            ib += cb.len_utf8();
         }
     }
+
+    (ab.len() - ia).cmp(&(bb.len() - ib))
 }
 
 pub fn parse_leading_num(s: &str) -> Option<u32> {

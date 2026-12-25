@@ -69,8 +69,7 @@ impl KrateApp {
         }
         self.ws.push_tag_history(label, before, None);
         self.selected_cover_idx = 0;
-        self.cover_texture = None;
-        self.editor_sync_needed = true;
+        self.invalidate_selection_caches();
         self.ws.view_dirty = true;
     }
 
@@ -121,7 +120,9 @@ impl KrateApp {
         }
         if clear_tex {
             self.cover_texture = None;
+            self.cover_zoom_texture = None;
         }
+        self.cached_cover_summary = None;
         self.editor_sync_needed = true;
         self.ws.view_dirty = true;
     }
@@ -234,9 +235,8 @@ impl KrateApp {
         }
         self.ws.push_tag_history("Manage covers", before, None);
         self.selected_cover_idx = 0;
-        self.cover_texture = None;
+        self.invalidate_selection_caches();
         self.dialogs.covers.textures.clear();
-        self.editor_sync_needed = true;
         self.ws.view_dirty = true;
         self.maybe_auto_save();
     }
@@ -285,8 +285,13 @@ impl KrateApp {
         }
     }
 
-    pub fn summarize_selected_cover(&self) -> MultiCoverSummary {
-        self.cover_cache.summarize_selected(&self.ws)
+    pub fn summarize_selected_cover(&mut self) -> MultiCoverSummary {
+        if let Some(cached) = &self.cached_cover_summary {
+            return cached.clone();
+        }
+        let summary = self.cover_cache.summarize_selected(&self.ws);
+        self.cached_cover_summary = Some(summary.clone());
+        summary
     }
 }
 

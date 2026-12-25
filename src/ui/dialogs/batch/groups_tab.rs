@@ -314,21 +314,30 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
     });
 }
 
-fn render_group_preview_panel(app: &KrateApp, s: &Strings, ui: &mut egui::Ui) {
+fn render_group_preview_panel(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
     let Some(grp) = app
         .settings
         .action_groups
         .get(app.dialogs.batch.selected_group_idx)
+        .cloned()
     else {
         return;
     };
     ui.separator();
-    let targets = app.ws.target_tracks_for_tool();
-    match preview_action_group(&targets, grp) {
+    let grp_name = grp.name.clone();
+    let cache_key = (app.ui_rev, grp);
+    let preview_res = {
+        let ws = &app.ws;
+        let grp_ref = &cache_key.1;
+        app.dialogs.batch_group_preview.get_or_compute(cache_key.clone(), || {
+            let targets = ws.target_tracks_for_tool();
+            preview_action_group(&targets, grp_ref)
+        })
+    };
+    match preview_res {
         Ok(changes) => {
             ui.label(format!(
-                "Group '{}' preview ({} net field changes):",
-                grp.name,
+                "Group '{grp_name}' preview ({} net field changes):",
                 changes.len()
             ));
             egui::ScrollArea::vertical()

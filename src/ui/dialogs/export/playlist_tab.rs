@@ -50,18 +50,30 @@ pub(super) fn show_playlist_tab(
         );
     });
 
-    let targets = app.ws.target_tracks_for_tool();
-    let preview_dir = targets
-        .first()
-        .and_then(|t| t.path.parent())
-        .unwrap_or_else(|| Path::new("."));
-    let dummy_pl = preview_dir.join(format!(
-        "playlist.{}",
-        app.dialogs.export.playlist_opts.format.ext()
-    ));
-    let preview = render_playlist(&targets, &dummy_pl, &app.dialogs.export.playlist_opts);
-    let preview_head: String = preview.lines().take(24).collect::<Vec<_>>().join("\n");
-    let has_targets = !targets.is_empty();
+    let has_targets = !app.ws.visible_indices.is_empty() || !app.ws.selected_ids.is_empty();
+    let cache_key = (
+        app.ui_rev,
+        app.dialogs.export.playlist_opts.format,
+        app.dialogs.export.playlist_opts.relative_paths,
+        app.dialogs.export.playlist_opts.ansi_encoding_for_m3u,
+        app.dialogs.export.playlist_opts.title_template.clone(),
+    );
+    let preview_head = {
+        let ws = &app.ws;
+        let opts = &app.dialogs.export.playlist_opts;
+        let (_, head) = app.dialogs.playlist_preview.get_or_compute(cache_key, || {
+            let targets = ws.target_tracks_for_tool();
+            let preview_dir = targets
+                .first()
+                .and_then(|t| t.path.parent())
+                .unwrap_or_else(|| Path::new("."));
+            let dummy_pl = preview_dir.join(format!("playlist.{}", opts.format.ext()));
+            let preview = render_playlist(&targets, &dummy_pl, opts);
+            let head: String = preview.lines().take(24).collect::<Vec<_>>().join("\n");
+            (String::new(), head)
+        });
+        head.clone()
+    };
 
     ui.separator();
     ui.label(s.lbl_preview_output);
@@ -69,8 +81,9 @@ pub(super) fn show_playlist_tab(
         .id_salt("playlist_preview_scroll")
         .max_height(220.0)
         .show(ui, |ui| {
+            let mut preview_ro = preview_head;
             ui.add(
-                egui::TextEdit::multiline(&mut preview_head.clone())
+                egui::TextEdit::multiline(&mut preview_ro)
                     .font(egui::TextStyle::Monospace)
                     .desired_width(f32::INFINITY)
                     .interactive(false),

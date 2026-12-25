@@ -1,7 +1,9 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
-use super::functions::eval_function;
+use super::functions::eval_function_args;
 use super::tokens::resolve_token;
 use crate::core::model::{CoverArt, TagData, Track};
 
@@ -122,15 +124,299 @@ pub(super) fn split_top_level_args(input: &str) -> Vec<&str> {
     args
 }
 
-pub(super) fn eval_arg(
-    ctx: TemplateContext<'_>,
-    raw: &str,
-    pad_track: bool,
-    state: &mut EvalState,
-) -> String {
-    let mut sub_ctx = ctx;
-    sub_ctx.pad_track = pad_track;
-    eval_template_with_state(sub_ctx, raw, state)
+pub(super) trait TemplateArg {
+    fn eval_with(&self, ctx: TemplateContext<'_>, pad_track: bool, state: &mut EvalState) -> String;
+}
+
+impl TemplateArg for CompiledTemplate {
+    fn eval_with(&self, ctx: TemplateContext<'_>, pad_track: bool, state: &mut EvalState) -> String {
+        let mut sub_ctx = ctx;
+        sub_ctx.pad_track = pad_track;
+        self.eval(sub_ctx, state).0
+    }
+}
+
+#[derive(Debug, Clone)]
+enum TemplateNode {
+    Literal(String),
+    Optional(CompiledTemplate),
+    Token { lower: String, orig: String },
+    Positional {
+        digit_key: String,
+        fallback_token: Option<String>,
+        fallback_tail: Option<CompiledTemplate>,
+    },
+    Func {
+        orig_name: String,
+        name_lower: String,
+        raw_args: String,
+        args: Vec<CompiledTemplate>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CompiledTemplate {
+    nodes: Vec<TemplateNode>,
+    cap_hint: usize,
+}
+
+impl CompiledTemplate {
+    pub fn compile(template: &str) -> Self {
+        let mut nodes = Vec::new();
+        let mut rest = template;
+        let mut literal_buf = String::new();
+
+        let flush_lit = |buf: &mut String, out: &mut Vec<TemplateNode>| {
+            if !buf.is_empty() {
+                out.push(TemplateNode::Literal(std::mem::take(buf)));
+            }
+        };
+
+        while !rest.is_empty() {
+            let next_pos = rest
+                .as_bytes()
+                .iter()
+                .position(|&b| matches!(b, b'%' | b'$' | b'[' | b'\''));
+            let Some(pos) = next_pos else {
+                literal_buf.push_str(rest);
+                break;
+            };
+            literal_buf.push_str(&rest[..pos]);
+            let after = &rest[pos..];
+
+            if let Some(after_quote) = after.strip_prefix('\'') {
+                let mut literal = String::new();
+                let mut closed_end: Option<usize> = None;
+                let bytes = after_quote.as_bytes();
+                let mut idx = 0usize;
+                while idx < bytes.len() {
+                    if bytes[idx] == b'\'' {
+                        if idx + 1 < bytes.len() && bytes[idx + 1] == b'\'' {
+                            literal.push('\'');
+                            idx += 2;
+                            continue;
+                        }
+                        closed_end = Some(idx);
+                        break;
+                    }
+                    let ch = after_quote[idx..].chars().next().unwrap();
+                    literal.push(ch);
+                    idx += ch.len_utf8();
+                }
+                if let Some(end_idx) = closed_end {
+                    if end_idx == 0 {
+                        literal_buf.push('\'');
+                    } else {
+                        literal_buf.push_str(&literal);
+                    }
+                    rest = &after_quote[end_idx + 1..];
+                } else {
+                    literal_buf.push('\'');
+                    rest = after_quote;
+                }
+            } else if let Some(after_bracket) = after.strip_prefix('[') {
+                if let Some(end_idx) = find_matching_bracket(after) {
+                    flush_lit(&mut literal_buf, &mut nodes);
+                    let inner = &after[1..end_idx];
+                    nodes.push(TemplateNode::Optional(CompiledTemplate::compile(inner)));
+                    rest = &after[end_idx + 1..];
+                } else {
+                    literal_buf.push('[');
+                    rest = after_bracket;
+                }
+            } else if let Some(after_pct) = after.strip_prefix('%') {
+                if matches!(after_pct.as_bytes().first(), Some(b'1'..=b'9'))
+                    && !matches!(after_pct.as_bytes().get(1), Some(b'0'..=b'9' | b'%'))
+                {
+                    let digit_key = after_pct[..1].to_string();
+                    let fallback_token = after_pct.find('%').and_then(|end_rel| {
+                        let inner = &after_pct[..end_rel];
+                        if !inner.is_empty() && !inner.contains(['\n', '\r', '$', '[', ']']) {
+                            Some(after[..end_rel + 2].to_ascii_lowercase())
+                        } else {
+                            None
+                        }
+                    });
+                    let fallback_tail = fallback_token.as_ref().map(|tok| {
+                        let consumed = tok.len() - 1;
+                        CompiledTemplate::compile(&after_pct[consumed..])
+                    });
+                    flush_lit(&mut literal_buf, &mut nodes);
+                    nodes.push(TemplateNode::Positional {
+                        digit_key,
+                        fallback_token,
+                        fallback_tail,
+                    });
+                    rest = &after_pct[1..];
+                    continue;
+                }
+                if let Some(end_rel) = after_pct.find('%') {
+                    let inner = &after_pct[..end_rel];
+                    if !inner.is_empty() && !inner.contains(['\n', '\r', '$', '[', ']']) {
+                        let tok_lower = after[..end_rel + 2].to_ascii_lowercase();
+                        if tok_lower == "%title%"
+                            || !tok_lower.trim_matches('%').trim().starts_with('_')
+                            || matches!(
+                                tok_lower.as_str(),
+                                "%_counter%" | "%_total_files%" | "%_total%" | "%_path%" | "%_filename%"
+                                    | "%_filename_ext%" | "%_extension%" | "%_directory%" | "%_workingdir%"
+                                    | "%_parent_directory%" | "%_folderpath%" | "%_workingpath%"
+                                    | "%_filename_rel%" | "%_app%" | "%_date%" | "%_datetime%" | "%_mode%"
+                                    | "%_bitrate%" | "%_samplerate%" | "%_bitspersample%" | "%_channels%"
+                                    | "%_length%" | "%_length_seconds%" | "%_total_time%" | "%_total_time2%"
+                                    | "%_total_size%" | "%_total_size_raw%" | "%_file_size%"
+                                    | "%_file_mod_date%" | "%_file_create_date%" | "%_volume%" | "%_codec%"
+                                    | "%_vbr%" | "%_tool%" | "%_tag%" | "%_tag_read%" | "%_tag_size%"
+                                    | "%_tag_size_prepended%" | "%_tag_size_appended%"
+                                    | "%_tag_size_padding%" | "%_md5%" | "%_md5audio%" | "%_covers%"
+                                    | "%_cover_mimetype%" | "%_cover_size%" | "%_cover_type%"
+                                    | "%_cover_width%" | "%_cover_height%" | "%_cover_description%"
+                                    | "%_subsong%" | "%_subsong_count%"
+                            )
+                        {
+                            flush_lit(&mut literal_buf, &mut nodes);
+                            nodes.push(TemplateNode::Token {
+                                lower: tok_lower,
+                                orig: after[..end_rel + 2].to_string(),
+                            });
+                            rest = &after_pct[end_rel + 1..];
+                            continue;
+                        }
+                    }
+                }
+                literal_buf.push('%');
+                rest = after_pct;
+            } else {
+                if let Some(open_paren) = after[1..].find('(') {
+                    let fn_name = &after[1..1 + open_paren];
+                    if !fn_name.is_empty()
+                        && fn_name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        let body_start = 1 + open_paren + 1;
+                        if let Some(end_idx) = find_matching_paren(after, body_start) {
+                            let raw_args = &after[body_start..end_idx];
+                            let args = split_top_level_args(raw_args)
+                                .into_iter()
+                                .map(CompiledTemplate::compile)
+                                .collect();
+                            flush_lit(&mut literal_buf, &mut nodes);
+                            nodes.push(TemplateNode::Func {
+                                orig_name: fn_name.to_string(),
+                                name_lower: fn_name.to_ascii_lowercase(),
+                                raw_args: raw_args.to_string(),
+                                args,
+                            });
+                            rest = &after[end_idx + 1..];
+                            continue;
+                        }
+                    }
+                }
+                literal_buf.push('$');
+                rest = &after[1..];
+            }
+        }
+        flush_lit(&mut literal_buf, &mut nodes);
+        Self {
+            nodes,
+            cap_hint: template.len() + 32,
+        }
+    }
+
+    fn eval(&self, ctx: TemplateContext<'_>, state: &mut EvalState) -> (String, bool) {
+        let mut result = String::with_capacity(self.cap_hint);
+        let mut any_active = false;
+
+        for node in &self.nodes {
+            match node {
+                TemplateNode::Literal(lit) => result.push_str(lit),
+                TemplateNode::Optional(sub) => {
+                    let (sub_out, sub_active) = sub.eval(ctx, state);
+                    if sub_active {
+                        result.push_str(&sub_out);
+                        any_active = true;
+                    }
+                }
+                TemplateNode::Token { lower, orig } => {
+                    if let Some(val) = resolve_token(ctx, lower, state) {
+                        if !val.is_empty() {
+                            any_active = true;
+                        }
+                        result.push_str(&val);
+                    } else {
+                        result.push_str(orig);
+                    }
+                }
+                TemplateNode::Positional {
+                    digit_key,
+                    fallback_token,
+                    fallback_tail,
+                } => {
+                    let val = ctx.tags.get_extra_joined(digit_key);
+                    if !val.is_empty() {
+                        any_active = true;
+                        result.push_str(&val);
+                    } else if ctx.tags.extra.keys().next().is_none()
+                        || (1..=9).any(|d| ctx.tags.extra.contains_key(&d.to_string()))
+                    {
+                        // Positional slot was empty and extra has digit keys (or no extra keys)
+                    } else if let Some(tok_lower) = fallback_token
+                        && let Some(tok_val) = resolve_token(ctx, tok_lower, state)
+                    {
+                        if !tok_val.is_empty() {
+                            any_active = true;
+                        }
+                        result.push_str(&tok_val);
+                        if let Some(tail) = fallback_tail {
+                            let (tail_out, tail_active) = tail.eval(ctx, state);
+                            result.push_str(&tail_out);
+                            any_active |= tail_active;
+                        }
+                        return (result, any_active);
+                    } else {
+                        result.push('%');
+                        result.push_str(digit_key);
+                    }
+                }
+                TemplateNode::Func {
+                    orig_name,
+                    name_lower,
+                    raw_args,
+                    args,
+                } => {
+                    let val =
+                        eval_function_args(name_lower, orig_name, raw_args, args, ctx, state);
+                    if !val.is_empty() {
+                        any_active = true;
+                    }
+                    result.push_str(&val);
+                }
+            }
+        }
+
+        (result, any_active)
+    }
+}
+
+thread_local! {
+    static TEMPLATE_CACHE: RefCell<HashMap<String, Arc<CompiledTemplate>>> =
+        RefCell::new(HashMap::new());
+}
+
+pub(super) fn compile_cached_template(template: &str) -> Arc<CompiledTemplate> {
+    TEMPLATE_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if let Some(hit) = map.get(template) {
+            return Arc::clone(hit);
+        }
+        if map.len() > 128 {
+            map.clear();
+        }
+        let compiled = Arc::new(CompiledTemplate::compile(template));
+        map.insert(template.to_string(), Arc::clone(&compiled));
+        compiled
+    })
 }
 
 fn find_matching_bracket(s: &str) -> Option<usize> {
@@ -204,150 +490,19 @@ fn find_matching_paren(s: &str, body_start: usize) -> Option<usize> {
     None
 }
 
-fn eval_with_state(
-    ctx: TemplateContext<'_>,
-    template: &str,
-    state: &mut EvalState,
-) -> (String, bool) {
-    let mut result = String::with_capacity(template.len() + 32);
-    let mut any_active = false;
-    let mut rest = template;
-
-    while !rest.is_empty() {
-        let next_pos = rest
-            .char_indices()
-            .find(|&(_, c)| matches!(c, '%' | '$' | '[' | '\''))
-            .map(|(idx, _)| idx);
-
-        let Some(pos) = next_pos else {
-            result.push_str(rest);
-            break;
-        };
-
-        result.push_str(&rest[..pos]);
-        let after = &rest[pos..];
-
-        if let Some(after_quote) = after.strip_prefix('\'') {
-            // Raw literal `'...'` (with `''` as escaped `'`). Only treat as quoted if closed.
-            let mut literal = String::new();
-            let mut closed_end: Option<usize> = None;
-            let bytes = after_quote.as_bytes();
-            let mut idx = 0usize;
-            while idx < bytes.len() {
-                if bytes[idx] == b'\'' {
-                    if idx + 1 < bytes.len() && bytes[idx + 1] == b'\'' {
-                        literal.push('\'');
-                        idx += 2;
-                        continue;
-                    }
-                    closed_end = Some(idx);
-                    break;
-                }
-                let ch = after_quote[idx..].chars().next().unwrap();
-                literal.push(ch);
-                idx += ch.len_utf8();
-            }
-            if let Some(end_idx) = closed_end {
-                if end_idx == 0 {
-                    result.push('\'');
-                } else {
-                    result.push_str(&literal);
-                }
-                rest = &after_quote[end_idx + 1..];
-            } else {
-                result.push('\'');
-                rest = after_quote;
-            }
-        } else if let Some(after_bracket) = after.strip_prefix('[') {
-            if let Some(end_idx) = find_matching_bracket(after) {
-                let inner = &after[1..end_idx];
-                let (sub_out, sub_active) = eval_with_state(ctx, inner, state);
-                if sub_active {
-                    result.push_str(&sub_out);
-                    any_active = true;
-                }
-                rest = &after[end_idx + 1..];
-            } else {
-                result.push('[');
-                rest = after_bracket;
-            }
-        } else if let Some(after_pct) = after.strip_prefix('%') {
-            // Support Mp3tag positional tokens %1..%9 (without closing '%')
-            if matches!(after_pct.as_bytes().first(), Some(b'1'..=b'9'))
-                && !matches!(after_pct.as_bytes().get(1), Some(b'0'..=b'9' | b'%'))
-            {
-                let key = &after_pct[..1];
-                let val = ctx.tags.get_extra_joined(key);
-                if !val.is_empty() {
-                    any_active = true;
-                    result.push_str(&val);
-                    rest = &after_pct[1..];
-                    continue;
-                }
-                if ctx.tags.extra.keys().next().is_none()
-                    || (1..=9).any(|d| ctx.tags.extra.contains_key(&d.to_string()))
-                {
-                    rest = &after_pct[1..];
-                    continue;
-                }
-            }
-            if let Some(end_rel) = after_pct.find('%') {
-                let inner = &after_pct[..end_rel];
-                if !inner.is_empty() && !inner.contains(['\n', '\r', '$', '[', ']']) {
-                    let token = &after[..end_rel + 2];
-                    if let Some(val) = resolve_token(ctx, &token.to_ascii_lowercase(), state) {
-                        if !val.is_empty() {
-                            any_active = true;
-                        }
-                        result.push_str(&val);
-                        rest = &after_pct[end_rel + 1..];
-                        continue;
-                    }
-                }
-            }
-            result.push('%');
-            rest = after_pct;
-        } else {
-            // Starts with '$'
-            if let Some(open_paren) = after[1..].find('(') {
-                let fn_name = &after[1..1 + open_paren];
-                if !fn_name.is_empty()
-                    && fn_name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                {
-                    let body_start = 1 + open_paren + 1;
-                    if let Some(end_idx) = find_matching_paren(after, body_start) {
-                        let raw_args = &after[body_start..end_idx];
-                        let val = eval_function(fn_name, raw_args, ctx, state);
-                        if !val.is_empty() {
-                            any_active = true;
-                        }
-                        result.push_str(&val);
-                        rest = &after[end_idx + 1..];
-                        continue;
-                    }
-                }
-            }
-            result.push('$');
-            rest = &after[1..];
-        }
-    }
-
-    (result, any_active)
-}
-
 pub fn eval_template_with_state(
     ctx: TemplateContext<'_>,
     template: &str,
     state: &mut EvalState,
 ) -> String {
-    eval_with_state(ctx, template, state).0
+    let compiled = compile_cached_template(template);
+    compiled.eval(ctx, state).0
 }
 
 pub fn eval_template_ctx(ctx: TemplateContext<'_>, template: &str) -> String {
     let mut state = EvalState::default();
-    eval_with_state(ctx, template, &mut state).0
+    let compiled = compile_cached_template(template);
+    compiled.eval(ctx, &mut state).0
 }
 
 /// Evaluates a format string using only TagData (backwards-compatible helper).

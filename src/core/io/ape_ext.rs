@@ -76,13 +76,19 @@ fn locate_envelope(bytes: &[u8]) -> EnvelopeSlices {
     }
 }
 
-fn parse_ape_items(ape_bytes: &[u8], rules: &[FieldMappingRule], tags: &mut TagData, covers: &mut Vec<CoverArt>) {
+fn parse_ape_items(
+    ape_bytes: &[u8],
+    rules: &[FieldMappingRule],
+    tags: &mut TagData,
+    covers: &mut Vec<CoverArt>,
+    parse_covers: bool,
+) -> usize {
     if ape_bytes.len() < 32 {
-        return;
+        return 0;
     }
     let foot = &ape_bytes[ape_bytes.len() - 32..];
     if &foot[0..8] != b"APETAGEX" {
-        return;
+        return 0;
     }
     let flags = u32::from_le_bytes([foot[20], foot[21], foot[22], foot[23]]);
     let has_header = (flags & (1 << 31)) != 0;
@@ -90,9 +96,10 @@ fn parse_ape_items(ape_bytes: &[u8], rules: &[FieldMappingRule], tags: &mut TagD
     let items_start = if has_header { 32 } else { 0 };
     let items_end = ape_bytes.len() - 32;
     if items_start > items_end {
-        return;
+        return 0;
     }
 
+    let mut cover_count = 0usize;
     let mut pos = items_start;
     for _ in 0..item_count {
         if pos + 8 > items_end {
@@ -125,22 +132,26 @@ fn parse_ape_items(ape_bytes: &[u8], rules: &[FieldMappingRule], tags: &mut TagD
         let is_binary = ((item_flags >> 1) & 0x03) == 1;
         if is_binary || key.to_ascii_lowercase().starts_with("cover art") {
             if let Some(nul_pos) = val_slice.iter().position(|&b| b == 0) {
-                let fname = String::from_utf8_lossy(&val_slice[..nul_pos]).to_string();
-                let img_bytes = val_slice[nul_pos + 1..].to_vec();
-                if !img_bytes.is_empty() {
-                    let mime = match image::guess_format(&img_bytes) {
-                        Ok(image::ImageFormat::Png) => "image/png",
-                        Ok(image::ImageFormat::WebP) => "image/webp",
-                        _ => "image/jpeg",
-                    };
-                    let kind = if key.to_ascii_lowercase().contains("back")
-                        || fname.to_ascii_lowercase().contains("back")
-                    {
-                        CoverKind::Back
-                    } else {
-                        CoverKind::Front
-                    };
-                    covers.push(CoverArt::from_bytes_typed(kind, mime, img_bytes));
+                let img_slice = &val_slice[nul_pos + 1..];
+                if !img_slice.is_empty() {
+                    cover_count += 1;
+                    if parse_covers {
+                        let fname = String::from_utf8_lossy(&val_slice[..nul_pos]).to_string();
+                        let img_bytes = img_slice.to_vec();
+                        let mime = match image::guess_format(&img_bytes) {
+                            Ok(image::ImageFormat::Png) => "image/png",
+                            Ok(image::ImageFormat::WebP) => "image/webp",
+                            _ => "image/jpeg",
+                        };
+                        let kind = if key.to_ascii_lowercase().contains("back")
+                            || fname.to_ascii_lowercase().contains("back")
+                        {
+                            CoverKind::Back
+                        } else {
+                            CoverKind::Front
+                        };
+                        covers.push(CoverArt::from_bytes_typed(kind, mime, img_bytes));
+                    }
                 }
             }
             continue;
@@ -192,6 +203,7 @@ fn parse_ape_items(ape_bytes: &[u8], rules: &[FieldMappingRule], tags: &mut TagD
             other => tags.set_any(other, joined),
         }
     }
+    cover_count
 }
 
 fn build_ape_tag_bytes(tags: &TagData, covers: &[CoverArt], rules: &[FieldMappingRule]) -> Vec<u8> {
@@ -308,30 +320,110 @@ pub fn read_ape_ext_tags(
     tag_cfg: &TagConfig,
     rules: &[FieldMappingRule],
 ) -> Result<(TagData, Vec<CoverArt>, AudioProperties, String, String), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read file ({}): {e}", path.display()))?;
-    let env = locate_envelope(&bytes);
+    let (tags, _cnt, covers, props, summary, tag_read) =
+        read_ape_ext_tags_internal(path, tag_cfg, rules, true)?;
+    Ok((tags, covers, props, summary, tag_read))
+}
+
+pub(super) type ApeExtScanResult = (TagData, usize, Vec<CoverArt>, AudioProperties, String, String);
+
+pub(super) fn read_ape_ext_tags_scan(
+    path: &Path,
+    tag_cfg: &TagConfig,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+) -> Result<ApeExtScanResult, String> {
+    read_ape_ext_tags_internal(path, tag_cfg, rules, parse_covers)
+}
+
+fn read_ape_ext_tags_internal(
+    path: &Path,
+    tag_cfg: &TagConfig,
+    rules: &[FieldMappingRule],
+    parse_covers: bool,
+) -> Result<ApeExtScanResult, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).map_err(|e| format!("Failed to read file ({}): {e}", path.display()))?;
+    let file_len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+
+    // Read ID3v2 prefix (10 bytes header + exact tag size)
+    let mut id3_bytes = Vec::new();
+    let mut id3v2_len = 0usize;
+    if file_len >= 10 {
+        let mut hdr = [0u8; 10];
+        if f.read_exact(&mut hdr).is_ok() && &hdr[0..3] == b"ID3" {
+            let sz = ((hdr[6] as usize & 0x7f) << 21)
+                | ((hdr[7] as usize & 0x7f) << 14)
+                | ((hdr[8] as usize & 0x7f) << 7)
+                | (hdr[9] as usize & 0x7f);
+            let footer = if (hdr[5] & 0x10) != 0 { 10 } else { 0 };
+            id3v2_len = (10 + sz + footer).min(file_len);
+            if tag_cfg.read.id3v2 && id3v2_len >= 10 {
+                id3_bytes.resize(id3v2_len, 0);
+                id3_bytes[..10].copy_from_slice(&hdr);
+                let _ = f.read_exact(&mut id3_bytes[10..]);
+            }
+        }
+    }
+
+    // Read tail for ID3v1 (128B) and APEv2 footer (32B) + exact APEv2 body
+    let mut id3v1_buf = [0u8; 128];
+    let mut has_id3v1 = false;
+    let mut tail_end = file_len;
+    if file_len >= id3v2_len + 128
+        && f.seek(SeekFrom::Start((file_len - 128) as u64)).is_ok()
+        && f.read_exact(&mut id3v1_buf).is_ok()
+        && &id3v1_buf[0..3] == b"TAG"
+    {
+        has_id3v1 = true;
+        tail_end -= 128;
+    }
+
+    let mut ape_bytes = Vec::new();
+    let mut has_ape = false;
+    if tail_end >= id3v2_len + 32 {
+        let mut foot = [0u8; 32];
+        if f.seek(SeekFrom::Start((tail_end - 32) as u64)).is_ok()
+            && f.read_exact(&mut foot).is_ok()
+            && &foot[0..8] == b"APETAGEX"
+        {
+            let tag_size = u32::from_le_bytes([foot[12], foot[13], foot[14], foot[15]]) as usize;
+            let flags = u32::from_le_bytes([foot[20], foot[21], foot[22], foot[23]]);
+            let has_header = (flags & (1 << 31)) != 0;
+            let total = tag_size.saturating_add(if has_header { 32 } else { 0 });
+            if total >= 32 && tail_end >= id3v2_len + total {
+                has_ape = true;
+                if tag_cfg.read.ape {
+                    ape_bytes.resize(total, 0);
+                    if f.seek(SeekFrom::Start((tail_end - total) as u64)).is_ok() {
+                        let _ = f.read_exact(&mut ape_bytes);
+                    }
+                }
+            }
+        }
+    }
+
     let mut present = Vec::new();
-    if env.id3v2_len > 0 {
+    if id3v2_len > 0 {
         present.push("ID3v2");
     }
-    if env.ape_start.is_some() {
+    if has_ape {
         present.push("APEv2");
     }
-    if env.has_id3v1 {
+    if has_id3v1 {
         present.push("ID3v1");
     }
 
     let mut tags = TagData::default();
     let mut covers = Vec::new();
+    let mut cover_count = 0usize;
     let mut tag_read = String::new();
 
-    if tag_cfg.read.ape
-        && let Some(s) = env.ape_start
-    {
-        parse_ape_items(&bytes[s..env.ape_end], rules, &mut tags, &mut covers);
+    if tag_cfg.read.ape && has_ape {
+        cover_count = parse_ape_items(&ape_bytes, rules, &mut tags, &mut covers, parse_covers);
         tag_read = "APEv2".to_string();
-    } else if tag_cfg.read.id3v2 && env.id3v2_len > 0 {
-        let mut cursor = std::io::Cursor::new(&bytes[..env.id3v2_len]);
+    } else if tag_cfg.read.id3v2 && !id3_bytes.is_empty() {
+        let mut cursor = std::io::Cursor::new(&id3_bytes);
         if let Ok(mpeg) = lofty::mpeg::MpegFile::read_from(&mut cursor, lofty::config::ParseOptions::new())
             && let Some(id3v2) = mpeg.id3v2()
         {
@@ -347,8 +439,8 @@ pub fn read_ape_ext_tags(
         }
         let _ = (TaggedFileExt::primary_tag as fn(&lofty::file::TaggedFile) -> Option<&Tag>, Id3v2Tag::new());
         tag_read = "ID3v2".to_string();
-    } else if tag_cfg.read.id3v1 && env.has_id3v1 {
-        read_id3v1_slice(&bytes[bytes.len() - 128..], &mut tags);
+    } else if tag_cfg.read.id3v1 && has_id3v1 {
+        read_id3v1_slice(&id3v1_buf, &mut tags);
         tag_read = "ID3v1".to_string();
     }
 
@@ -362,7 +454,7 @@ pub fn read_ape_ext_tags(
     } else {
         present.join(", ")
     };
-    Ok((tags, covers, props, summary, tag_read))
+    Ok((tags, cover_count, covers, props, summary, tag_read))
 }
 
 pub fn save_ape_ext_tags(

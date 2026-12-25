@@ -46,27 +46,27 @@ fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
     (is_vbr, mode)
 }
 
-pub(super) fn detect_vbr(path: &Path, file_type: FileType) -> Option<bool> {
-    match file_type {
+pub(super) fn detect_vbr_and_channel_mode(
+    path: &Path,
+    file_type: FileType,
+    channels: Option<u8>,
+) -> (Option<bool>, Option<String>) {
+    if file_type == FileType::Mpeg {
+        let (vbr, mode) = detect_mpeg_vbr_and_mode(path);
+        let final_mode = mode.or_else(|| default_channel_mode(channels));
+        return (vbr, final_mode);
+    }
+    let is_vbr = match file_type {
         FileType::Flac | FileType::WavPack | FileType::Ape | FileType::Vorbis | FileType::Opus => {
             Some(true)
         }
         FileType::Wav | FileType::Aiff | FileType::Dsf | FileType::Dff => Some(false),
-        FileType::Mpeg => detect_mpeg_vbr_and_mode(path).0,
         _ => None,
-    }
+    };
+    (is_vbr, default_channel_mode(channels))
 }
 
-pub(super) fn detect_channel_mode(
-    path: &Path,
-    file_type: FileType,
-    channels: Option<u8>,
-) -> Option<String> {
-    if file_type == FileType::Mpeg
-        && let (_, Some(mode)) = detect_mpeg_vbr_and_mode(path)
-    {
-        return Some(mode);
-    }
+fn default_channel_mode(channels: Option<u8>) -> Option<String> {
     match channels {
         Some(1) => Some("Mono".to_string()),
         Some(2) => Some("Stereo".to_string()),

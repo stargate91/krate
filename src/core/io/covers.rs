@@ -11,6 +11,30 @@ use super::matroska::read_matroska_tags;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::settings::TagConfig;
 
+pub(super) fn pictures_to_cover_arts<'a>(
+    pics: impl IntoIterator<Item = &'a lofty::picture::Picture>,
+) -> Vec<CoverArt> {
+    let mut covers: Vec<CoverArt> = pics
+        .into_iter()
+        .map(|p| {
+            let mime = p
+                .mime_type()
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_else(|| "image/jpeg".to_string());
+            let desc = p.description().unwrap_or("").to_string();
+            CoverArt::from_bytes_full(
+                cover_kind_from_lofty(p.pic_type()),
+                mime,
+                desc,
+                p.data().to_vec(),
+            )
+        })
+        .collect();
+    // Put front cover first for intuitive display.
+    covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+    covers
+}
+
 pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
     if is_asf_path(path) {
         let (_, mut covers, _) = read_asf_tags(path)?;
@@ -37,27 +61,7 @@ pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
         return Ok(Vec::new());
     };
 
-    let mut covers: Vec<CoverArt> = tag
-        .pictures()
-        .iter()
-        .map(|p| {
-            let mime = p
-                .mime_type()
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_else(|| "image/jpeg".to_string());
-            let desc = p.description().unwrap_or("").to_string();
-            CoverArt::from_bytes_full(
-                cover_kind_from_lofty(p.pic_type()),
-                mime,
-                desc,
-                p.data().to_vec(),
-            )
-        })
-        .collect();
-
-    // Put front cover first for intuitive display.
-    covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-    Ok(covers)
+    Ok(pictures_to_cover_arts(tag.pictures()))
 }
 
 pub fn read_cover_from_disk(path: &Path) -> Result<Option<CoverArt>, String> {

@@ -333,12 +333,15 @@ pub fn preview_batch_action(
                     Some(name) if !name.trim().is_empty() => {
                         vec![name.trim().to_ascii_uppercase()]
                     }
-                    _ => t
-                        .current_tags
-                        .all_entries()
-                        .into_iter()
-                        .map(|(k, _)| k)
-                        .collect(),
+                    _ => {
+                        let mut ks: Vec<String> = crate::core::model::FieldKey::ALL
+                            .iter()
+                            .filter(|&&fk| !t.current_tags.get(fk).is_empty())
+                            .map(|fk| fk.canonical_name().to_string())
+                            .collect();
+                        ks.extend(t.current_tags.extra.keys().cloned());
+                        ks
+                    }
                 };
                 for canon in targets {
                     let old_val = t.current_tags.get_any(&canon);
@@ -497,42 +500,57 @@ pub fn preview_action_group(
     tracks: &[&Track],
     group: &ActionGroup,
 ) -> Result<Vec<BatchPreviewChange>, String> {
+    let active_actions: Vec<&BatchAction> = group
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(idx, act)| {
+            !group.disabled_steps.contains(idx)
+                && !matches!(
+                    act,
+                    BatchAction::GeneratePlaylistStep { .. }
+                        | BatchAction::ExportStep { .. }
+                        | BatchAction::Cover(_)
+                )
+        })
+        .map(|(_, act)| act)
+        .collect();
+
+    if active_actions.is_empty() {
+        return Ok(Vec::new());
+    }
+    if active_actions.len() == 1 {
+        return preview_batch_action(tracks, active_actions[0]);
+    }
+
     let mut sim: Vec<Track> = tracks.iter().map(|&t| t.clone()).collect();
     let ids: HashSet<u64> = sim.iter().map(|t| t.id).collect();
-    for (idx, action) in group.actions.iter().enumerate() {
-        if group.disabled_steps.contains(&idx) {
-            continue;
-        }
-        match action {
-            BatchAction::GeneratePlaylistStep { .. }
-            | BatchAction::ExportStep { .. }
-            | BatchAction::Cover(_) => {}
-            _ => {
-                let _ = apply_in_memory_batch_action(&mut sim, &ids, action)?;
-            }
-        }
+    for action in active_actions {
+        let _ = apply_in_memory_batch_action(&mut sim, &ids, action)?;
     }
     let mut changes = Vec::new();
+    let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for (orig, after) in tracks.iter().zip(sim.iter()) {
-        let mut keys: Vec<String> = orig
-            .current_tags
-            .all_entries()
-            .into_iter()
-            .map(|(k, _)| k)
-            .collect();
-        for (k, _) in after.current_tags.all_entries() {
-            if !keys.contains(&k) {
-                keys.push(k);
+        keys.clear();
+        for fk in crate::core::model::FieldKey::ALL {
+            if !orig.current_tags.get(fk).is_empty() || !after.current_tags.get(fk).is_empty() {
+                keys.insert(fk.canonical_name().to_string());
             }
         }
-        for k in keys {
-            let old_v = orig.current_tags.get_any(&k);
-            let new_v = after.current_tags.get_any(&k);
+        for k in orig.current_tags.extra.keys() {
+            keys.insert(k.clone());
+        }
+        for k in after.current_tags.extra.keys() {
+            keys.insert(k.clone());
+        }
+        for k in &keys {
+            let old_v = orig.current_tags.get_any(k);
+            let new_v = after.current_tags.get_any(k);
             if old_v != new_v {
                 changes.push(BatchPreviewChange {
                     track_id: orig.id,
                     file_name: orig.file_name.clone(),
-                    field_name: k,
+                    field_name: k.clone(),
                     old_value: old_v,
                     new_value: new_v,
                 });

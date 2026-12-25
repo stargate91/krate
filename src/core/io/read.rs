@@ -19,17 +19,18 @@ use lofty::tag::Tag;
 use lofty::wavpack::WavPackFile;
 
 use super::ape::read_ape_into;
-use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags};
-use super::asf::read_asf_tags_with_mappings;
-use super::audio_props::{detect_channel_mode, detect_vbr};
+use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags_scan};
+use super::asf::read_asf_tags_scan;
+use super::audio_props::detect_vbr_and_channel_mode;
+use super::covers::pictures_to_cover_arts;
 use super::formats::{format_label, is_asf_path, is_matroska_path, tag_type_label};
 use super::generic::read_generic_tag_into;
 use super::id3v2::read_id3v2_into;
-use super::matroska::read_matroska_tags_with_mappings;
+use super::matroska::read_matroska_tags_scan;
 use super::mp4::read_ilst_into;
 use super::vorbis::read_vorbis_into;
 use crate::core::date::format_system_time;
-use crate::core::model::{AudioProperties, CoverEdit, TagData, Track};
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagConfig};
 
 struct FileMeta {
@@ -107,43 +108,81 @@ pub fn read_track_with_options(
     id: u64,
     opts: &ReadOptions,
 ) -> Result<Track, String> {
+    let (tr, _) = read_track_and_covers_with_options(path, id, opts, false)?;
+    Ok(tr)
+}
+
+pub fn read_track_and_covers_with_options(
+    path: &Path,
+    id: u64,
+    opts: &ReadOptions,
+    extract_covers: bool,
+) -> Result<(Track, Option<Vec<CoverArt>>), String> {
     let fmeta = FileMeta::from_path(path);
 
     if is_asf_path(path) {
-        let (tags, covers, properties) = read_asf_tags_with_mappings(path, &opts.field_mappings)?;
-        return Ok(fmeta.into_track(
-            id,
-            path,
-            tags,
-            covers.len(),
-            properties,
-            ("WMA".to_string(), "ASF".to_string()),
+        let (tags, cover_count, mut covers, properties) =
+            read_asf_tags_scan(path, &opts.field_mappings, extract_covers)?;
+        let out_covs = if extract_covers && cover_count > 0 {
+            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+            Some(covers)
+        } else {
+            None
+        };
+        return Ok((
+            fmeta.into_track(
+                id,
+                path,
+                tags,
+                cover_count,
+                properties,
+                ("WMA".to_string(), "ASF".to_string()),
+            ),
+            out_covs,
         ));
     }
 
     if is_matroska_path(path) {
-        let (tags, covers, properties, _chapters) =
-            read_matroska_tags_with_mappings(path, &opts.field_mappings)?;
-        return Ok(fmeta.into_track(
-            id,
-            path,
-            tags,
-            covers.len(),
-            properties,
-            ("Matroska".to_string(), "Matroska".to_string()),
+        let (tags, cover_count, mut covers, properties, _chapters) =
+            read_matroska_tags_scan(path, &opts.field_mappings, extract_covers, false)?;
+        let out_covs = if extract_covers && cover_count > 0 {
+            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+            Some(covers)
+        } else {
+            None
+        };
+        return Ok((
+            fmeta.into_track(
+                id,
+                path,
+                tags,
+                cover_count,
+                properties,
+                ("Matroska".to_string(), "Matroska".to_string()),
+            ),
+            out_covs,
         ));
     }
 
     if is_ape_ext_path(path) {
-        let (tags, covers, properties, tag_summary, tag_read) =
-            read_ape_ext_tags(path, &opts.tag_config, &opts.field_mappings)?;
-        return Ok(fmeta.into_track(
-            id,
-            path,
-            tags,
-            covers.len(),
-            properties,
-            (tag_summary, tag_read),
+        let (tags, cover_count, mut covers, properties, tag_summary, tag_read) =
+            read_ape_ext_tags_scan(path, &opts.tag_config, &opts.field_mappings, extract_covers)?;
+        let out_covs = if extract_covers && cover_count > 0 {
+            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+            Some(covers)
+        } else {
+            None
+        };
+        return Ok((
+            fmeta.into_track(
+                id,
+                path,
+                tags,
+                cover_count,
+                properties,
+                (tag_summary, tag_read),
+            ),
+            out_covs,
         ));
     }
 
@@ -160,6 +199,7 @@ pub fn read_track_with_options(
     let mut tag_read = String::new();
     let tagged_file_opt: Option<TaggedFile>;
 
+    let mut flac_covers: Option<Vec<CoverArt>> = None;
     match file_type {
         Some(FileType::Mpeg) => {
             let mut r = probe.into_inner();
@@ -208,6 +248,9 @@ pub fn read_track_with_options(
                 read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             }
             cover_count = flac.pictures().len();
+            if extract_covers && cover_count > 0 {
+                flac_covers = Some(pictures_to_cover_arts(flac.pictures().iter().map(|(p, _)| p)));
+            }
             tagged_file_opt = Some(flac.into());
         }
         Some(FileType::Vorbis) => {
@@ -436,15 +479,27 @@ pub fn read_track_with_options(
 
     let tf = tagged_file_opt.ok_or_else(|| "Unreadable audio file.".to_string())?;
     let props = tf.properties();
+    let (is_vbr, channel_mode) =
+        detect_vbr_and_channel_mode(path, tf.file_type(), props.channels());
     let properties = AudioProperties {
         duration_secs: props.duration().as_secs(),
         bitrate_kbps: props.audio_bitrate().or_else(|| props.overall_bitrate()),
         sample_rate_hz: props.sample_rate(),
         channels: props.channels(),
         bit_depth: props.bit_depth(),
-        is_vbr: detect_vbr(path, tf.file_type()),
-        channel_mode: detect_channel_mode(path, tf.file_type(), props.channels()),
+        is_vbr,
+        channel_mode,
         format_name: format_label(tf.file_type()),
+    };
+
+    let out_covs = if extract_covers && cover_count > 0 {
+        flac_covers.or_else(|| {
+            tf.primary_tag()
+                .or_else(|| tf.first_tag())
+                .map(|t| pictures_to_cover_arts(t.pictures()))
+        })
+    } else {
+        None
     };
 
     let tag_summary = if present_types.is_empty() {
@@ -456,12 +511,15 @@ pub fn read_track_with_options(
         tag_read = present_types[0].to_string();
     }
 
-    Ok(fmeta.into_track(
-        id,
-        path,
-        tags,
-        cover_count,
-        properties,
-        (tag_summary, tag_read),
+    Ok((
+        fmeta.into_track(
+            id,
+            path,
+            tags,
+            cover_count,
+            properties,
+            (tag_summary, tag_read),
+        ),
+        out_covs,
     ))
 }

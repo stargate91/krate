@@ -20,9 +20,26 @@ pub(super) fn ensure_mb_cover_texture(
     {
         return Some(tex.id());
     }
-    let tex = load_cover_texture_from_bytes(ctx, format!("mb_cover_{mbid}"), &art.data, None)?;
+    let tex = load_cover_texture_from_bytes(ctx, format!("mb_cover_{mbid}"), &art.data, Some(160))?;
     let id = tex.id();
     online.cover_texture = Some((mbid.to_string(), tex));
+    Some(id)
+}
+
+pub(super) fn ensure_mb_cover_zoom_texture(
+    online: &mut OnlineSearchDialogState,
+    ctx: &egui::Context,
+    art: &CoverArt,
+    mbid: &str,
+) -> Option<egui::TextureId> {
+    if let Some((cached_id, tex)) = &online.cover_zoom_texture
+        && cached_id == mbid
+    {
+        return Some(tex.id());
+    }
+    let tex = load_cover_texture_from_bytes(ctx, format!("mb_cover_zoom_{mbid}"), &art.data, None)?;
+    let id = tex.id();
+    online.cover_zoom_texture = Some((mbid.to_string(), tex));
     Some(id)
 }
 
@@ -229,15 +246,17 @@ pub(super) fn render_release_detail_and_matcher(
                     }
                     let row_lbl = ui.label(format!("{local_name}  ->  {mb_label}"));
                     if let (Some(lt), Some(rt)) = (local_track, mb_tr_opt) {
-                        row_lbl.on_hover_text(format!(
-                            "Title: \"{}\" -> \"{}\"\nArtist: \"{}\" -> \"{}\"\nTrack: \"{}\" -> \"{:02}\"",
-                            lt.current_tags.title,
-                            rt.title,
-                            lt.current_tags.artist,
-                            rt.artist,
-                            lt.current_tags.track,
-                            rt.position
-                        ));
+                        row_lbl.on_hover_ui(|ui| {
+                            ui.label(format!(
+                                "Title: \"{}\" -> \"{}\"\nArtist: \"{}\" -> \"{}\"\nTrack: \"{}\" -> \"{:02}\"",
+                                lt.current_tags.title,
+                                rt.title,
+                                lt.current_tags.artist,
+                                rt.artist,
+                                lt.current_tags.track,
+                                rt.position
+                            ));
+                        });
                     }
                     if mb_idx < detail.tracks.len() {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

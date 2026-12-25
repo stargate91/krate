@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::model::{CoverArt, CoverEdit, Track};
 use crate::core::online_types::{MbReleaseDetail, MbTrackEntry, OnlineImportFields};
-use crate::core::text_util::levenshtein_distance;
+use crate::core::text_util::levenshtein_chars_with_bufs;
 
 /// Orders `local_tracks` to best match `mb_tracks` by track duration (`length_ms`).
 pub fn auto_align_by_duration(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {
@@ -41,40 +41,53 @@ pub fn auto_align_by_duration(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry
 
 /// Orders `local_tracks` to best match `mb_tracks` by title similarity (Levenshtein edit distance).
 pub fn auto_align_by_title(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {
-    let mut remaining: Vec<&Track> = local_tracks.to_vec();
+    let mut remaining: Vec<(u64, Vec<char>)> = local_tracks
+        .iter()
+        .map(|tr| {
+            let local_norm = tr.current_tags.title.trim();
+            let chars: Vec<char> = if local_norm.is_empty() {
+                tr.file_name.chars().flat_map(|c| c.to_lowercase()).collect()
+            } else {
+                local_norm.chars().flat_map(|c| c.to_lowercase()).collect()
+            };
+            (tr.id, chars)
+        })
+        .collect();
     let mut ordered_ids = Vec::with_capacity(local_tracks.len());
+    let mut prev = Vec::new();
+    let mut curr = Vec::new();
 
     for mb in mb_tracks {
         if remaining.is_empty() {
             break;
         }
-        let target_norm = mb.title.trim().to_lowercase();
-        if target_norm.is_empty() {
-            let next = remaining.remove(0);
-            ordered_ids.push(next.id);
+        let target_chars: Vec<char> = mb
+            .title
+            .trim()
+            .chars()
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        if target_chars.is_empty() {
+            let (id, _) = remaining.remove(0);
+            ordered_ids.push(id);
             continue;
         }
         let mut best_idx = 0usize;
         let mut best_dist = usize::MAX;
-        for (i, tr) in remaining.iter().enumerate() {
-            let local_norm = tr.current_tags.title.trim().to_lowercase();
-            let candidate = if local_norm.is_empty() {
-                tr.file_name.to_lowercase()
-            } else {
-                local_norm
-            };
-            let dist = levenshtein_distance(&candidate, &target_norm);
+        for (i, (_, candidate_chars)) in remaining.iter().enumerate() {
+            let dist =
+                levenshtein_chars_with_bufs(candidate_chars, &target_chars, &mut prev, &mut curr);
             if dist < best_dist {
                 best_dist = dist;
                 best_idx = i;
             }
         }
-        let chosen = remaining.remove(best_idx);
-        ordered_ids.push(chosen.id);
+        let (chosen_id, _) = remaining.remove(best_idx);
+        ordered_ids.push(chosen_id);
     }
 
-    for tr in remaining {
-        ordered_ids.push(tr.id);
+    for (id, _) in remaining {
+        ordered_ids.push(id);
     }
     ordered_ids
 }

@@ -77,8 +77,15 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            let targets = app.ws.target_tracks_for_tool();
-            let previews = preview_track_numbering(&targets, &app.dialogs.numbering);
+            let cache_key = (app.ui_rev, app.dialogs.numbering.clone());
+            let previews = {
+                let ws = &app.ws;
+                let opts = &app.dialogs.numbering;
+                app.dialogs.numbering_preview.get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    preview_track_numbering(&targets, opts)
+                })
+            };
             ui.label(format!("Live preview ({} tracks):", previews.len()));
 
             egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {

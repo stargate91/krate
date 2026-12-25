@@ -257,9 +257,14 @@ fn render_single_action_preview_and_run(
 ) {
     ui.separator();
     let action = app.dialogs.batch.current_batch_action();
+    let cache_key = (app.ui_rev, action.clone());
     let (has_targets, preview_res) = {
-        let targets = app.ws.target_tracks_for_tool();
-        (!targets.is_empty(), preview_batch_action(&targets, &action))
+        let ws = &app.ws;
+        let (has_t, res) = app.dialogs.batch_single_preview.get_or_compute(cache_key, || {
+            let targets = ws.target_tracks_for_tool();
+            (!targets.is_empty(), preview_batch_action(&targets, &action))
+        });
+        (*has_t, res)
     };
     match preview_res {
         Ok(changes) => {

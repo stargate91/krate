@@ -101,6 +101,96 @@ pub fn compare_tracks_multi(
     compare_tracks_multi_with_options(a, b, sort_stack, column_defs, false)
 }
 
+pub fn sort_visible_indices(
+    tracks: &[Track],
+    indices: &mut [usize],
+    sort_stack: &[SortColumnSpec],
+    column_defs: &[ColumnDef],
+    natural_sort: bool,
+) {
+    let has_pattern_spec = sort_stack
+        .iter()
+        .any(|s| s.sort_pattern.is_some() || s.builtin.is_none());
+
+    if !has_pattern_spec {
+        indices.sort_by(|&a, &b| {
+            compare_tracks_multi_with_options(&tracks[a], &tracks[b], sort_stack, column_defs, natural_sort)
+        });
+        return;
+    }
+
+    // Schwartzian transform: evaluate template sort keys once per track O(N) instead of O(N log N).
+    let patterns: Vec<Option<&str>> = sort_stack
+        .iter()
+        .map(|spec| {
+            if spec.builtin.is_some() && spec.sort_pattern.is_none() {
+                None
+            } else {
+                Some(spec.sort_pattern.as_deref().unwrap_or_else(|| {
+                    column_defs
+                        .iter()
+                        .find(|c| c.id == spec.column_id)
+                        .map(|c| c.value_pattern.as_str())
+                        .unwrap_or("")
+                }))
+            }
+        })
+        .collect();
+
+    let mut keyed: Vec<(usize, Vec<Option<String>>)> = indices
+        .iter()
+        .map(|&track_idx| {
+            let tr = &tracks[track_idx];
+            let vals = patterns
+                .iter()
+                .map(|pat_opt| pat_opt.map(|pat| format_track_template(tr, 1, 1, pat, false)))
+                .collect();
+            (track_idx, vals)
+        })
+        .collect();
+
+    let cmp_str = |x: &str, y: &str| {
+        if natural_sort {
+            cmp_natural_ci(x, y)
+        } else {
+            cmp_ignore_case(x, y)
+        }
+    };
+
+    keyed.sort_by(|(idx_a, vals_a), (idx_b, vals_b)| {
+        let a = &tracks[*idx_a];
+        let b = &tracks[*idx_b];
+        for (i, spec) in sort_stack.iter().enumerate() {
+            let ord = if let Some(col_id) = spec.builtin
+                && spec.sort_pattern.is_none()
+            {
+                compare_builtin_column_opts(a, b, col_id, natural_sort)
+            } else {
+                let va = vals_a[i].as_deref().unwrap_or("");
+                let vb = vals_b[i].as_deref().unwrap_or("");
+                if spec.numeric {
+                    match (parse_leading_num(va), parse_leading_num(vb)) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => cmp_str(va, vb),
+                    }
+                } else {
+                    cmp_str(va, vb)
+                }
+            };
+            if ord != Ordering::Equal {
+                return if spec.ascending { ord } else { ord.reverse() };
+            }
+        }
+        cmp_str(&a.file_name, &b.file_name)
+    });
+
+    for (dst, (track_idx, _)) in indices.iter_mut().zip(keyed) {
+        *dst = track_idx;
+    }
+}
+
 pub fn compare_tracks_multi_with_options(
     a: &Track,
     b: &Track,

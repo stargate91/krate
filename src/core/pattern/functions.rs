@@ -1,9 +1,34 @@
-use regex::RegexBuilder;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-use super::eval::{EvalState, TemplateContext, eval_arg, split_top_level_args};
+use regex::{Regex, RegexBuilder};
+
+use super::eval::{EvalState, TemplateArg, TemplateContext};
 use super::rename::sanitize_segment_with;
 use crate::core::date::{format_unix_date, parse_date_input_to_unix};
 use crate::core::text_util::levenshtein_distance;
+
+thread_local! {
+    static REGEXP_CACHE: RefCell<HashMap<(String, bool), Option<Regex>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn eval_cached_regexp(pattern: &str, ci: bool, val: &str, repl: &str) -> String {
+    REGEXP_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if map.len() > 64 {
+            map.clear();
+        }
+        let key = (pattern.to_string(), ci);
+        let entry = map
+            .entry(key)
+            .or_insert_with(|| RegexBuilder::new(pattern).case_insensitive(ci).build().ok());
+        match entry {
+            Some(re) => re.replace_all(val, repl).into_owned(),
+            None => val.to_string(),
+        }
+    })
+}
 
 fn next_pseudo_rand() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,16 +149,27 @@ fn dedup_delimited(val: &str, sep: &str, ci: bool) -> String {
     kept.join(sep)
 }
 
+#[inline]
+fn eval_arg<A: TemplateArg>(
+    ctx: TemplateContext<'_>,
+    arg: &A,
+    pad_track: bool,
+    state: &mut EvalState,
+) -> String {
+    arg.eval_with(ctx, pad_track, state)
+}
+
 /// Evaluates an Mp3tag-compatible `$fn(...)` template function.
-pub(super) fn eval_function(
-    name: &str,
+pub(super) fn eval_function_args<A: TemplateArg>(
+    name_lower: &str,
+    orig_name: &str,
     raw_args: &str,
+    args: &[A],
     ctx: TemplateContext<'_>,
     state: &mut EvalState,
 ) -> String {
-    let args = split_top_level_args(raw_args);
     let pad = ctx.pad_track;
-    match name.to_ascii_lowercase().as_str() {
+    match name_lower {
         "puts" => {
             let key = args
                 .first()
@@ -178,7 +214,7 @@ pub(super) fn eval_function(
         "num" => {
             let val = args
                 .first()
-                .map(|a| eval_arg(ctx, a.trim(), false, state))
+                .map(|a| eval_arg(ctx, a, false, state))
                 .unwrap_or_default();
             let width = args
                 .get(1)
@@ -596,8 +632,8 @@ pub(super) fn eval_function(
                 .unwrap_or_default();
             let mut idx = 1;
             while idx + 1 < args.len() {
-                let from = eval_arg(ctx, args[idx], pad, state);
-                let to = eval_arg(ctx, args[idx + 1], pad, state);
+                let from = eval_arg(ctx, &args[idx], pad, state);
+                let to = eval_arg(ctx, &args[idx + 1], pad, state);
                 if !from.is_empty() {
                     val = val.replace(&from, &to);
                 }
@@ -625,10 +661,7 @@ pub(super) fn eval_function(
             if pattern.is_empty() {
                 return val;
             }
-            match RegexBuilder::new(&pattern).case_insensitive(ci).build() {
-                Ok(re) => re.replace_all(&val, repl.as_str()).into_owned(),
-                Err(_) => val,
-            }
+            eval_cached_regexp(&pattern, ci, &val, &repl)
         }
         "validate" => {
             let val = args
@@ -984,7 +1017,7 @@ pub(super) fn eval_function(
             }
             out
         }
-        _ => format!("${name}({raw_args})"),
+        _ => format!("${orig_name}({raw_args})"),
     }
 }
 

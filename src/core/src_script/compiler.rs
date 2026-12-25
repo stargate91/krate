@@ -54,6 +54,12 @@ pub(super) fn tokenize_cmd_args(line: &str) -> Vec<String> {
     out
 }
 
+pub(super) struct CompiledCmd {
+    pub raw: String,
+    pub op: String,
+    pub args: Vec<String>,
+}
+
 pub(super) struct JumpTable {
     pub if_to_else: HashMap<usize, usize>,
     pub if_to_end: HashMap<usize, usize>,
@@ -62,7 +68,7 @@ pub(super) struct JumpTable {
 }
 
 impl JumpTable {
-    pub fn build(cmds: &[String]) -> Self {
+    pub fn build(cmds: &[CompiledCmd]) -> Self {
         let mut if_to_else = HashMap::new();
         let mut if_to_end = HashMap::new();
         let mut else_to_end = HashMap::new();
@@ -71,9 +77,7 @@ impl JumpTable {
         let mut while_to_do = HashMap::new();
 
         for (idx, c) in cmds.iter().enumerate() {
-            let low = c.to_ascii_lowercase();
-            let head = low.split_whitespace().next().unwrap_or("");
-            match head {
+            match c.op.as_str() {
                 "if" | "ifnot" | "ifgreater" | "ifless" | "ifequal" | "iflonger" => {
                     if_stack.push((idx, None));
                 }
@@ -113,12 +117,25 @@ impl JumpTable {
 pub(super) fn compile_src_commands(
     script: &str,
     settings_overrides: &HashMap<String, String>,
-) -> (Vec<String>, JumpTable) {
+) -> (Vec<CompiledCmd>, JumpTable) {
     let expanded = apply_src_settings_placeholders(script, settings_overrides);
-    let cmds: Vec<String> = expanded
+    let cmds: Vec<CompiledCmd> = expanded
         .lines()
-        .map(|l| l.trim().to_string())
+        .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut parts = tokenize_cmd_args(l);
+            if parts.is_empty() {
+                None
+            } else {
+                let op = parts.remove(0).to_ascii_lowercase();
+                Some(CompiledCmd {
+                    raw: l.to_string(),
+                    op,
+                    args: parts,
+                })
+            }
+        })
         .collect();
     let jumps = JumpTable::build(&cmds);
     (cmds, jumps)

@@ -12,7 +12,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let total = app.ws.tracks.len();
     let visible = app.ws.visible_indices.len();
     let selected = app.ws.selected_ids.len();
-    let dirty = app.ws.dirty_count();
+    let dirty = app.frame_dirty_count;
     let err_count = app.scan_error_log.len();
     let player_status = app.player.status();
 

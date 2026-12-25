@@ -20,7 +20,23 @@ pub(super) fn read_id3v2_into(
     rules: &[FieldMappingRule],
     tags: &mut TagData,
 ) -> usize {
-    let generic = Tag::from(id3v2.clone());
+    let mut pic_count = 0usize;
+    for frame in id3v2.iter() {
+        if matches!(frame, Frame::Picture(_)) {
+            pic_count += 1;
+        }
+    }
+    let generic = if pic_count == 0 {
+        Tag::from(id3v2.clone())
+    } else {
+        let mut stripped = Id3v2Tag::new();
+        for frame in id3v2.iter() {
+            if !matches!(frame, Frame::Picture(_)) {
+                let _ = stripped.insert(frame.clone());
+            }
+        }
+        Tag::from(stripped)
+    };
     read_generic_tag_into(&generic, Some(TagFamily::Id3v2), rules, tags);
 
     for frame in id3v2.iter() {
@@ -209,7 +225,7 @@ pub(super) fn read_id3v2_into(
         }
     }
 
-    generic.pictures().len()
+    pic_count
 }
 
 fn set_frame_text_encoding(frame: &mut Frame<'_>, enc: TextEncoding) {

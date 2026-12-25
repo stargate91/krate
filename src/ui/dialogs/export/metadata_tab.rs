@@ -40,19 +40,41 @@ pub(super) fn show_metadata_tab(
         render_custom_template_controls(app, s, ui);
     }
 
-    let targets = app.ws.target_tracks_for_tool();
-    let working_dir_buf = app.settings.last_folder.as_deref().map(Path::new);
-    let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, &app.settings.column_defs);
-    let output = render_metadata_export_output(
-        &targets,
+    let has_targets = !app.ws.visible_indices.is_empty() || !app.ws.selected_ids.is_empty();
+    let visible_col_key: Vec<(String, String)> = app
+        .settings
+        .column_defs
+        .iter()
+        .filter(|c| c.visible)
+        .map(|c| (c.name.clone(), c.value_pattern.clone()))
+        .collect();
+    let cache_key = (
+        app.ui_rev,
         app.dialogs.export.format,
-        &app.dialogs.export.custom_header,
-        &app.dialogs.export.custom_row,
-        &app.dialogs.export.custom_footer,
-        &ectx,
+        app.dialogs.export.custom_header.clone(),
+        app.dialogs.export.custom_row.clone(),
+        app.dialogs.export.custom_footer.clone(),
+        app.settings.last_folder.clone(),
+        visible_col_key,
     );
-    let preview_head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
-    let has_targets = !targets.is_empty();
+    let preview_head = {
+        let ws = &app.ws;
+        let last_folder = app.settings.last_folder.as_deref();
+        let col_defs = &app.settings.column_defs;
+        let fmt = app.dialogs.export.format;
+        let hdr = &app.dialogs.export.custom_header;
+        let row = &app.dialogs.export.custom_row;
+        let ftr = &app.dialogs.export.custom_footer;
+        let (_out, head) = app.dialogs.metadata_preview.get_or_compute(cache_key.clone(), || {
+            let targets = ws.target_tracks_for_tool();
+            let working_dir_buf = last_folder.map(Path::new);
+            let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, col_defs);
+            let output = render_metadata_export_output(&targets, fmt, hdr, row, ftr, &ectx);
+            let head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
+            (output, head)
+        });
+        head.clone()
+    };
 
     ui.separator();
     ui.label(s.lbl_preview_output);
@@ -60,8 +82,9 @@ pub(super) fn show_metadata_tab(
         .id_salt("export_preview_scroll")
         .max_height(220.0)
         .show(ui, |ui| {
+            let mut preview_ro = preview_head;
             ui.add(
-                egui::TextEdit::multiline(&mut preview_head.clone())
+                egui::TextEdit::multiline(&mut preview_ro)
                     .font(egui::TextStyle::Monospace)
                     .desired_width(f32::INFINITY)
                     .interactive(false),
@@ -82,6 +105,27 @@ pub(super) fn show_metadata_tab(
     });
 
     if save_export_clicked {
+        let output = {
+            let ws = &app.ws;
+            let last_folder = app.settings.last_folder.as_deref();
+            let col_defs = &app.settings.column_defs;
+            let fmt = app.dialogs.export.format;
+            let hdr = &app.dialogs.export.custom_header;
+            let row = &app.dialogs.export.custom_row;
+            let ftr = &app.dialogs.export.custom_footer;
+            app.dialogs
+                .metadata_preview
+                .get_or_compute(cache_key, || {
+                    let targets = ws.target_tracks_for_tool();
+                    let working_dir_buf = last_folder.map(Path::new);
+                    let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, col_defs);
+                    let output = render_metadata_export_output(&targets, fmt, hdr, row, ftr, &ectx);
+                    let head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
+                    (output, head)
+                })
+                .0
+                .clone()
+        };
         save_metadata_export_to_disk(app, &output);
     }
 }

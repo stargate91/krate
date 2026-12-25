@@ -31,7 +31,7 @@ pub(super) fn render_row_context_menu(
     ui: &mut egui::Ui,
     s: &Strings,
     track: &Track,
-    visible_cols: &[ColumnDef],
+    all_cols: &[ColumnDef],
     external_tools: &[ExternalToolDef],
     context_action: &mut Option<RowContextAction>,
 ) {
@@ -82,7 +82,7 @@ pub(super) fn render_row_context_menu(
                 ui.close();
             }
         }
-        for col_def in visible_cols {
+        for col_def in all_cols.iter().filter(|c| c.visible) {
             if let Some(ef) = col_def.edit_field.as_deref()
                 && FieldKey::from_name(ef).is_none()
             {
@@ -206,10 +206,12 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
         RowContextAction::MoveUp(id) => {
             ensure_row_in_selection(app, id, true);
             app.ws.move_selected_rows(-1);
+            app.ui_rev = app.ui_rev.wrapping_add(1);
         }
         RowContextAction::MoveDown(id) => {
             ensure_row_in_selection(app, id, true);
             app.ws.move_selected_rows(1);
+            app.ui_rev = app.ui_rev.wrapping_add(1);
         }
         RowContextAction::RemoveFromList(id) => {
             ensure_row_in_selection(app, id, false);

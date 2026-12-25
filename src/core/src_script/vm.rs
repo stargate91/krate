@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
-use super::compiler::{compile_src_commands, tokenize_cmd_args};
+use super::compiler::compile_src_commands;
 use crate::core::online_http::encode_query_component;
 use crate::core::text_util::{decode_html_entities, url_decode_str};
 
@@ -114,13 +114,17 @@ impl SrcVm {
         }
     }
 
-    fn current_slice(&self) -> String {
+    fn current_slice_ref(&self) -> &str {
         if let Some(line) = self.lines.get(self.cur_line) {
             let safe = self.cur_col.min(line.len());
-            line[safe..].to_string()
+            &line[safe..]
         } else {
-            String::new()
+            ""
         }
+    }
+
+    fn current_slice(&self) -> String {
+        self.current_slice_ref().to_string()
     }
 
     fn append_output(&mut self, text: &str) {
@@ -142,7 +146,7 @@ impl SrcVm {
     }
 
     fn eval_condition(&self, op: &str, arg1: &str) -> bool {
-        let s = self.current_slice();
+        let s = self.current_slice_ref();
         match op {
             "if" => s.contains(arg1),
             "ifnot" => !s.contains(arg1),
@@ -153,11 +157,11 @@ impl SrcVm {
             }
             "ifgreater" => {
                 let n = arg1.parse::<i64>().unwrap_or(0);
-                parse_leading_int(&s) > n
+                parse_leading_int(s) > n
             }
             "ifless" => {
                 let n = arg1.parse::<i64>().unwrap_or(0);
-                parse_leading_int(&s) < n
+                parse_leading_int(s) < n
             }
             _ => false,
         }
@@ -184,22 +188,19 @@ pub fn execute_src_script_with_options(
     let mut steps = 0usize;
     const MAX_STEPS: usize = 50_000;
     let html_tag_re = RegexBuilder::new(r"<[^>]+>").build().ok();
+    let mut regex_cache: HashMap<String, Option<Regex>> = HashMap::new();
 
     while pc < cmds.len() && steps < MAX_STEPS {
         steps += 1;
-        let parts = tokenize_cmd_args(&cmds[pc]);
-        if parts.is_empty() {
-            pc += 1;
-            continue;
-        }
-        let op = parts[0].to_ascii_lowercase();
-        let arg1 = parts.get(1).map(String::as_str).unwrap_or("");
-        let arg2 = parts.get(2).map(String::as_str).unwrap_or("");
-        let arg3 = parts.get(3).map(String::as_str).unwrap_or("");
+        let cmd = &cmds[pc];
+        let op = cmd.op.as_str();
+        let arg1 = cmd.args.first().map(String::as_str).unwrap_or("");
+        let arg2 = cmd.args.get(1).map(String::as_str).unwrap_or("");
+        let arg3 = cmd.args.get(2).map(String::as_str).unwrap_or("");
 
-        debug.log_step(pc, vm.cur_line, vm.cur_col, &cmds[pc]);
+        debug.log_step(pc, vm.cur_line, vm.cur_col, &cmd.raw);
 
-        match op.as_str() {
+        match op {
             "debug" => debug.set_enabled(arg1.eq_ignore_ascii_case("on"), arg2),
             "debugwriteinput" => debug.write_input(arg1, input),
             "outputto" => {
@@ -245,13 +246,13 @@ pub fn execute_src_script_with_options(
             "sayuntilml" => {
                 let mut acc = String::new();
                 while vm.cur_line < vm.lines.len() {
-                    let s = vm.current_slice();
+                    let s = vm.current_slice_ref();
                     if let Some(pos) = s.find(arg1) {
                         acc.push_str(&s[..pos]);
                         vm.cur_col += pos + arg1.len();
                         break;
                     } else {
-                        acc.push_str(&s);
+                        acc.push_str(s);
                         acc.push('\n');
                         vm.cur_line += 1;
                         vm.cur_col = 0;
@@ -278,17 +279,20 @@ pub fn execute_src_script_with_options(
                 vm.append_output(&taken);
             }
             "sayregexp" => {
-                let s = vm.current_slice();
-                if let Ok(re) = RegexBuilder::new(arg1).build()
-                    && let Some(m) = re.find(&s)
-                {
-                    let out = if arg2.is_empty() {
-                        m.as_str().to_string()
-                    } else {
-                        re.replace(m.as_str(), arg2).into_owned()
-                    };
-                    vm.append_output(&out);
-                    vm.cur_col += m.end();
+                let re_opt = regex_cache
+                    .entry(arg1.to_string())
+                    .or_insert_with(|| RegexBuilder::new(arg1).build().ok());
+                if let Some(re) = re_opt {
+                    let s = vm.current_slice();
+                    if let Some(m) = re.find(&s) {
+                        let out = if arg2.is_empty() {
+                            m.as_str().to_string()
+                        } else {
+                            re.replace(m.as_str(), arg2).into_owned()
+                        };
+                        vm.append_output(&out);
+                        vm.cur_col += m.end();
+                    }
                 }
             }
             "findline" => {
@@ -302,15 +306,13 @@ pub fn execute_src_script_with_options(
                 }
             }
             "findinline" => {
-                let s = vm.current_slice();
-                if let Some(pos) = s.find(arg1) {
+                if let Some(pos) = vm.current_slice_ref().find(arg1) {
                     vm.cur_col += pos + arg1.len();
                 }
             }
             "findinlineml" => {
                 while vm.cur_line < vm.lines.len() {
-                    let s = vm.current_slice();
-                    if let Some(pos) = s.find(arg1) {
+                    if let Some(pos) = vm.current_slice_ref().find(arg1) {
                         vm.cur_col += pos + arg1.len();
                         break;
                     }
@@ -394,12 +396,17 @@ pub fn execute_src_script_with_options(
                         if let Some(ref re) = html_tag_re {
                             *val = re.replace_all(val, "").into_owned();
                         }
-                    } else if let Ok(re) =
-                        RegexBuilder::new(&format!(r"</?{}\b[^>]*>", regex::escape(arg1)))
-                            .case_insensitive(true)
-                            .build()
-                    {
-                        *val = re.replace_all(val, "").into_owned();
+                    } else {
+                        let key = format!("__killtag_{arg1}");
+                        let re_opt = regex_cache.entry(key).or_insert_with(|| {
+                            RegexBuilder::new(&format!(r"</?{}\b[^>]*>", regex::escape(arg1)))
+                                .case_insensitive(true)
+                                .build()
+                                .ok()
+                        });
+                        if let Some(re) = re_opt {
+                            *val = re.replace_all(val, "").into_owned();
+                        }
                     }
                 }
             }
@@ -409,10 +416,13 @@ pub fn execute_src_script_with_options(
                 }
             }
             "regexpreplace" => {
-                if let Some(val) = vm.outputs.get_mut(&vm.current_output)
-                    && let Ok(re) = RegexBuilder::new(arg1).build()
-                {
-                    *val = re.replace_all(val, arg2).into_owned();
+                if let Some(val) = vm.outputs.get_mut(&vm.current_output) {
+                    let re_opt = regex_cache
+                        .entry(arg1.to_string())
+                        .or_insert_with(|| RegexBuilder::new(arg1).build().ok());
+                    if let Some(re) = re_opt {
+                        *val = re.replace_all(val, arg2).into_owned();
+                    }
                 }
             }
             "json" => vm.json_mode = arg1.eq_ignore_ascii_case("on"),
@@ -497,13 +507,10 @@ pub fn execute_src_script_with_options(
                     let mut depth = 1usize;
                     while pc + 1 < cmds.len() && depth > 0 {
                         pc += 1;
-                        let low = cmds[pc].to_ascii_lowercase();
-                        if low.starts_with("json_foreach ")
-                            || low.starts_with("json_foreach_reverse ")
-                        {
-                            depth += 1;
-                        } else if low == "json_foreach_end" {
-                            depth -= 1;
+                        match cmds[pc].op.as_str() {
+                            "json_foreach" | "json_foreach_reverse" => depth += 1,
+                            "json_foreach_end" => depth -= 1,
+                            _ => {}
                         }
                     }
                 }
@@ -526,7 +533,7 @@ pub fn execute_src_script_with_options(
                 }
             }
             "if" | "ifnot" | "ifgreater" | "ifless" | "ifequal" | "iflonger" => {
-                if !vm.eval_condition(op.as_str(), arg1) {
+                if !vm.eval_condition(op, arg1) {
                     if let Some(&else_pc) = jumps.if_to_else.get(&pc) {
                         pc = else_pc + 1;
                         continue;
@@ -545,7 +552,7 @@ pub fn execute_src_script_with_options(
             "while" => {
                 if let Some(&do_pc) = jumps.while_to_do.get(&pc)
                     && vm.cur_line < vm.lines.len()
-                    && vm.current_slice().contains(arg1)
+                    && vm.current_slice_ref().contains(arg1)
                 {
                     pc = do_pc + 1;
                     continue;

@@ -35,10 +35,35 @@ fn ensure_cover_texture(
         ctx,
         format!("cover_preview_{cache_key_id}_{data_len}"),
         &art.data,
-        None,
+        Some(360),
     )?;
     let tex_id = tex.id();
     app.cover_texture = Some((cache_key_id, data_len, tex));
+    Some(tex_id)
+}
+
+fn ensure_cover_zoom_texture(
+    app: &mut KrateApp,
+    ctx: &egui::Context,
+    art: &CoverArt,
+    cache_key_id: u64,
+) -> Option<egui::TextureId> {
+    let data_len = art.data.len();
+    if let Some((id, len, tex)) = &app.cover_zoom_texture
+        && *id == cache_key_id
+        && *len == data_len
+    {
+        return Some(tex.id());
+    }
+
+    let tex = load_cover_texture_from_bytes(
+        ctx,
+        format!("cover_zoom_{cache_key_id}_{data_len}"),
+        &art.data,
+        None,
+    )?;
+    let tex_id = tex.id();
+    app.cover_zoom_texture = Some((cache_key_id, data_len, tex));
     Some(tex_id)
 }
 
@@ -265,7 +290,7 @@ pub(super) fn render_cover_section(
     {
         let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
         let cache_id = first_id.wrapping_mul(31).wrapping_add(*cover_idx as u64);
-        if let Some(tex_id) = ensure_cover_texture(app, &ctx, &art, cache_id) {
+        if let Some(tex_id) = ensure_cover_zoom_texture(app, &ctx, &art, cache_id) {
             show_cover_lightbox_window(
                 &ctx,
                 "Cover Art Lightbox",

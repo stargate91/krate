@@ -15,12 +15,11 @@ pub(super) fn render_dynamic_cell(
     col_def: &ColumnDef,
     (dirty_color, error_color): (egui::Color32, egui::Color32),
 ) {
-    if let Some(builtin_id) = col_def.builtin_id {
-        let def_pat = ColumnDef::from_builtin(builtin_id, true, col_def.width).value_pattern;
-        if col_def.value_pattern == def_pat {
-            render_cell(ui, s, track, builtin_id, dirty_color, error_color);
-            return;
-        }
+    if let Some(builtin_id) = col_def.builtin_id
+        && col_def.value_pattern == builtin_id.default_value_pattern()
+    {
+        render_cell(ui, s, track, builtin_id, dirty_color, error_color);
+        return;
     }
 
     let text = format_track_template(track, vis_idx + 1, row_count, &col_def.value_pattern, false);
@@ -32,12 +31,12 @@ pub(super) fn render_dynamic_cell(
         rt = rt.monospace();
     }
     if dirty {
+        let resp = ui.label(rt.color(dirty_color));
         if let Some(ef) = col_def.edit_field.as_deref() {
-            let orig = track.original_tags.get_any(ef);
-            ui.label(rt.color(dirty_color))
-                .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
-        } else {
-            ui.label(rt.color(dirty_color));
+            resp.on_hover_ui(|ui| {
+                let orig = track.original_tags.get_any(ef);
+                ui.label(format!("{} \"{orig}\"", s.table_diff_original));
+            });
         }
     } else {
         ui.label(rt);
@@ -55,37 +54,42 @@ fn render_cell(
     match col_id {
         ColumnId::Dirty => {
             if let Some(err) = &track.last_error {
-                draw_inline_icon(ui, IconKind::Warning, 13.0, error_color).on_hover_text(err);
+                draw_inline_icon(ui, IconKind::Warning, 13.0, error_color).on_hover_ui(|ui| {
+                    ui.label(err);
+                });
             } else if track.is_dirty() {
-                let mut lines: Vec<String> = track
-                    .diffs()
-                    .into_iter()
-                    .map(|d| {
-                        format!(
-                            "{}: \"{}\" -> \"{}\"",
-                            s.field_label(d.field),
-                            d.old_value,
-                            d.new_value
-                        )
-                    })
-                    .collect();
-                for (name, old_val, new_val) in track.extra_diffs() {
-                    lines.push(format!("{name}: \"{old_val}\" -> \"{new_val}\""));
-                }
-                if track.cover_edit.is_dirty() {
-                    lines.push(s.table_diff_cover.to_string());
-                }
-                let tip = if lines.is_empty() {
-                    s.table_diff_generic.to_string()
-                } else {
-                    format!("{}\n{}", s.table_diff_modified_hdr, lines.join("\n"))
-                };
-                draw_inline_icon(ui, IconKind::DirtyDot, 11.0, dirty_color).on_hover_text(tip);
+                draw_inline_icon(ui, IconKind::DirtyDot, 11.0, dirty_color).on_hover_ui(|ui| {
+                    let mut lines: Vec<String> = track
+                        .diffs()
+                        .into_iter()
+                        .map(|d| {
+                            format!(
+                                "{}: \"{}\" -> \"{}\"",
+                                s.field_label(d.field),
+                                d.old_value,
+                                d.new_value
+                            )
+                        })
+                        .collect();
+                    for (name, old_val, new_val) in track.extra_diffs() {
+                        lines.push(format!("{name}: \"{old_val}\" -> \"{new_val}\""));
+                    }
+                    if track.cover_edit.is_dirty() {
+                        lines.push(s.table_diff_cover.to_string());
+                    }
+                    let tip = if lines.is_empty() {
+                        s.table_diff_generic.to_string()
+                    } else {
+                        format!("{}\n{}", s.table_diff_modified_hdr, lines.join("\n"))
+                    };
+                    ui.label(tip);
+                });
             }
         }
         ColumnId::FileName => {
-            ui.label(&track.file_name)
-                .on_hover_text(track.path.display().to_string());
+            ui.label(&track.file_name).on_hover_ui(|ui| {
+                ui.label(track.path.display().to_string());
+            });
         }
         ColumnId::Title => render_tag_cell(ui, s, track, FieldKey::Title, dirty_color, false),
         ColumnId::Artist => render_tag_cell(ui, s, track, FieldKey::Artist, dirty_color, false),
@@ -100,9 +104,11 @@ fn render_cell(
             let dirty = track.is_field_dirty(FieldKey::Track)
                 || track.is_field_dirty(FieldKey::TrackTotal);
             if dirty {
-                let orig = track.original_tags.formatted_track();
                 ui.label(egui::RichText::new(text).monospace().color(dirty_color))
-                    .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+                    .on_hover_ui(|ui| {
+                        let orig = track.original_tags.formatted_track();
+                        ui.label(format!("{} \"{orig}\"", s.table_diff_original));
+                    });
             } else {
                 ui.label(egui::RichText::new(text).monospace());
             }
@@ -137,9 +143,10 @@ fn render_tag_cell(
         rt = rt.monospace();
     }
     if track.is_field_dirty(key) {
-        let orig = track.original_tags.get(key);
-        ui.label(rt.color(dirty_color))
-            .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+        ui.label(rt.color(dirty_color)).on_hover_ui(|ui| {
+            let orig = track.original_tags.get(key);
+            ui.label(format!("{} \"{orig}\"", s.table_diff_original));
+        });
     } else {
         ui.label(rt);
     }

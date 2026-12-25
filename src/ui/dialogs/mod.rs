@@ -20,6 +20,30 @@ pub use online_search::OnlineSearchDialogState;
 pub use options::OptionsDialogState;
 pub use widgets::{common_extended_field_suggestions, format_string_field};
 
+pub struct PreviewCache<K, V> {
+    key: Option<K>,
+    value: Option<V>,
+}
+
+impl<K, V> Default for PreviewCache<K, V> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            value: None,
+        }
+    }
+}
+
+impl<K: PartialEq, V> PreviewCache<K, V> {
+    pub fn get_or_compute(&mut self, key: K, compute: impl FnOnce() -> V) -> &V {
+        if self.key.as_ref() != Some(&key) || self.value.is_none() {
+            self.value = Some(compute());
+            self.key = Some(key);
+        }
+        self.value.as_ref().expect("preview cache populated")
+    }
+}
+
 use eframe::egui;
 
 use crate::ui::{ActiveDialog, KrateApp};

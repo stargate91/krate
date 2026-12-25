@@ -5,7 +5,7 @@ mod filter_bar;
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::core::settings::{ColumnDef, ColumnId};
+use crate::core::settings::ColumnId;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, icon_button};
 
@@ -40,15 +40,16 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             return;
         }
 
-        let visible_cols: Vec<ColumnDef> = app
+        let visible_col_indices: Vec<usize> = app
             .settings
             .column_defs
             .iter()
-            .filter(|c| c.visible)
-            .cloned()
+            .enumerate()
+            .filter(|(_, c)| c.visible)
+            .map(|(i, _)| i)
             .collect();
 
-        if visible_cols.is_empty() {
+        if visible_col_indices.is_empty() {
             ui.label(s.table_all_cols_hidden);
             return;
         }
@@ -57,7 +58,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let mut clicked_row: Option<(usize, u64, bool, bool, Option<String>)> = None;
         let mut double_clicked_id: Option<u64> = None;
         let mut context_action: Option<RowContextAction> = None;
-        let mut new_sort_col: Option<ColumnDef> = None;
+        let mut new_sort_col_idx: Option<usize> = None;
 
         let wants_kb = ui.ctx().egui_wants_keyboard_input();
         let (ctrl_held, shift_held, arrow_move) = ui.ctx().input(|i| {
@@ -76,11 +77,13 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         });
 
         if let Some((delta, shift_arrow)) = arrow_move {
-            let prev_sel = app.ws.selected_ids.clone();
+            let prev_sel = (app.settings.auto_save_on_selection_change && !app.worker_status.saving)
+                .then(|| app.ws.selected_ids.clone());
             if app.ws.step_selection_by(delta, shift_arrow).is_some() {
-                app.on_selection_changed(&prev_sel);
-                app.cover_texture = None;
-                app.editor_sync_needed = true;
+                if let Some(prev) = prev_sel {
+                    app.on_selection_changed(&prev);
+                }
+                app.invalidate_selection_caches();
             }
         }
 
@@ -95,8 +98,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             table = table.scroll_to_row(scroll_row, None);
         }
 
-        for (idx, col_def) in visible_cols.iter().enumerate() {
-            let is_last = idx + 1 == visible_cols.len();
+        let col_count = visible_col_indices.len();
+        for (idx, &col_i) in visible_col_indices.iter().enumerate() {
+            let col_def = &app.settings.column_defs[col_i];
+            let is_last = idx + 1 == col_count;
             let col = if col_def.builtin_id == Some(ColumnId::Dirty) {
                 Column::exact(col_def.width).clip(true)
             } else if is_last {
@@ -111,13 +116,14 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let error_color = egui::Color32::from_rgb(225, 80, 80);
 
         let mut inline_edit = app.inline_edit.take();
-        let mut resized_widths: Vec<(String, f32)> = Vec::new();
-        let col_count = visible_cols.len();
+        let mut resized_widths: Vec<(usize, f32)> = Vec::new();
+        let column_defs = &app.settings.column_defs;
         let external_tools = &app.settings.external_tools;
 
         table
             .header(24.0, |mut header| {
-                for (c_idx, col_def) in visible_cols.iter().enumerate() {
+                for (c_idx, &col_i) in visible_col_indices.iter().enumerate() {
+                    let col_def = &column_defs[col_i];
                     let (col_rect, _) = header.col(|ui| {
                         let arrow = if !app.ws.manual_order_mode {
                             if let Some((pos, spec)) = app
@@ -141,8 +147,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         };
                         let col_title = col_def
                             .builtin_id
-                            .map(|id| s.column_label(id).to_string())
-                            .unwrap_or_else(|| col_def.name.clone());
+                            .map(|id| s.column_label(id))
+                            .unwrap_or(col_def.name.as_str());
                         let label = format!("{col_title}{arrow}");
                         if ui
                             .add(
@@ -152,14 +158,14 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                             .on_hover_text("Click to sort, Shift+Click to add secondary sort level")
                             .clicked()
                         {
-                            new_sort_col = Some(col_def.clone());
+                            new_sort_col_idx = Some(col_i);
                         }
                     });
                     if c_idx + 1 < col_count
                         && col_def.builtin_id != Some(ColumnId::Dirty)
                         && (col_rect.width() - col_def.width).abs() > 1.5
                     {
-                        resized_widths.push((col_def.id.clone(), col_rect.width().max(40.0)));
+                        resized_widths.push((col_i, col_rect.width().max(40.0)));
                     }
                 }
             })
@@ -174,7 +180,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                     let mut clicked_col_field: Option<String> = None;
 
-                    for col_def in &visible_cols {
+                    for &col_i in &visible_col_indices {
+                        let col_def = &column_defs[col_i];
                         let edit_field_upper = col_def
                             .edit_field
                             .as_deref()
@@ -238,7 +245,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                             ui,
                             s,
                             track,
-                            &visible_cols,
+                            column_defs,
                             external_tools,
                             &mut context_action,
                         );
@@ -248,8 +255,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         app.inline_edit = inline_edit;
 
-        for (cid, new_w) in resized_widths {
-            if let Some(def) = app.settings.column_defs.iter_mut().find(|c| c.id == cid) {
+        for (col_i, new_w) in resized_widths {
+            if let Some(def) = app.settings.column_defs.get_mut(col_i) {
                 def.width = new_w;
             }
         }
@@ -260,7 +267,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.inline_edit = None;
         }
 
-        if let Some(col_def) = new_sort_col {
+        if let Some(col_i) = new_sort_col_idx {
+            let col_def = app.settings.column_defs[col_i].clone();
             app.ws.push_sort_column(&col_def, shift_held);
         }
 
@@ -274,7 +282,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         if let Some(id) = double_clicked_id {
             app.ws.selected_ids.clear();
             app.ws.selected_ids.insert(id);
-            app.editor_sync_needed = true;
+            app.invalidate_selection_caches();
             app.preview_selected_internally();
         }
 
@@ -291,11 +299,13 @@ fn handle_row_selection(
     ctrl: bool,
     shift: bool,
 ) {
-    let prev_sel = app.ws.selected_ids.clone();
+    let prev_sel = (app.settings.auto_save_on_selection_change && !app.worker_status.saving)
+        .then(|| app.ws.selected_ids.clone());
     app.ws
         .select_row_with_modifiers(vis_idx, track_id, ctrl, shift);
-    app.on_selection_changed(&prev_sel);
-    app.cover_texture = None;
-    app.editor_sync_needed = true;
+    if let Some(prev) = prev_sel {
+        app.on_selection_changed(&prev);
+    }
+    app.invalidate_selection_caches();
 }
 
