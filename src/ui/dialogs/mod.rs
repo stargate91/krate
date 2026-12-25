@@ -4,6 +4,7 @@ mod confirm;
 mod covers;
 mod export;
 mod extended;
+mod help;
 mod numbering;
 mod online_search;
 mod options;
@@ -69,5 +70,6 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::ConfirmClose => confirm::show_confirm_close_dialog(app, ctx),
         ActiveDialog::ConfirmDelete => confirm::show_confirm_delete_dialog(app, ctx),
         ActiveDialog::ConfirmStripTags => confirm::show_confirm_strip_dialog(app, ctx),
+        ActiveDialog::HelpShortcuts => help::show_help_dialog(app, ctx),
     }
 }

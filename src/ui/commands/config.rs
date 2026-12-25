@@ -65,6 +65,19 @@ impl KrateApp {
         }
     }
 
+    pub fn open_config_folder(&mut self) {
+        let dir = crate::core::platform::app_config_dir("");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!(dir = %dir.display(), error = %e, "Failed creating config directory");
+            self.status_message = format!("Failed to open configuration folder: {e}");
+            return;
+        }
+        if let Err(e) = open::that(&dir) {
+            tracing::warn!(dir = %dir.display(), error = %e, "Failed opening configuration folder");
+            self.status_message = format!("Failed to open configuration folder: {e}");
+        }
+    }
+
     pub fn export_full_config_zip_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_file_name("krate_config_backup.zip")

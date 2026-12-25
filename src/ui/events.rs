@@ -90,6 +90,27 @@ impl KrateApp {
                         )
                     };
                 }
+                WorkerEvent::TracksReloaded { tracks, errors } => {
+                    let count = tracks.len();
+                    for fresh in tracks {
+                        let id = fresh.id;
+                        if let Some(existing) = self.ws.track_by_id_mut(id) {
+                            *existing = fresh;
+                        }
+                        self.cover_cache.invalidate_track(id);
+                    }
+                    let err_count = errors.len();
+                    self.scan_error_log.extend(errors);
+                    self.invalidate_selection_caches();
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
+                    self.ui_rev = self.ui_rev.wrapping_add(1);
+                    self.status_message = if err_count == 0 {
+                        format!("Read tags from {count} track(s).")
+                    } else {
+                        format!("Read tags from {count} track(s), {err_count} failed.")
+                    };
+                }
                 WorkerEvent::SaveProgress { done, total } => {
                     self.worker_status.save_done = done;
                     self.worker_status.save_total = total;

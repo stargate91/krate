@@ -63,6 +63,7 @@ pub enum ActiveDialog {
     ConfirmClose,
     ConfirmDelete,
     ConfirmStripTags,
+    HelpShortcuts,
 }
 
 #[derive(Debug, Clone)]

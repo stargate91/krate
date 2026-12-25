@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::core::export::parse_playlist_or_cue_paths;
+use crate::core::export::{parse_playlist_or_cue_paths, render_playlist_bytes};
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::model::Track;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -231,6 +231,135 @@ impl KrateApp {
                 .library_enabled
                 .then(crate::core::platform::default_library_db_path),
         });
+    }
+
+    pub fn open_favorite_directory(&mut self) {
+        if let Some(fav) = self.settings.favorite_directory.clone() {
+            let p = PathBuf::from(&fav);
+            if p.is_dir() {
+                self.settings.last_folder = Some(fav);
+                self.settings.record_recent_folder(&p);
+                self.scan_paths(vec![p], false);
+                return;
+            }
+            self.status_message = format!("Favorite directory missing: {fav}. Pick a new folder.");
+        }
+        let mut dlg = rfd::FileDialog::new();
+        if let Some(last) = &self.settings.last_folder {
+            let p = PathBuf::from(last);
+            if p.exists() {
+                dlg = dlg.set_directory(p);
+            }
+        }
+        if let Some(folder) = dlg.pick_folder() {
+            let s = folder.display().to_string();
+            self.settings.favorite_directory = Some(s.clone());
+            self.settings.last_folder = Some(s);
+            self.settings.record_recent_folder(&folder);
+            self.scan_paths(vec![folder], false);
+        }
+    }
+
+    pub fn set_current_folder_as_favorite(&mut self) {
+        let dir = self
+            .ws
+            .selected_tracks_in_display_order()
+            .first()
+            .and_then(|t| t.path.parent().map(|p| p.display().to_string()))
+            .or_else(|| self.settings.last_folder.clone());
+        if let Some(d) = dir {
+            self.settings.favorite_directory = Some(d.clone());
+            self.status_message = format!("Favorite directory set to: {d}");
+        } else {
+            self.status_message = "No active directory to bookmark.".to_string();
+        }
+    }
+
+    pub fn open_current_folder_in_explorer(&mut self) {
+        let dir = self
+            .ws
+            .selected_tracks_in_display_order()
+            .first()
+            .and_then(|t| t.path.parent().map(PathBuf::from))
+            .or_else(|| self.settings.last_folder.as_ref().map(PathBuf::from));
+        let Some(target) = dir else {
+            self.status_message = "No active directory to open.".to_string();
+            return;
+        };
+        if let Err(e) = open::that(&target) {
+            tracing::warn!(dir = %target.display(), error = %e, "Failed opening directory in Explorer");
+            self.status_message = format!("Failed to open directory: {e}");
+        }
+    }
+
+    pub fn read_selected_tags(&mut self) {
+        let jobs: Vec<(u64, PathBuf)> = self
+            .ws
+            .target_tracks_for_tool()
+            .into_iter()
+            .filter(|t| t.subsong_index.is_none())
+            .map(|t| (t.id, t.path.clone()))
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        self.status_message = format!("Reading tags from {} file(s)...", jobs.len());
+        self.worker.send(WorkerCommand::ReloadSelectedTracks {
+            jobs,
+            options: ReadOptions {
+                tag_config: self.settings.tag_config.clone(),
+                field_mappings: self.settings.field_mappings.clone(),
+                list_chapters_as_files: self.settings.list_chapters_as_files,
+            },
+            library: LibraryScanOptions {
+                enabled: self.settings.library_enabled,
+                include_dirs: self.settings.library_include_dirs.clone(),
+                db_path: self
+                    .settings
+                    .library_enabled
+                    .then(crate::core::platform::default_library_db_path),
+            },
+        });
+    }
+
+    pub fn save_playlist_quick(&mut self, selected_only: bool) {
+        let tracks: Vec<&Track> = if selected_only {
+            self.ws.selected_tracks_in_display_order()
+        } else {
+            self.ws
+                .visible_indices
+                .iter()
+                .map(|&i| &self.ws.tracks[i])
+                .collect()
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        let opts = &self.dialogs.export.playlist_opts;
+        let ext = opts.format.ext();
+        let mut dlg = rfd::FileDialog::new()
+            .set_file_name(format!("playlist.{ext}"))
+            .add_filter("Playlist", &[ext, "m3u8", "m3u", "pls"]);
+        if let Some(last) = &self.settings.last_folder {
+            let p = PathBuf::from(last);
+            if p.exists() {
+                dlg = dlg.set_directory(p);
+            }
+        }
+        let Some(dest) = dlg.save_file() else {
+            return;
+        };
+        let bytes = render_playlist_bytes(&tracks, &dest, opts);
+        match std::fs::write(&dest, bytes) {
+            Ok(()) => {
+                self.status_message =
+                    format!("Playlist saved ({} track(s)): {}", tracks.len(), dest.display());
+            }
+            Err(e) => {
+                tracing::warn!(path = %dest.display(), error = %e, "Failed writing playlist file");
+                self.status_message = format!("Playlist save failed: {e}");
+            }
+        }
     }
 
     pub fn strip_all_tags_selected(&mut self) {

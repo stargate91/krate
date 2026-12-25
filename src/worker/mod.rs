@@ -30,7 +30,7 @@ use fs_tasks::{
     handle_rename, handle_rename_directories, handle_strip_tags,
 };
 use library::WorkerLibraryState;
-use scan::{handle_save, handle_scan};
+use scan::{handle_reload_tracks, handle_save, handle_scan};
 
 #[derive(Debug, Clone, Default)]
 pub struct LibraryScanOptions {
@@ -45,6 +45,11 @@ pub enum WorkerCommand {
         paths: Vec<PathBuf>,
         append: bool,
         recursive: bool,
+        options: ReadOptions,
+        library: LibraryScanOptions,
+    },
+    ReloadSelectedTracks {
+        jobs: Vec<(u64, PathBuf)>,
         options: ReadOptions,
         library: LibraryScanOptions,
     },
@@ -143,6 +148,10 @@ pub enum WorkerEvent {
         total: usize,
         errors: usize,
         cancelled: bool,
+    },
+    TracksReloaded {
+        tracks: Vec<Track>,
+        errors: Vec<(PathBuf, String)>,
     },
     SaveProgress {
         done: usize,
@@ -365,6 +374,14 @@ fn dispatch_command(
                 next_id,
                 emit,
             );
+        }
+        WorkerCommand::ReloadSelectedTracks {
+            jobs,
+            options,
+            library,
+        } => {
+            lib_state.set_from_scan(library.enabled, &library.db_path);
+            handle_reload_tracks(&jobs, &options, &library, lib_state, emit);
         }
         WorkerCommand::SaveTracks {
             tracks,

@@ -34,18 +34,36 @@ pub fn load_app_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Folder,
+    FolderAdd,
+    Star,
     Plus,
     Save,
+    RemoveTag,
+    ReadTag,
     Undo,
     Redo,
     Revert,
     Search,
+    Filter,
+    TagPanel,
+    ExtendedTags,
+    Playlist,
+    Export,
+    Refresh,
     Play,
     Pause,
     Stop,
+    TagToFile,
+    FileToTag,
+    FileToFile,
+    TextToTag,
+    TagToTag,
+    Actions,
     Globe,
     Bolt,
     Hash,
+    Options,
+    Explorer,
     Columns,
     ThemeDark,
     ThemeLight,
@@ -77,6 +95,30 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             ];
             painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
         }
+        IconKind::FolderAdd => {
+            let pts = [
+                p(0.12, 0.24),
+                p(0.38, 0.24),
+                p(0.46, 0.34),
+                p(0.86, 0.34),
+                p(0.86, 0.50),
+            ];
+            painter.line(pts.to_vec(), stroke);
+            painter.line_segment([p(0.12, 0.24), p(0.12, 0.78)], stroke);
+            painter.line_segment([p(0.12, 0.78), p(0.52, 0.78)], stroke);
+            painter.line_segment([p(0.72, 0.54), p(0.72, 0.86)], stroke);
+            painter.line_segment([p(0.56, 0.70), p(0.88, 0.70)], stroke);
+        }
+        IconKind::Star => {
+            let mut pts = Vec::with_capacity(10);
+            for i in 0..10 {
+                let angle = -std::f32::consts::FRAC_PI_2
+                    + (i as f32) * std::f32::consts::PI / 5.0;
+                let r = if i % 2 == 0 { 0.38 } else { 0.16 };
+                pts.push(p(0.50 + r * angle.cos(), 0.52 + r * angle.sin()));
+            }
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
         IconKind::Plus => {
             painter.line_segment([p(0.5, 0.18), p(0.5, 0.82)], stroke);
             painter.line_segment([p(0.18, 0.5), p(0.82, 0.5)], stroke);
@@ -88,6 +130,27 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             painter.rect_stroke(top, 0.5, stroke, egui::StrokeKind::Middle);
             let bottom = Rect::from_min_max(p(0.28, 0.56), p(0.72, 0.84));
             painter.rect_stroke(bottom, 0.5, stroke, egui::StrokeKind::Middle);
+        }
+        IconKind::RemoveTag => {
+            let pts = [
+                p(0.18, 0.22),
+                p(0.52, 0.22),
+                p(0.76, 0.46),
+                p(0.50, 0.72),
+                p(0.18, 0.48),
+            ];
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+            painter.line_segment([p(0.62, 0.62), p(0.86, 0.86)], stroke);
+            painter.line_segment([p(0.86, 0.62), p(0.62, 0.86)], stroke);
+        }
+        IconKind::ReadTag => {
+            let doc = Rect::from_min_max(p(0.20, 0.16), p(0.80, 0.84));
+            painter.rect_stroke(doc, 1.2, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.32, 0.36), p(0.68, 0.36)], stroke);
+            painter.line_segment([p(0.32, 0.54), p(0.60, 0.54)], stroke);
+            painter.line_segment([p(0.50, 0.64), p(0.50, 0.88)], stroke);
+            painter.line_segment([p(0.36, 0.74), p(0.50, 0.88)], stroke);
+            painter.line_segment([p(0.64, 0.74), p(0.50, 0.88)], stroke);
         }
         IconKind::Undo => {
             // Curved arrow left
@@ -116,6 +179,57 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             painter.circle_stroke(center, s * 0.24, stroke);
             painter.line_segment([p(0.60, 0.60), p(0.84, 0.84)], stroke);
         }
+        IconKind::Filter => {
+            let pts = [
+                p(0.16, 0.22),
+                p(0.84, 0.22),
+                p(0.58, 0.54),
+                p(0.58, 0.82),
+                p(0.42, 0.74),
+                p(0.42, 0.54),
+            ];
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+        }
+        IconKind::TagPanel => {
+            let outer = Rect::from_min_max(p(0.14, 0.20), p(0.86, 0.80));
+            painter.rect_stroke(outer, 1.2, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.42, 0.20), p(0.42, 0.80)], stroke);
+            painter.line_segment([p(0.22, 0.36), p(0.34, 0.36)], stroke);
+            painter.line_segment([p(0.22, 0.50), p(0.34, 0.50)], stroke);
+            painter.line_segment([p(0.22, 0.64), p(0.34, 0.64)], stroke);
+        }
+        IconKind::ExtendedTags => {
+            let box_r = Rect::from_min_max(p(0.16, 0.20), p(0.84, 0.80));
+            painter.rect_stroke(box_r, 1.2, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.28, 0.38), p(0.72, 0.38)], stroke);
+            painter.line_segment([p(0.28, 0.52), p(0.72, 0.52)], stroke);
+            painter.line_segment([p(0.28, 0.66), p(0.58, 0.66)], stroke);
+        }
+        IconKind::Playlist => {
+            painter.line_segment([p(0.18, 0.28), p(0.68, 0.28)], stroke);
+            painter.line_segment([p(0.18, 0.50), p(0.58, 0.50)], stroke);
+            painter.line_segment([p(0.18, 0.72), p(0.50, 0.72)], stroke);
+            painter.line_segment([p(0.74, 0.28), p(0.74, 0.72)], stroke);
+            painter.circle_filled(p(0.66, 0.74), s * 0.09, color);
+        }
+        IconKind::Export => {
+            painter.line_segment([p(0.18, 0.56), p(0.18, 0.82)], stroke);
+            painter.line_segment([p(0.18, 0.82), p(0.82, 0.82)], stroke);
+            painter.line_segment([p(0.82, 0.82), p(0.82, 0.56)], stroke);
+            painter.line_segment([p(0.50, 0.62), p(0.50, 0.18)], stroke);
+            painter.line_segment([p(0.32, 0.36), p(0.50, 0.18)], stroke);
+            painter.line_segment([p(0.68, 0.36), p(0.50, 0.18)], stroke);
+        }
+        IconKind::Refresh => {
+            painter.line_segment([p(0.22, 0.42), p(0.36, 0.22)], stroke);
+            painter.line_segment([p(0.36, 0.22), p(0.76, 0.22)], stroke);
+            painter.line_segment([p(0.76, 0.22), p(0.82, 0.36)], stroke);
+            painter.line_segment([p(0.82, 0.36), p(0.66, 0.38)], stroke);
+            painter.line_segment([p(0.78, 0.58), p(0.64, 0.78)], stroke);
+            painter.line_segment([p(0.64, 0.78), p(0.24, 0.78)], stroke);
+            painter.line_segment([p(0.24, 0.78), p(0.18, 0.64)], stroke);
+            painter.line_segment([p(0.18, 0.64), p(0.34, 0.62)], stroke);
+        }
         IconKind::Play => {
             let pts = vec![p(0.26, 0.20), p(0.80, 0.50), p(0.26, 0.80)];
             painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
@@ -129,6 +243,49 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
         IconKind::Stop => {
             let sq = Rect::from_min_max(p(0.24, 0.24), p(0.76, 0.76));
             painter.rect_filled(sq, 1.5, color);
+        }
+        IconKind::TagToFile => {
+            let left = Rect::from_min_max(p(0.14, 0.26), p(0.42, 0.74));
+            painter.rect_stroke(left, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.48, 0.50), p(0.82, 0.50)], stroke);
+            painter.line_segment([p(0.68, 0.34), p(0.84, 0.50)], stroke);
+            painter.line_segment([p(0.68, 0.66), p(0.84, 0.50)], stroke);
+        }
+        IconKind::FileToTag => {
+            let right = Rect::from_min_max(p(0.58, 0.26), p(0.86, 0.74));
+            painter.rect_stroke(right, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.16, 0.50), p(0.52, 0.50)], stroke);
+            painter.line_segment([p(0.38, 0.34), p(0.52, 0.50)], stroke);
+            painter.line_segment([p(0.38, 0.66), p(0.52, 0.50)], stroke);
+        }
+        IconKind::FileToFile => {
+            let r1 = Rect::from_min_max(p(0.14, 0.22), p(0.44, 0.62));
+            let r2 = Rect::from_min_max(p(0.56, 0.38), p(0.86, 0.78));
+            painter.rect_stroke(r1, 0.8, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(r2, 0.8, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([p(0.48, 0.44), p(0.62, 0.30)], stroke);
+        }
+        IconKind::TextToTag => {
+            painter.line_segment([p(0.16, 0.28), p(0.52, 0.28)], stroke);
+            painter.line_segment([p(0.16, 0.48), p(0.52, 0.48)], stroke);
+            painter.line_segment([p(0.16, 0.68), p(0.44, 0.68)], stroke);
+            painter.line_segment([p(0.56, 0.50), p(0.84, 0.50)], stroke);
+            painter.line_segment([p(0.70, 0.34), p(0.84, 0.50)], stroke);
+            painter.line_segment([p(0.70, 0.66), p(0.84, 0.50)], stroke);
+        }
+        IconKind::TagToTag => {
+            painter.line_segment([p(0.20, 0.36), p(0.78, 0.36)], stroke);
+            painter.line_segment([p(0.64, 0.22), p(0.78, 0.36)], stroke);
+            painter.line_segment([p(0.80, 0.64), p(0.22, 0.64)], stroke);
+            painter.line_segment([p(0.36, 0.78), p(0.22, 0.64)], stroke);
+        }
+        IconKind::Actions => {
+            // Geometric "Aa" glyph matching classic Actions icon
+            painter.line_segment([p(0.16, 0.76), p(0.32, 0.24)], stroke);
+            painter.line_segment([p(0.32, 0.24), p(0.48, 0.76)], stroke);
+            painter.line_segment([p(0.22, 0.58), p(0.42, 0.58)], stroke);
+            painter.circle_stroke(p(0.70, 0.62), s * 0.14, stroke);
+            painter.line_segment([p(0.84, 0.48), p(0.84, 0.76)], stroke);
         }
         IconKind::Globe => {
             painter.circle_stroke(c, s * 0.34, stroke);
@@ -156,6 +313,37 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             painter.line_segment([p(0.70, 0.18), p(0.64, 0.82)], stroke);
             painter.line_segment([p(0.18, 0.38), p(0.82, 0.38)], stroke);
             painter.line_segment([p(0.16, 0.62), p(0.80, 0.62)], stroke);
+        }
+        IconKind::Options => {
+            painter.circle_stroke(c, s * 0.22, stroke);
+            for (dx, dy) in [
+                (0.0, -0.34),
+                (0.0, 0.34),
+                (-0.34, 0.0),
+                (0.34, 0.0),
+                (-0.24, -0.24),
+                (0.24, 0.24),
+                (-0.24, 0.24),
+                (0.24, -0.24),
+            ] {
+                let p1 = pos2(c.x + dx * s * 0.68, c.y + dy * s * 0.68);
+                let p2 = pos2(c.x + dx * s * 0.96, c.y + dy * s * 0.96);
+                painter.line_segment([p1, p2], stroke);
+            }
+        }
+        IconKind::Explorer => {
+            let pts = [
+                p(0.12, 0.26),
+                p(0.36, 0.26),
+                p(0.44, 0.36),
+                p(0.84, 0.36),
+                p(0.84, 0.76),
+                p(0.12, 0.76),
+            ];
+            painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+            painter.line_segment([p(0.48, 0.60), p(0.74, 0.44)], stroke);
+            painter.line_segment([p(0.60, 0.44), p(0.74, 0.44)], stroke);
+            painter.line_segment([p(0.74, 0.44), p(0.72, 0.56)], stroke);
         }
         IconKind::Columns => {
             let r1 = Rect::from_min_max(p(0.14, 0.20), p(0.34, 0.80));
@@ -288,6 +476,60 @@ pub fn icon_button(
                     rect.center().y - galley.size().y * 0.5,
                 );
                 ui.painter().galley(text_pos, galley, fg);
+            }
+        }
+        resp
+    })
+    .inner
+}
+
+/// Compact icon-only toolbar button with optional small counter badge.
+pub fn compact_icon_button(
+    ui: &mut egui::Ui,
+    icon: IconKind,
+    enabled: bool,
+    highlight: bool,
+    badge: Option<&str>,
+) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let icon_size = 14.0;
+        let pad_x = 5.0;
+        let pad_y = 4.0;
+        let font_id = egui::FontId::proportional(10.0);
+        let badge_galley = badge.map(|b| {
+            ui.painter()
+                .layout_no_wrap(b.to_string(), font_id, ui.visuals().strong_text_color())
+        });
+        let badge_w = badge_galley.as_ref().map_or(0.0, |g| g.size().x + 3.0);
+        let desired = vec2(pad_x * 2.0 + icon_size + badge_w, icon_size + pad_y * 2.0);
+        let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&resp);
+            let bg = if highlight && enabled && !resp.hovered() {
+                ui.visuals().selection.bg_fill.gamma_multiply(0.45)
+            } else {
+                visuals.weak_bg_fill
+            };
+            ui.painter().rect(
+                rect,
+                visuals.corner_radius,
+                bg,
+                visuals.bg_stroke,
+                egui::StrokeKind::Middle,
+            );
+            let icon_rect = Rect::from_min_size(
+                pos2(rect.min.x + pad_x, rect.center().y - icon_size * 0.5),
+                Vec2::splat(icon_size),
+            );
+            let fg = if enabled {
+                visuals.text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            paint_icon(ui.painter(), icon_rect, icon, fg);
+            if let Some(g) = badge_galley {
+                let text_pos = pos2(icon_rect.max.x + 2.5, rect.center().y - g.size().y * 0.5);
+                ui.painter().galley(text_pos, g, fg);
             }
         }
         resp

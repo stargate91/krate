@@ -116,6 +116,28 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(6.0);
+    ui.strong("Favorite Directory (Ctrl+M):");
+    ui.horizontal(|ui| {
+        let fav_label = app
+            .settings
+            .favorite_directory
+            .as_deref()
+            .unwrap_or("(Not set)");
+        ui.label(
+            egui::RichText::new(fav_label)
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+        if ui.small_button("Browse...").clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            app.settings.favorite_directory = Some(dir.display().to_string());
+        }
+        if app.settings.favorite_directory.is_some() && ui.small_button("Clear").clicked() {
+            app.settings.favorite_directory = None;
+        }
+    });
+    ui.add_space(6.0);
     ui.strong("Configuration Backup & Portable Profile:");
     ui.horizontal_wrapped(|ui| {
         if ui.button("Export Settings (.json)...").clicked() {
@@ -129,6 +151,9 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
         if ui.button("Import Full Config (.zip)...").clicked() {
             app.import_full_config_zip_dialog();
+        }
+        if ui.button("Open Config Folder").clicked() {
+            app.open_config_folder();
         }
         if ui.button("Open Logs Folder").clicked() {
             let log_dir = default_logs_dir();

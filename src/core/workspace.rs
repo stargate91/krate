@@ -462,7 +462,15 @@ impl WorkspaceState {
         }
     }
 
+    pub fn move_selected_to_top(&mut self) {
+        self.move_selected_to_edge(false);
+    }
+
     pub fn move_selected_to_bottom(&mut self) {
+        self.move_selected_to_edge(true);
+    }
+
+    fn move_selected_to_edge(&mut self, to_bottom: bool) {
         if self.selected_ids.is_empty() || self.visible_indices.is_empty() {
             return;
         }
@@ -480,15 +488,22 @@ impl WorkspaceState {
                 }
             }
         }
-        let mut ordered = unselected;
-        ordered.extend(selected);
+        let ordered = if to_bottom {
+            unselected.into_iter().chain(selected).collect::<Vec<_>>()
+        } else {
+            selected.into_iter().chain(unselected).collect::<Vec<_>>()
+        };
         let mut ord_iter = ordered.into_iter();
         for &idx in &vis {
             slots[idx] = ord_iter.next();
         }
         self.tracks = slots.into_iter().flatten().collect();
         self.rebuild_track_index();
-        self.scroll_to_vis_idx = Some(self.visible_indices.len().saturating_sub(1));
+        self.scroll_to_vis_idx = Some(if to_bottom {
+            self.visible_indices.len().saturating_sub(1)
+        } else {
+            0
+        });
     }
 }
 

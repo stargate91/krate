@@ -1249,6 +1249,32 @@ fn fail_fast_and_logging_hardening() {
     t2t_tr.path = dir.path().join("x.flac");
     let rows = preview_tag_to_tag(&[&t2t_tr], "_DIRECTORY", "   ", &[]);
     assert!(rows[0].error.is_some());
+
+    // 12. AppSettings favorite_directory roundtrip + move_selected_to_top + Mp3tag menu locales
+    let fav_cfg = AppSettings {
+        favorite_directory: Some(dir.path().display().to_string()),
+        ..Default::default()
+    };
+    let fav_json = fav_cfg.export_settings_json().unwrap();
+    let fav_back = AppSettings::import_settings_json(&fav_json).unwrap();
+    assert_eq!(fav_back.favorite_directory, fav_cfg.favorite_directory);
+
+    let mut ws_move = krate::core::workspace::WorkspaceState {
+        tracks: vec![
+            make_track(1, "a.flac", "A", "Art", "Alb"),
+            make_track(2, "b.flac", "B", "Art", "Alb"),
+            make_track(3, "c.flac", "C", "Art", "Alb"),
+        ],
+        ..Default::default()
+    };
+    ws_move.rebuild_track_index();
+    ws_move.refresh_visible_view(&fav_cfg, false);
+    ws_move.selected_ids.insert(3);
+    ws_move.move_selected_to_top();
+    assert_eq!(ws_move.tracks[0].id, 3);
+
+    assert_eq!(Locale::En.strings().menu_tag_sources, "Tag Sources");
+    assert_eq!(Locale::Hu.strings().menu_tag_sources, "Tag Források");
 }
 
 

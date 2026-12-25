@@ -301,3 +301,84 @@ pub(super) fn handle_save(
     emit(WorkerEvent::SaveFinished { saved, failed });
 }
 
+/// Re-reads selected tracks directly from disk while preserving their existing workspace IDs.
+pub(super) fn handle_reload_tracks(
+    jobs: &[(u64, PathBuf)],
+    options: &ReadOptions,
+    library: &LibraryScanOptions,
+    lib_state: &mut WorkerLibraryState,
+    emit: &impl Fn(WorkerEvent),
+) {
+    let use_db = library.enabled && !options.list_chapters_as_files;
+    let mut lib_db = if use_db {
+        library.db_path.as_deref().and_then(|p| {
+            match lib_state.open_or_reuse(p) {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    tracing::warn!(db_path = %p.display(), error = %e, "Failed to open library DB during track reload");
+                    None
+                }
+            }
+        })
+    } else {
+        None
+    };
+    let norm_include_dirs = LibraryDb::normalize_include_dirs(&library.include_dirs);
+    let has_lib_db = lib_db.is_some();
+
+    type ReloadOutcome = (u64, PathBuf, Result<(Vec<Track>, Option<Vec<CoverArt>>), String>);
+    let results: Vec<ReloadOutcome> = jobs
+        .par_iter()
+        .map(|(track_id, path)| {
+            let id_slot = std::sync::atomic::AtomicU64::new(*track_id);
+            let alloc = || id_slot.fetch_add(1, Ordering::Relaxed);
+            let cache_this =
+                has_lib_db && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs);
+            let res = read_tracks_with_chapters_and_covers(path, &alloc, options, cache_this);
+            (*track_id, path.clone(), res)
+        })
+        .collect();
+
+    let mut reloaded = Vec::with_capacity(results.len());
+    let mut errors = Vec::new();
+    let mut to_cache: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
+
+    for (orig_id, path, res) in results {
+        match res {
+            Ok((mut ts, covs)) => {
+                if let Some(mut first) = ts.drain(..).next() {
+                    first.id = orig_id;
+                    if lib_db.is_some()
+                        && first.subsong_index.is_none()
+                        && LibraryDb::should_cache_path_normalized(&path, &norm_include_dirs)
+                    {
+                        to_cache.push((first.clone(), covs));
+                    }
+                    reloaded.push(first);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(track_id = orig_id, path = %path.display(), error = %err, "Track reload from disk failed");
+                errors.push((path, err));
+            }
+        }
+    }
+
+    if let Some(ref mut db) = lib_db
+        && !to_cache.is_empty()
+    {
+        let refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache
+            .iter()
+            .map(|(t, c)| (t, c.as_deref()))
+            .collect();
+        if let Err(e) = db.upsert_batch(&refs) {
+            tracing::warn!(count = refs.len(), error = %e, "Failed caching reloaded tracks to library DB");
+        }
+    }
+
+    emit(WorkerEvent::TracksReloaded {
+        tracks: reloaded,
+        errors,
+    });
+}
+

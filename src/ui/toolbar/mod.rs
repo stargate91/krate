@@ -3,7 +3,7 @@ mod menus;
 use eframe::egui;
 
 use crate::core::settings::ThemeMode;
-use crate::ui::icons::{IconKind, icon_button};
+use crate::ui::icons::{IconKind, compact_icon_button};
 use crate::ui::{ActiveDialog, KrateApp, apply_theme};
 
 use menus::{MenuBarState, show_menu_bar};
@@ -30,38 +30,40 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
         ui.separator();
 
         ui.horizontal_wrapped(|ui| {
-            if icon_button(ui, IconKind::Folder, s.btn_folder, true, false)
-                .on_hover_text(s.tip_open_folder)
-                .clicked()
-            {
-                app.open_folder_dialog(false);
-            }
-            if icon_button(ui, IconKind::Plus, s.btn_files, true, false)
-                .on_hover_text(s.tip_add_files)
-                .clicked()
-            {
-                app.open_files_dialog(true);
-            }
+            ui.spacing_mut().item_spacing.x = 3.0;
 
-            let save_label = if dirty_total > 0 {
-                format!("{} ({dirty_total})", s.btn_save)
-            } else {
-                s.btn_save.to_string()
-            };
-            if icon_button(
+            let save_badge = (dirty_total > 0).then(|| dirty_total.to_string());
+            if compact_icon_button(
                 ui,
                 IconKind::Save,
-                &save_label,
                 dirty_total > 0 && !app.worker_status.saving,
                 dirty_total > 0,
+                save_badge.as_deref(),
             )
             .on_hover_text(s.tip_save)
             .clicked()
             {
                 app.save_dirty_tracks(false);
             }
-
-            if icon_button(ui, IconKind::Undo, "", can_undo, false)
+            if compact_icon_button(
+                ui,
+                IconKind::RemoveTag,
+                has_selection && !app.worker_status.saving,
+                false,
+                None,
+            )
+            .on_hover_text("Remove Tag (Ctrl+R)")
+            .clicked()
+            {
+                app.strip_all_tags_selected();
+            }
+            if compact_icon_button(ui, IconKind::ReadTag, has_tracks, false, None)
+                .on_hover_text("Read Tag from Disk (Ctrl+T)")
+                .clicked()
+            {
+                app.read_selected_tags();
+            }
+            if compact_icon_button(ui, IconKind::Undo, can_undo, false, None)
                 .on_hover_text(
                     app.ws
                         .history
@@ -73,7 +75,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             {
                 app.undo();
             }
-            if icon_button(ui, IconKind::Redo, "", can_redo, false)
+            if compact_icon_button(ui, IconKind::Redo, can_redo, false, None)
                 .on_hover_text(
                     app.ws
                         .history
@@ -85,8 +87,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             {
                 app.redo();
             }
-
-            if icon_button(ui, IconKind::Revert, s.btn_revert, dirty_total > 0, false)
+            if compact_icon_button(ui, IconKind::Revert, dirty_total > 0, false, None)
                 .on_hover_text(s.tip_revert)
                 .clicked()
             {
@@ -99,54 +100,175 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
             ui.separator();
 
-            if ui
-                .add_enabled(has_tracks, egui::Button::new(s.btn_t2f))
+            if compact_icon_button(ui, IconKind::Folder, true, false, None)
+                .on_hover_text(s.tip_open_folder)
                 .clicked()
             {
-                app.dialogs.active = ActiveDialog::TagToFilename;
+                app.open_folder_dialog(false);
             }
-            if ui
-                .add_enabled(has_tracks, egui::Button::new(s.btn_f2t))
+            if compact_icon_button(ui, IconKind::FolderAdd, true, false, None)
+                .on_hover_text("Add Directory (Ctrl+H)")
                 .clicked()
             {
-                app.dialogs.active = ActiveDialog::FilenameToTag;
+                app.open_folder_dialog(true);
             }
-            if icon_button(ui, IconKind::Hash, s.btn_numbering, has_tracks, false).clicked() {
-                app.dialogs.active = ActiveDialog::TrackNumbering;
-            }
-            if icon_button(ui, IconKind::Bolt, s.btn_batch, has_tracks, false).clicked() {
-                app.dialogs.batch.error = None;
-                app.dialogs.active = ActiveDialog::BatchActions;
-            }
-            if ui
-                .add_enabled(has_tracks, egui::Button::new(s.btn_extended_tags))
+            if compact_icon_button(ui, IconKind::Plus, true, false, None)
+                .on_hover_text(s.tip_add_files)
                 .clicked()
             {
-                app.open_extended_tags_dialog();
+                app.open_files_dialog(true);
             }
-            if ui
-                .add_enabled(has_tracks, egui::Button::new(s.btn_export))
+            if compact_icon_button(
+                ui,
+                IconKind::Star,
+                true,
+                app.settings.favorite_directory.is_some(),
+                None,
+            )
+            .on_hover_text("Favorite Directory (Ctrl+M)")
+            .clicked()
+            {
+                app.open_favorite_directory();
+            }
+            if compact_icon_button(
+                ui,
+                IconKind::Explorer,
+                has_selection || app.settings.last_folder.is_some(),
+                false,
+                None,
+            )
+            .on_hover_text("Open in Explorer")
+            .clicked()
+            {
+                app.open_current_folder_in_explorer();
+            }
+            if compact_icon_button(ui, IconKind::Playlist, has_tracks, false, None)
+                .on_hover_text("Playlist (all files) (Ctrl+P)")
                 .clicked()
             {
+                app.save_playlist_quick(false);
+            }
+            if compact_icon_button(ui, IconKind::Export, has_tracks, false, None)
+                .on_hover_text("Export... (Ctrl+E)")
+                .clicked()
+            {
+                app.dialogs.export.tab = 1;
                 app.dialogs.active = ActiveDialog::Export;
             }
 
             ui.separator();
 
-            if icon_button(ui, IconKind::Globe, s.btn_musicbrainz, has_tracks, false).clicked() {
+            if compact_icon_button(
+                ui,
+                IconKind::TagPanel,
+                true,
+                app.settings.show_tag_panel,
+                None,
+            )
+            .on_hover_text("Tag Panel (Ctrl+Q)")
+            .clicked()
+            {
+                app.settings.show_tag_panel = !app.settings.show_tag_panel;
+            }
+            if compact_icon_button(
+                ui,
+                IconKind::Filter,
+                true,
+                app.settings.show_filter_bar,
+                None,
+            )
+            .on_hover_text("Filter (F3)")
+            .clicked()
+            {
+                app.settings.show_filter_bar = !app.settings.show_filter_bar;
+                if app.settings.show_filter_bar {
+                    app.filter_focus_requested = true;
+                }
+                app.ws.view_dirty = true;
+            }
+            if compact_icon_button(ui, IconKind::ExtendedTags, has_tracks, false, None)
+                .on_hover_text("Extended Tags (Alt+T)")
+                .clicked()
+            {
+                app.open_extended_tags_dialog();
+            }
+            if compact_icon_button(
+                ui,
+                IconKind::Refresh,
+                !app.last_scan_paths.is_empty() || app.settings.last_folder.is_some(),
+                false,
+                None,
+            )
+            .on_hover_text("Refresh (F5)")
+            .clicked()
+            {
+                app.refresh_workspace();
+            }
+
+            ui.separator();
+
+            if compact_icon_button(ui, IconKind::TagToFile, has_tracks, false, None)
+                .on_hover_text("Tag - Filename (Alt+1)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::TagToFilename;
+            }
+            if compact_icon_button(ui, IconKind::FileToTag, has_tracks, false, None)
+                .on_hover_text("Filename - Tag (Alt+2)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::FilenameToTag;
+            }
+            if compact_icon_button(ui, IconKind::FileToFile, has_tracks, false, None)
+                .on_hover_text("Filename - Filename (Alt+3)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::FilenameToFilename;
+            }
+            if compact_icon_button(ui, IconKind::TextToTag, has_tracks, false, None)
+                .on_hover_text("Text file - Tag (Alt+4)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::TextToTag;
+            }
+            if compact_icon_button(ui, IconKind::TagToTag, has_tracks, false, None)
+                .on_hover_text("Tag - Tag (Alt+5)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::TagToTag;
+            }
+            if compact_icon_button(ui, IconKind::Hash, has_tracks, false, None)
+                .on_hover_text("Auto-numbering Wizard (Ctrl+K)")
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::TrackNumbering;
+            }
+            if compact_icon_button(ui, IconKind::Actions, has_tracks, false, None)
+                .on_hover_text("Action Groups (Alt+6)")
+                .clicked()
+            {
+                app.open_action_groups_dialog();
+            }
+            if compact_icon_button(ui, IconKind::Bolt, has_tracks, false, None)
+                .on_hover_text("Actions (Quick) (Alt+Shift+6)")
+                .clicked()
+            {
+                app.open_quick_action_dialog();
+            }
+
+            ui.separator();
+
+            if compact_icon_button(ui, IconKind::Globe, has_tracks, false, None)
+                .on_hover_text("Tag Sources (Ctrl+I)")
+                .clicked()
+            {
                 app.open_musicbrainz_dialog();
             }
-            if icon_button(ui, IconKind::Play, s.btn_preview, has_selection, false)
-                .on_hover_text(s.tip_preview)
+            if compact_icon_button(ui, IconKind::Play, has_selection, false, None)
+                .on_hover_text("Preview in Internal Player (Ctrl+Shift+T)")
                 .clicked()
             {
                 app.preview_selected_internally();
-            }
-            if ui
-                .add_enabled(!app.last_scan_paths.is_empty(), egui::Button::new(s.btn_refresh))
-                .clicked()
-            {
-                app.refresh_workspace();
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -155,24 +277,26 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     ThemeMode::Light => (IconKind::ThemeLight, ThemeMode::System),
                     ThemeMode::System => (IconKind::ThemeSystem, ThemeMode::Dark),
                 };
-                if icon_button(
-                    ui,
-                    theme_icon,
-                    s.theme_label(app.settings.theme),
-                    true,
-                    false,
-                )
-                .on_hover_text(s.tip_theme)
-                .clicked()
+                if compact_icon_button(ui, theme_icon, true, false, None)
+                    .on_hover_text(format!("{} ({})", s.tip_theme, s.theme_label(app.settings.theme)))
+                    .clicked()
                 {
                     app.settings.theme = next_theme;
                     apply_theme(&ctx, next_theme);
                 }
-                if icon_button(ui, IconKind::Columns, s.btn_columns, true, false).clicked() {
+                if compact_icon_button(ui, IconKind::Options, true, false, None)
+                    .on_hover_text("Options (Ctrl+O)")
+                    .clicked()
+                {
+                    app.dialogs.active = ActiveDialog::Options;
+                }
+                if compact_icon_button(ui, IconKind::Columns, true, false, None)
+                    .on_hover_text("Customize Columns")
+                    .clicked()
+                {
                     app.dialogs.active = ActiveDialog::Columns;
                 }
             });
         });
     });
 }
-
