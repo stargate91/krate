@@ -34,6 +34,13 @@ use fs_tasks::{
 use library::WorkerLibraryState;
 use scan::{handle_save, handle_scan};
 
+#[derive(Debug, Clone, Default)]
+pub struct LibraryScanOptions {
+    pub enabled: bool,
+    pub include_dirs: Vec<PathBuf>,
+    pub db_path: Option<PathBuf>,
+}
+
 #[derive(Debug)]
 pub enum WorkerCommand {
     ScanPaths {
@@ -41,10 +48,12 @@ pub enum WorkerCommand {
         append: bool,
         recursive: bool,
         options: ReadOptions,
+        library: LibraryScanOptions,
     },
     SaveTracks {
         tracks: Vec<Track>,
         options: SaveOptions,
+        library_db_path: Option<PathBuf>,
     },
     RenameTracks {
         jobs: Vec<(u64, PathBuf, String)>,
@@ -296,14 +305,28 @@ fn dispatch_command(
             append,
             recursive,
             options,
+            library,
         } => {
-            lib_state.set_from_scan(options.library_enabled, &options.library_db_path);
+            lib_state.set_from_scan(library.enabled, &library.db_path);
             cancel_scan.store(false, Ordering::Relaxed);
-            handle_scan(&paths, append, recursive, &options, cancel_scan, next_id, emit);
+            handle_scan(
+                &paths,
+                append,
+                recursive,
+                &options,
+                &library,
+                cancel_scan,
+                next_id,
+                emit,
+            );
         }
-        WorkerCommand::SaveTracks { tracks, options } => {
-            lib_state.set_if_present(&options.library_db_path);
-            handle_save(tracks, options, emit);
+        WorkerCommand::SaveTracks {
+            tracks,
+            options,
+            library_db_path,
+        } => {
+            lib_state.set_if_present(&library_db_path);
+            handle_save(tracks, options, library_db_path, emit);
         }
         WorkerCommand::RenameTracks {
             jobs,

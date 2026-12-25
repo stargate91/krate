@@ -1,0 +1,97 @@
+use crate::core::discogs::DiscogsSearchMode;
+use crate::core::online_match::apply_online_release_to_tracks;
+use crate::core::online_types::OnlineProvider;
+use crate::ui::{ActiveDialog, KrateApp};
+
+impl KrateApp {
+    pub(in crate::ui) fn apply_selected_online_release(&mut self) {
+        let s = self.strings();
+        if let Some(detail) = self.dialogs.online.selected_detail.clone() {
+            let slot_ids = self.dialogs.online.local_track_ids.clone();
+            let target_ids: Vec<u64> = slot_ids.iter().flatten().copied().collect();
+            let before = self.ws.capture_snapshots(&target_ids);
+            let offset = self.dialogs.online.track_offset;
+            let apply_cover =
+                self.dialogs.online.apply_cover && self.dialogs.online.import_fields.cover;
+            let fields = self.dialogs.online.import_fields.clone();
+            let covers_opt = self.dialogs.online.covers.clone();
+            let cover_only_mode = self.dialogs.online.cover_only_mode;
+            let updated = apply_online_release_to_tracks(
+                &mut self.ws.tracks,
+                &self.ws.track_index_by_id,
+                &slot_ids,
+                &detail,
+                &covers_opt,
+                offset,
+                &fields,
+                apply_cover,
+                cover_only_mode,
+            );
+            self.ws.push_tag_history(s.hist_online_tag, before, None);
+            self.cover_texture = None;
+            self.editor_sync_needed = true;
+            self.ws.view_dirty = true;
+            self.ws.sort_needed = true;
+            self.status_message =
+                format!("Applied online metadata to {updated} track(s) (Ctrl+S to save).");
+            self.maybe_auto_save();
+        }
+    }
+
+    pub fn open_musicbrainz_dialog(&mut self) {
+        self.dialogs.online.provider = self.dialogs.online.last_provider.clone();
+        self.open_musicbrainz_dialog_mode(false);
+    }
+
+    pub fn open_online_cover_search(&mut self) {
+        self.open_musicbrainz_dialog_mode(true);
+    }
+
+    pub fn open_tag_source(
+        &mut self,
+        provider: OnlineProvider,
+        discogs_mode: Option<DiscogsSearchMode>,
+    ) {
+        self.dialogs.online.provider = provider.clone();
+        self.dialogs.online.last_provider = provider;
+        if let Some(m) = discogs_mode {
+            self.dialogs.online.discogs_mode = m;
+        }
+        self.open_musicbrainz_dialog_mode(false);
+    }
+
+    fn open_musicbrainz_dialog_mode(&mut self, cover_only: bool) {
+        let targets = self.ws.target_tracks_for_tool();
+        let ids: Vec<Option<u64>> = targets.iter().map(|t| Some(t.id)).collect();
+        let initial = targets.first().map(|first| {
+            let secondary = if self.dialogs.online.provider == OnlineProvider::Discogs {
+                match self.dialogs.online.discogs_mode {
+                    DiscogsSearchMode::ArtistAlbum => first.current_tags.album.clone(),
+                    DiscogsSearchMode::ArtistTitle => first.current_tags.title.clone(),
+                    DiscogsSearchMode::ArtistYear => first.current_tags.year.clone(),
+                    DiscogsSearchMode::ReleaseId => String::new(),
+                }
+            } else {
+                first.current_tags.album.clone()
+            };
+            (first.current_tags.artist.clone(), secondary)
+        });
+        if let Some((artist, album)) = initial {
+            self.dialogs.online.artist_query = artist;
+            self.dialogs.online.album_query = album;
+        }
+        self.dialogs.online.local_track_ids = ids;
+        self.dialogs.online.track_offset = 0;
+        self.dialogs.online.cover_preview_idx = 0;
+        self.dialogs.online.cover_only_mode = cover_only;
+        self.dialogs.online.cover_zoom_open = false;
+        if cover_only {
+            self.dialogs.online.fetch_cover = true;
+            self.dialogs.online.apply_cover = true;
+        }
+        self.dialogs.online.error = None;
+        self.reload_web_sources_and_scripts();
+        self.dialogs.active = ActiveDialog::MusicBrainz;
+    }
+}
+

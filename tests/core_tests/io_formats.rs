@@ -80,6 +80,7 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
         append: false,
         recursive: true,
         options: ReadOptions::default(),
+        library: LibraryScanOptions::default(),
     });
 
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -214,10 +215,10 @@ fn test_phase1_custom_keys_mappings_id3v2_encoding_and_mtime() {
 
 #[test]
 fn phase6_asf_matroska_flac_id3v2_wav_and_chapters_work() {
-    use krate::core::asf::{read_asf_tags, save_asf_tags};
+    use krate::core::io::asf::{read_asf_tags, save_asf_tags};
     use krate::core::io::{ReadOptions, SaveOptions, read_track_with_options, read_tracks_with_chapters, save_track_with_options};
     use krate::core::io::extract_mp4_chapters;
-    use krate::core::matroska::{read_matroska_tags, save_matroska_tags};
+    use krate::core::io::matroska::{read_matroska_tags, save_matroska_tags};
 
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path();
@@ -490,11 +491,11 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
         paths: vec![music_dir.clone()],
         append: false,
         recursive: true,
-        options: ReadOptions {
-            library_enabled: true,
-            library_include_dirs: vec![music_dir.clone()],
-            library_db_path: Some(db_path.clone()),
-            ..Default::default()
+        options: ReadOptions::default(),
+        library: LibraryScanOptions {
+            enabled: true,
+            include_dirs: vec![music_dir.clone()],
+            db_path: Some(db_path.clone()),
         },
     });
 
@@ -544,11 +545,11 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
         paths: vec![music_dir.clone()],
         append: false,
         recursive: true,
-        options: ReadOptions {
-            library_enabled: true,
-            library_include_dirs: vec![music_dir.clone()],
-            library_db_path: Some(db_path.clone()),
-            ..Default::default()
+        options: ReadOptions::default(),
+        library: LibraryScanOptions {
+            enabled: true,
+            include_dirs: vec![music_dir.clone()],
+            db_path: Some(db_path.clone()),
         },
     });
     let mut finished = false;

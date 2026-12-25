@@ -16,7 +16,7 @@ fn render_filter_bar(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         draw_inline_icon(ui, IconKind::Search, 14.0, ui.visuals().weak_text_color());
         ui.label(s.table_filter_label);
-        let edit = egui::TextEdit::singleline(&mut app.filter_query)
+        let edit = egui::TextEdit::singleline(&mut app.ws.filter_query)
             .desired_width(250.0)
             .hint_text(s.table_filter_hint);
         let resp = ui.add(edit);
@@ -25,11 +25,11 @@ fn render_filter_bar(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
             app.filter_focus_requested = false;
         }
         if resp.changed() && app.settings.filter_auto_apply {
-            app.view_dirty = true;
+            app.ws.view_dirty = true;
         }
         if resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
-            app.settings.record_filter_history(&app.filter_query);
-            app.view_dirty = true;
+            app.settings.record_filter_history(&app.ws.filter_query);
+            app.ws.view_dirty = true;
         }
         resp.on_hover_text(s.table_filter_tooltip);
 
@@ -47,18 +47,18 @@ fn render_filter_bar(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
             .response
             .on_hover_text("Filter history");
             if let Some(h) = picked_hist {
-                app.filter_query = h;
-                app.view_dirty = true;
+                app.ws.filter_query = h;
+                app.ws.view_dirty = true;
             }
         }
 
-        if !app.filter_query.is_empty()
+        if !app.ws.filter_query.is_empty()
             && small_icon_button(ui, IconKind::Clear, true)
                 .on_hover_text(s.table_clear_filter)
                 .clicked()
         {
-            app.filter_query.clear();
-            app.view_dirty = true;
+            app.ws.filter_query.clear();
+            app.ws.view_dirty = true;
         }
 
         if ui
@@ -67,7 +67,7 @@ fn render_filter_bar(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
             .changed()
             && app.settings.filter_auto_apply
         {
-            app.view_dirty = true;
+            app.ws.view_dirty = true;
         }
 
         ui.separator();
@@ -75,16 +75,16 @@ fn render_filter_bar(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
             .checkbox(&mut app.settings.show_only_dirty, s.table_modified_only)
             .changed()
         {
-            app.view_dirty = true;
+            app.ws.view_dirty = true;
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(format!(
                     "{} {}{}",
-                    app.visible_indices.len(),
+                    app.ws.visible_indices.len(),
                     s.table_matches_word,
-                    if app.manual_order_mode { " [Manual]" } else { "" }
+                    if app.ws.manual_order_mode { " [Manual]" } else { "" }
                 ))
                 .small()
                 .color(ui.visuals().weak_text_color()),
@@ -105,7 +105,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             render_filter_bar(app, s, ui);
         }
 
-        if app.tracks.is_empty() && !app.worker_status.scanning {
+        if app.ws.tracks.is_empty() && !app.worker_status.scanning {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
@@ -135,7 +135,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             return;
         }
 
-        let row_count = app.visible_indices.len();
+        let row_count = app.ws.visible_indices.len();
         let mut clicked_row: Option<(usize, u64, bool, bool, Option<String>)> = None;
         let mut double_clicked_id: Option<u64> = None;
         let mut context_action: Option<RowContextAction> = None;
@@ -160,20 +160,20 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         if let Some((delta, shift_arrow)) = arrow_move
             && row_count > 0
         {
-            let prev_sel = app.selected_ids.clone();
-            let cur = app.selection_anchor_vis_idx.unwrap_or(0) as isize;
+            let prev_sel = app.ws.selected_ids.clone();
+            let cur = app.ws.selection_anchor_vis_idx.unwrap_or(0) as isize;
             let next = (cur + delta).clamp(0, (row_count - 1) as isize) as usize;
-            let id = app.tracks[app.visible_indices[next]].id;
+            let id = app.ws.tracks[app.ws.visible_indices[next]].id;
             if shift_arrow {
-                app.selected_ids.insert(id);
-                app.selection_anchor_vis_idx = Some(next);
+                app.ws.selected_ids.insert(id);
+                app.ws.selection_anchor_vis_idx = Some(next);
             } else {
-                app.selected_ids.clear();
-                app.selected_ids.insert(id);
-                app.selection_anchor_vis_idx = Some(next);
+                app.ws.selected_ids.clear();
+                app.ws.selected_ids.insert(id);
+                app.ws.selection_anchor_vis_idx = Some(next);
             }
             app.on_selection_changed(&prev_sel);
-            app.scroll_to_vis_idx = Some(next);
+            app.ws.scroll_to_vis_idx = Some(next);
             app.cover_texture = None;
             app.editor_sync_needed = true;
         }
@@ -185,7 +185,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
 
-        if let Some(scroll_row) = app.scroll_to_vis_idx.take() {
+        if let Some(scroll_row) = app.ws.scroll_to_vis_idx.take() {
             table = table.scroll_to_row(scroll_row, None);
         }
 
@@ -213,15 +213,16 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             .header(24.0, |mut header| {
                 for (c_idx, col_def) in visible_cols.iter().enumerate() {
                     let (col_rect, _) = header.col(|ui| {
-                        let arrow = if !app.manual_order_mode {
+                        let arrow = if !app.ws.manual_order_mode {
                             if let Some((pos, spec)) = app
+                                .ws
                                 .sort_stack
                                 .iter()
                                 .enumerate()
                                 .find(|(_, sp)| sp.column_id == col_def.id)
                             {
                                 let dir = if spec.ascending { "v" } else { "^" };
-                                if app.sort_stack.len() > 1 {
+                                if app.ws.sort_stack.len() > 1 {
                                     format!(" [{}{}]", pos + 1, dir)
                                 } else {
                                     format!(" [{dir}]")
@@ -259,10 +260,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             .body(|body| {
                 body.rows(24.0, row_count, |mut row| {
                     let vis_idx = row.index();
-                    let track_idx = app.visible_indices[vis_idx];
-                    let track = &app.tracks[track_idx];
+                    let track_idx = app.ws.visible_indices[vis_idx];
+                    let track = &app.ws.tracks[track_idx];
                     let track_id = track.id;
-                    let is_selected = app.selected_ids.contains(&track_id);
+                    let is_selected = app.ws.selected_ids.contains(&track_id);
                     row.set_selected(is_selected);
 
                     let mut clicked_col_field: Option<String> = None;
@@ -354,7 +355,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
 
         if let Some(col_def) = new_sort_col {
-            app.push_sort_column(&col_def, shift_held);
+            app.ws.push_sort_column(&col_def, shift_held);
         }
 
         if let Some((vis_idx, track_id, ctrl, shift, col_field)) = clicked_row {
@@ -365,8 +366,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
 
         if let Some(id) = double_clicked_id {
-            app.selected_ids.clear();
-            app.selected_ids.insert(id);
+            app.ws.selected_ids.clear();
+            app.ws.selected_ids.insert(id);
             app.editor_sync_needed = true;
             app.preview_selected_internally();
         }
@@ -384,28 +385,28 @@ fn handle_row_selection(
     ctrl: bool,
     shift: bool,
 ) {
-    let prev_sel = app.selected_ids.clone();
+    let prev_sel = app.ws.selected_ids.clone();
     if shift {
-        let anchor = app.selection_anchor_vis_idx.unwrap_or(vis_idx);
+        let anchor = app.ws.selection_anchor_vis_idx.unwrap_or(vis_idx);
         let start = anchor.min(vis_idx);
         let end = anchor.max(vis_idx);
         if !ctrl {
-            app.selected_ids.clear();
+            app.ws.selected_ids.clear();
         }
         for i in start..=end {
-            if let Some(&t_idx) = app.visible_indices.get(i) {
-                app.selected_ids.insert(app.tracks[t_idx].id);
+            if let Some(&t_idx) = app.ws.visible_indices.get(i) {
+                app.ws.selected_ids.insert(app.ws.tracks[t_idx].id);
             }
         }
     } else if ctrl {
-        if !app.selected_ids.remove(&track_id) {
-            app.selected_ids.insert(track_id);
+        if !app.ws.selected_ids.remove(&track_id) {
+            app.ws.selected_ids.insert(track_id);
         }
-        app.selection_anchor_vis_idx = Some(vis_idx);
+        app.ws.selection_anchor_vis_idx = Some(vis_idx);
     } else {
-        app.selected_ids.clear();
-        app.selected_ids.insert(track_id);
-        app.selection_anchor_vis_idx = Some(vis_idx);
+        app.ws.selected_ids.clear();
+        app.ws.selected_ids.insert(track_id);
+        app.ws.selection_anchor_vis_idx = Some(vis_idx);
     }
     app.on_selection_changed(&prev_sel);
     app.cover_texture = None;

@@ -1,0 +1,139 @@
+use std::path::Path;
+
+use eframe::egui;
+
+use crate::core::export::{PlaylistFormat, render_playlist, render_playlist_bytes};
+use crate::core::i18n::Strings;
+use crate::ui::KrateApp;
+
+pub(super) fn show_playlist_tab(
+    app: &mut KrateApp,
+    s: &Strings,
+    ui: &mut egui::Ui,
+    close_clicked: &mut bool,
+) {
+    let mut save_playlist_clicked = false;
+
+    ui.horizontal(|ui| {
+        ui.label(s.lbl_playlist_format);
+        egui::ComboBox::from_id_salt("playlist_fmt_combo")
+            .selected_text(app.dialogs.export.playlist_opts.format.label())
+            .show_ui(ui, |ui| {
+                for fmt in [
+                    PlaylistFormat::M3u8,
+                    PlaylistFormat::M3u,
+                    PlaylistFormat::Pls,
+                ] {
+                    ui.selectable_value(
+                        &mut app.dialogs.export.playlist_opts.format,
+                        fmt,
+                        fmt.label(),
+                    );
+                }
+            });
+    });
+    ui.checkbox(
+        &mut app.dialogs.export.playlist_opts.relative_paths,
+        s.lbl_relative_paths,
+    );
+    if app.dialogs.export.playlist_opts.format == PlaylistFormat::M3u {
+        ui.checkbox(
+            &mut app.dialogs.export.playlist_opts.ansi_encoding_for_m3u,
+            "Write M3U using Windows-1252 / ANSI encoding",
+        );
+    }
+    ui.horizontal(|ui| {
+        ui.label(s.lbl_title_template);
+        ui.add(
+            egui::TextEdit::singleline(&mut app.dialogs.export.playlist_opts.title_template)
+                .desired_width(300.0),
+        );
+    });
+
+    let targets = app.ws.target_tracks_for_tool();
+    let preview_dir = targets
+        .first()
+        .and_then(|t| t.path.parent())
+        .unwrap_or_else(|| Path::new("."));
+    let dummy_pl = preview_dir.join(format!(
+        "playlist.{}",
+        app.dialogs.export.playlist_opts.format.ext()
+    ));
+    let preview = render_playlist(&targets, &dummy_pl, &app.dialogs.export.playlist_opts);
+    let preview_head: String = preview.lines().take(24).collect::<Vec<_>>().join("\n");
+    let has_targets = !targets.is_empty();
+
+    ui.separator();
+    ui.label(s.lbl_preview_output);
+    egui::ScrollArea::vertical()
+        .id_salt("playlist_preview_scroll")
+        .max_height(220.0)
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut preview_head.clone())
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY)
+                    .interactive(false),
+            );
+        });
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Batch per-folder name:");
+        ui.add(
+            egui::TextEdit::singleline(&mut app.settings.playlist_batch_pattern)
+                .desired_width(200.0)
+                .hint_text("%album%.m3u8"),
+        );
+        if ui
+            .add_enabled(
+                has_targets,
+                egui::Button::new("Generate Per-Folder (Ctrl+Shift+P)"),
+            )
+            .clicked()
+        {
+            app.batch_generate_playlists_selected();
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(has_targets, egui::Button::new(s.btn_save_file))
+            .clicked()
+        {
+            save_playlist_clicked = true;
+        }
+        if ui.button(s.btn_close).clicked() {
+            *close_clicked = true;
+        }
+    });
+
+    if save_playlist_clicked {
+        save_playlist_to_disk(app);
+    }
+}
+
+fn save_playlist_to_disk(app: &mut KrateApp) {
+    let ext = app.dialogs.export.playlist_opts.format.ext();
+    let mut dlg = rfd::FileDialog::new()
+        .set_file_name(format!("playlist.{ext}"))
+        .add_filter("Playlist", &[ext]);
+    if let Some(last) = &app.settings.last_folder {
+        let p = Path::new(last);
+        if p.exists() {
+            dlg = dlg.set_directory(p);
+        }
+    }
+    if let Some(save_path) = dlg.save_file() {
+        let targets = app.ws.target_tracks_for_tool();
+        let bytes = render_playlist_bytes(&targets, &save_path, &app.dialogs.export.playlist_opts);
+        match std::fs::write(&save_path, bytes) {
+            Ok(()) => {
+                app.status_message = format!("Saved playlist: {}", save_path.display());
+            }
+            Err(e) => {
+                app.status_message = format!("Failed to save playlist: {e}");
+            }
+        }
+    }
+}
+

@@ -67,7 +67,7 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
     );
 
     ui.separator();
-    let targets: Vec<Track> = app.target_tracks_for_tool().into_iter().cloned().collect();
+    let targets: Vec<Track> = app.ws.target_tracks_for_tool().into_iter().cloned().collect();
     ui.horizontal(|ui| {
         if ui
             .add_enabled(

@@ -4,6 +4,7 @@ use serde_json::Value;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
 use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
+use crate::core::text_util::decode_html_entities;
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 
@@ -41,13 +42,7 @@ impl Default for BandcampSearchOptions {
 }
 
 fn decode_html(s: &str) -> String {
-    s.replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
+    decode_html_entities(s)
 }
 
 fn month_abbr_to_num(m: &str) -> Option<&'static str> {

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::model::{CoverArt, CoverEdit, Track};
 use crate::core::online_types::{MbReleaseDetail, MbTrackEntry, OnlineImportFields};
-use crate::core::pattern::levenshtein_distance;
+use crate::core::text_util::levenshtein_distance;
 
 /// Orders `local_tracks` to best match `mb_tracks` by track duration (`length_ms`).
 pub fn auto_align_by_duration(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) -> Vec<u64> {

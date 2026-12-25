@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 
 use regex::RegexBuilder;
 
-use crate::core::export::{
-    PlaylistOptions, export_metadata_with_options, generate_playlists_with_options,
-};
 use crate::core::model::{CoverEdit, Track};
-use crate::core::pattern::{GenericPatternParser, decode_text_bytes_lossy, format_track_template};
+use crate::core::pattern::{
+    GenericPatternParser, format_track_template, preview_tag_to_filename_with_rules,
+};
 
+use super::io_steps::{execute_io_step, read_import_text_for_track};
+use super::paths::{resolve_directory_target, resolve_directory_target_with_rules};
 use super::text::{
     convert_codepage_str, resolve_codepage_encoding, to_sentence_case_with_options,
     to_title_case_with_options, trim_spaces,
@@ -276,17 +276,7 @@ pub fn preview_batch_action(
             }
             let total = tracks.len().max(1);
             for (idx, t) in tracks.iter().enumerate() {
-                let evaluated = format_track_template(t, idx + 1, total, file_pattern, true);
-                let p = if std::path::Path::new(&evaluated).is_absolute() {
-                    PathBuf::from(&evaluated)
-                } else if let Some(dir) = t.path.parent() {
-                    dir.join(&evaluated)
-                } else {
-                    continue;
-                };
-                if let Ok(bytes) = std::fs::read(&p) {
-                    let content = decode_text_bytes_lossy(&bytes);
-                    let trimmed = content.trim_end_matches(&['\r', '\n'][..]).to_string();
+                if let Some(trimmed) = read_import_text_for_track(t, idx, total, file_pattern) {
                     let old_val = t.current_tags.get_any(&canon);
                     push_change(&mut changes, t, canon.clone(), old_val, trimmed);
                 }
@@ -469,149 +459,14 @@ pub fn apply_batch_action(
             }
         }
     }
-    match action {
-        BatchAction::GeneratePlaylistStep {
-            template_path,
-            format,
-            relative_paths,
-            title_template,
-            sort_pattern,
-            no_create_dirs,
-        } => {
-            let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
-            let opts = PlaylistOptions {
-                format: *format,
-                relative_paths: *relative_paths,
-                title_template: title_template.clone(),
-                ansi_encoding_for_m3u: false,
-            };
-            let written = generate_playlists_with_options(
-                &refs,
-                template_path,
-                &opts,
-                sort_pattern,
-                *no_create_dirs,
-            )?;
-            count += written.len();
-        }
-        BatchAction::ExportStep {
-            script,
-            output_path_pattern,
-            append,
-            one_file_per_dir,
-        } => {
-            let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
-            let written = export_metadata_with_options(
-                &refs,
-                script,
-                output_path_pattern,
-                *append,
-                *one_file_per_dir,
-            )?;
-            count += written.len();
-        }
-        _ => {}
+    if matches!(
+        action,
+        BatchAction::GeneratePlaylistStep { .. } | BatchAction::ExportStep { .. }
+    ) {
+        let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
+        count += execute_io_step(&refs, action)?;
     }
     Ok(count)
-}
-
-pub fn resolve_directory_target(old_dir: &Path, evaluated: &str) -> Option<PathBuf> {
-    resolve_directory_target_with_rules(old_dir, evaluated, &[])
-}
-
-pub fn resolve_directory_target_with_rules(
-    old_dir: &Path,
-    evaluated: &str,
-    char_rules: &[(String, String)],
-) -> Option<PathBuf> {
-    let trimmed = evaluated.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let clean_seg = |s: &str| -> String {
-        crate::core::pattern::sanitize_segment_with_rules(s, char_rules)
-    };
-
-    let bytes = trimmed.as_bytes();
-    if (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/'))
-        || trimmed.starts_with('/')
-    {
-        let (prefix, rest) = if let Some(stripped) = trimmed.strip_prefix('/') {
-            (PathBuf::from("/"), stripped)
-        } else {
-            (
-                PathBuf::from(format!("{}:\\", bytes[0] as char)),
-                &trimmed[3..],
-            )
-        };
-        let mut p = prefix;
-        for seg in rest.split(['/', '\\']).filter(|s| !s.is_empty()) {
-            let cleaned = clean_seg(seg);
-            if !cleaned.is_empty() {
-                p.push(cleaned);
-            }
-        }
-        return Some(p);
-    }
-
-    let parent = old_dir.parent()?;
-    let mut p = parent.to_path_buf();
-    let mut added = false;
-    for seg in trimmed.split(['/', '\\']).filter(|s| !s.is_empty()) {
-        if seg == ".." {
-            p.pop();
-        } else {
-            let cleaned = clean_seg(seg);
-            if !cleaned.is_empty() {
-                p.push(cleaned);
-                added = true;
-            }
-        }
-    }
-    added.then_some(p)
-}
-
-pub fn collect_directory_renames(
-    tracks: &[&Track],
-    action: &BatchAction,
-) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let changes = preview_batch_action(tracks, action)?;
-    let track_map: HashMap<u64, &Track> = tracks.iter().map(|&t| (t.id, t)).collect();
-    let mut seen = HashSet::new();
-    let mut jobs = Vec::new();
-    for ch in changes {
-        if ch.field_name == "_DIRECTORY"
-            && let Some(tr) = track_map.get(&ch.track_id)
-            && let Some(old_dir) = tr.path.parent()
-        {
-            let old_pb = old_dir.to_path_buf();
-            let new_pb = PathBuf::from(&ch.new_value);
-            if old_pb != new_pb && seen.insert(old_pb.clone()) {
-                jobs.push((old_pb, new_pb));
-            }
-        }
-    }
-    Ok(jobs)
-}
-
-pub fn collect_filename_renames(
-    tracks: &[&Track],
-    action: &BatchAction,
-) -> Result<Vec<(u64, PathBuf, String)>, String> {
-    let changes = preview_batch_action(tracks, action)?;
-    let track_map: HashMap<u64, &Track> = tracks.iter().map(|&t| (t.id, t)).collect();
-    let mut jobs = Vec::new();
-    for ch in changes {
-        if ch.field_name == "_FILENAME"
-            && let Some(tr) = track_map.get(&ch.track_id)
-        {
-            jobs.push((tr.id, tr.path.clone(), ch.new_value));
-        }
-    }
-    Ok(jobs)
 }
 
 pub fn apply_action_group(
@@ -676,5 +531,82 @@ pub fn preview_action_group(
         }
     }
     Ok(changes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagToTagPreviewRow {
+    pub file_name: String,
+    pub old_value: String,
+    pub new_value: String,
+    pub error: Option<String>,
+    pub changed: bool,
+}
+
+/// Computes Tag -> Tag preview rows for `_FILENAME`, `_DIRECTORY`, or any metadata field.
+pub fn preview_tag_to_tag(
+    tracks: &[&Track],
+    target_field: &str,
+    pattern: &str,
+    char_rules: &[(String, String)],
+) -> Vec<TagToTagPreviewRow> {
+    let total = tracks.len().max(1);
+    let target_upper = target_field.trim().to_ascii_uppercase();
+    if target_upper == "_FILENAME" {
+        return preview_tag_to_filename_with_rules(tracks, pattern, true, char_rules)
+            .into_iter()
+            .zip(tracks.iter())
+            .map(|(r, tr)| {
+                let changed = r.changed && r.error.is_none();
+                TagToTagPreviewRow {
+                    file_name: tr.file_name.clone(),
+                    old_value: r.old_name,
+                    new_value: r.new_name,
+                    error: r.error,
+                    changed,
+                }
+            })
+            .collect();
+    }
+
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(idx, tr)| {
+            if target_upper == "_DIRECTORY" {
+                let old_dir = tr
+                    .path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let formatted = format_track_template(tr, idx + 1, total, pattern, true);
+                let new_dir = resolve_directory_target_with_rules(
+                    tr.path.parent().unwrap_or(std::path::Path::new("")),
+                    &formatted,
+                    char_rules,
+                )
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| old_dir.clone());
+                let changed = old_dir != new_dir;
+                TagToTagPreviewRow {
+                    file_name: tr.file_name.clone(),
+                    old_value: old_dir,
+                    new_value: new_dir,
+                    error: None,
+                    changed,
+                }
+            } else {
+                let old_value = tr.current_tags.get_any(target_field);
+                let new_value = format_track_template(tr, idx + 1, total, pattern, true);
+                let changed = old_value != new_value;
+                TagToTagPreviewRow {
+                    file_name: tr.file_name.clone(),
+                    old_value,
+                    new_value,
+                    error: None,
+                    changed,
+                }
+            }
+        })
+        .collect()
 }
 

@@ -1,8 +1,17 @@
+mod ui_prefs;
+
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::core::actions::{ActionGroup, default_action_groups};
-use crate::core::numbering::NumberingOptions;
 use crate::core::i18n::Locale;
+use crate::core::numbering::NumberingOptions;
+
+pub use ui_prefs::{
+    ColumnConfig, ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode,
+    default_column_defs, default_tag_panel_fields,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Id3v2Encoding {
@@ -153,229 +162,12 @@ pub struct FieldMappingRule {
     pub target_field: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ColumnId {
-    Dirty,
-    FileName,
-    Title,
-    Artist,
-    Album,
-    AlbumArtist,
-    Composer,
-    Year,
-    Track,
-    Genre,
-    Duration,
-    Bitrate,
-    Format,
-    TagTypes,
-}
-
-impl ColumnId {
-    pub const DEFAULT_ORDER: [ColumnId; 14] = [
-        ColumnId::Dirty,
-        ColumnId::FileName,
-        ColumnId::Title,
-        ColumnId::Artist,
-        ColumnId::Album,
-        ColumnId::Year,
-        ColumnId::Track,
-        ColumnId::Genre,
-        ColumnId::Duration,
-        ColumnId::Bitrate,
-        ColumnId::AlbumArtist,
-        ColumnId::Composer,
-        ColumnId::Format,
-        ColumnId::TagTypes,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ColumnId::Dirty => "Mod.",
-            ColumnId::FileName => "Filename",
-            ColumnId::Title => "Title",
-            ColumnId::Artist => "Artist",
-            ColumnId::Album => "Album",
-            ColumnId::AlbumArtist => "Album Artist",
-            ColumnId::Composer => "Composer",
-            ColumnId::Year => "Year",
-            ColumnId::Track => "Track",
-            ColumnId::Genre => "Genre",
-            ColumnId::Duration => "Length",
-            ColumnId::Bitrate => "Bitrate",
-            ColumnId::Format => "Format",
-            ColumnId::TagTypes => "Tag",
-        }
-    }
-
-    pub fn default_width(self) -> f32 {
-        match self {
-            ColumnId::Dirty => 42.0,
-            ColumnId::FileName => 220.0,
-            ColumnId::Title => 190.0,
-            ColumnId::Artist => 165.0,
-            ColumnId::Album => 165.0,
-            ColumnId::AlbumArtist => 150.0,
-            ColumnId::Composer => 140.0,
-            ColumnId::Year => 64.0,
-            ColumnId::Track => 60.0,
-            ColumnId::Genre => 110.0,
-            ColumnId::Duration => 62.0,
-            ColumnId::Bitrate => 82.0,
-            ColumnId::Format => 76.0,
-            ColumnId::TagTypes => 110.0,
-        }
-    }
-
-    pub fn default_visible(self) -> bool {
-        !matches!(
-            self,
-            ColumnId::AlbumArtist | ColumnId::Composer | ColumnId::Format | ColumnId::TagTypes
-        )
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ColumnConfig {
-    pub id: ColumnId,
-    pub visible: bool,
-    pub width: f32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ColumnDef {
-    pub id: String,
-    pub name: String,
-    pub value_pattern: String,
-    pub edit_field: Option<String>,
-    pub sort_pattern: Option<String>,
-    pub numeric_sort: bool,
-    pub visible: bool,
-    pub width: f32,
-    pub builtin_id: Option<ColumnId>,
-}
-
-impl ColumnDef {
-    pub fn from_builtin(id: ColumnId, visible: bool, width: f32) -> Self {
-        let (value_pattern, edit_field, numeric_sort) = match id {
-            ColumnId::Dirty => ("", None, false),
-            ColumnId::FileName => ("%_filename_ext%", Some("_FILENAME"), false),
-            ColumnId::Title => ("%title%", Some("TITLE"), false),
-            ColumnId::Artist => ("%artist%", Some("ARTIST"), false),
-            ColumnId::Album => ("%album%", Some("ALBUM"), false),
-            ColumnId::AlbumArtist => ("%albumartist%", Some("ALBUMARTIST"), false),
-            ColumnId::Composer => ("%composer%", Some("COMPOSER"), false),
-            ColumnId::Year => ("%year%", Some("YEAR"), false),
-            ColumnId::Track => ("%track%", Some("TRACK"), true),
-            ColumnId::Genre => ("%genre%", Some("GENRE"), false),
-            ColumnId::Duration => ("%_length%", None, true),
-            ColumnId::Bitrate => ("%_bitrate%", None, true),
-            ColumnId::Format => ("%_codec%", None, false),
-            ColumnId::TagTypes => ("%_tag%", None, false),
-        };
-        Self {
-            id: format!("builtin:{id:?}"),
-            name: id.label().to_string(),
-            value_pattern: value_pattern.to_string(),
-            edit_field: edit_field.map(str::to_string),
-            sort_pattern: None,
-            numeric_sort,
-            visible,
-            width,
-            builtin_id: Some(id),
-        }
-    }
-}
-
-pub fn default_column_defs() -> Vec<ColumnDef> {
-    ColumnId::DEFAULT_ORDER
-        .iter()
-        .map(|&id| ColumnDef::from_builtin(id, id.default_visible(), id.default_width()))
-        .collect()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TagInputKind {
-    Text,
-    Multiline,
-    Checkbox,
-    GenreCombo,
-    Heading,
-    ReadOnlyInfo,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FieldSize {
-    Full,
-    Half,
-}
-
-fn default_multiline_rows() -> u8 {
-    2
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TagPanelFieldDef {
-    pub label: String,
-    pub field_name: String,
-    pub kind: TagInputKind,
-    pub size: FieldSize,
-    pub visible: bool,
-    #[serde(default = "default_multiline_rows")]
-    pub desired_rows: u8,
-    #[serde(default)]
-    pub default_value: String,
-}
-
-pub fn default_tag_panel_fields() -> Vec<TagPanelFieldDef> {
-    let mk = |label: &str, field: &str, kind: TagInputKind, size: FieldSize| TagPanelFieldDef {
-        label: label.to_string(),
-        field_name: field.to_string(),
-        kind,
-        size,
-        visible: true,
-        desired_rows: 2,
-        default_value: String::new(),
-    };
-    vec![
-        mk("Title", "TITLE", TagInputKind::Text, FieldSize::Full),
-        mk("Artist", "ARTIST", TagInputKind::Text, FieldSize::Full),
-        mk("Album", "ALBUM", TagInputKind::Text, FieldSize::Full),
-        mk("Album Artist", "ALBUMARTIST", TagInputKind::Text, FieldSize::Full),
-        mk("Composer", "COMPOSER", TagInputKind::Text, FieldSize::Full),
-        mk("Year / Date", "YEAR", TagInputKind::Text, FieldSize::Full),
-        mk("Genre", "GENRE", TagInputKind::GenreCombo, FieldSize::Full),
-        mk("Track", "TRACK", TagInputKind::Text, FieldSize::Half),
-        mk("Track Total", "TRACKTOTAL", TagInputKind::Text, FieldSize::Half),
-        mk("Disc", "DISC", TagInputKind::Text, FieldSize::Half),
-        mk("Disc Total", "DISCTOTAL", TagInputKind::Text, FieldSize::Half),
-        mk("Comment", "COMMENT", TagInputKind::Multiline, FieldSize::Full),
-    ]
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalToolDef {
     pub name: String,
     pub executable: String,
     pub args_template: String,
     pub for_all_selected: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ThemeMode {
-    Dark,
-    Light,
-    System,
-}
-
-impl ThemeMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeMode::Dark => "Dark",
-            ThemeMode::Light => "Light",
-            ThemeMode::System => "System",
-        }
-    }
 }
 
 pub fn default_filename_char_replacements() -> Vec<(String, String)> {
@@ -520,7 +312,8 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// Ensures any newly added ColumnId variants exist in persisted settings.
+    /// Ensures any newly added ColumnId variants and default fields exist in persisted settings.
+    /// Pure in-memory normalization (performs no filesystem I/O).
     pub fn normalize(&mut self) {
         for &id in &ColumnId::DEFAULT_ORDER {
             if !self.columns.iter().any(|c| c.id == id) {
@@ -536,16 +329,6 @@ impl AppSettings {
         }
         if self.action_groups.is_empty() {
             self.action_groups = default_action_groups();
-        }
-        let mta_dir = crate::core::actions::default_actions_dir();
-        for mta_grp in crate::core::actions::load_mta_action_groups_from_dir(&mta_dir) {
-            if !self
-                .action_groups
-                .iter()
-                .any(|g| g.name.eq_ignore_ascii_case(&mta_grp.name))
-            {
-                self.action_groups.push(mta_grp);
-            }
         }
         if self.column_defs.is_empty() {
             self.column_defs = self
@@ -568,6 +351,23 @@ impl AppSettings {
         if self.use_id3v23 && !self.tag_config.id3v2_encoding.is_v23() {
             self.tag_config.id3v2_encoding = Id3v2Encoding::V23Utf16;
         }
+    }
+
+    pub fn merge_mta_action_groups_from_dir(&mut self, dir: &Path) {
+        for mta_grp in crate::core::actions::load_mta_action_groups_from_dir(dir) {
+            if !self
+                .action_groups
+                .iter()
+                .any(|g| g.name.eq_ignore_ascii_case(&mta_grp.name))
+            {
+                self.action_groups.push(mta_grp);
+            }
+        }
+    }
+
+    pub fn load_user_mta_actions(&mut self) {
+        let mta_dir = crate::core::actions::default_actions_dir();
+        self.merge_mta_action_groups_from_dir(&mta_dir);
     }
 
     pub fn sync_legacy_tag_flags_from_config(&mut self) {
@@ -605,7 +405,7 @@ impl AppSettings {
         self.filter_history.truncate(15);
     }
 
-    pub fn record_recent_folder(&mut self, folder: &std::path::Path) {
+    pub fn record_recent_folder(&mut self, folder: &Path) {
         let s = folder.display().to_string();
         if s.trim().is_empty() {
             return;
@@ -638,3 +438,4 @@ impl AppSettings {
         Ok(parsed)
     }
 }
+

@@ -1,26 +1,29 @@
 use std::path::Path;
 
 use lofty::file::TaggedFileExt;
+use lofty::picture::PictureType;
 use lofty::probe::Probe;
 
-use super::mapping::{is_asf_path, is_matroska_path};
+use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags};
+use super::asf::read_asf_tags;
+use super::formats::{is_asf_path, is_matroska_path};
+use super::matroska::read_matroska_tags;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::settings::TagConfig;
 
 pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
     if is_asf_path(path) {
-        let (_, mut covers, _) = crate::core::asf::read_asf_tags(path)?;
+        let (_, mut covers, _) = read_asf_tags(path)?;
         covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
         return Ok(covers);
     }
     if is_matroska_path(path) {
-        let (_, mut covers, _, _) = crate::core::matroska::read_matroska_tags(path)?;
+        let (_, mut covers, _, _) = read_matroska_tags(path)?;
         covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
         return Ok(covers);
     }
-    if crate::core::ape_ext::is_ape_ext_path(path) {
-        let (_, mut covers, _, _, _) =
-            crate::core::ape_ext::read_ape_ext_tags(path, &TagConfig::default(), &[])?;
+    if is_ape_ext_path(path) {
+        let (_, mut covers, _, _, _) = read_ape_ext_tags(path, &TagConfig::default(), &[])?;
         covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
         return Ok(covers);
     }
@@ -44,7 +47,7 @@ pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
                 .unwrap_or_else(|| "image/jpeg".to_string());
             let desc = p.description().unwrap_or("").to_string();
             CoverArt::from_bytes_full(
-                CoverKind::from_lofty(p.pic_type()),
+                cover_kind_from_lofty(p.pic_type()),
                 mime,
                 desc,
                 p.data().to_vec(),
@@ -59,5 +62,39 @@ pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
 
 pub fn read_cover_from_disk(path: &Path) -> Result<Option<CoverArt>, String> {
     Ok(read_covers_from_disk(path)?.into_iter().next())
+}
+
+pub(super) fn cover_kind_to_lofty(kind: CoverKind) -> PictureType {
+    match kind {
+        CoverKind::Front => PictureType::CoverFront,
+        CoverKind::Back => PictureType::CoverBack,
+        CoverKind::Leaflet => PictureType::Leaflet,
+        CoverKind::Media => PictureType::Media,
+        CoverKind::LeadArtist => PictureType::LeadArtist,
+        CoverKind::Artist => PictureType::Artist,
+        CoverKind::Conductor => PictureType::Conductor,
+        CoverKind::Band => PictureType::Band,
+        CoverKind::Composer => PictureType::Composer,
+        CoverKind::Lyricist => PictureType::Lyricist,
+        CoverKind::Illustration => PictureType::Illustration,
+        CoverKind::Other => PictureType::Other,
+    }
+}
+
+pub(super) fn cover_kind_from_lofty(pt: PictureType) -> CoverKind {
+    match pt {
+        PictureType::CoverFront => CoverKind::Front,
+        PictureType::CoverBack => CoverKind::Back,
+        PictureType::Leaflet => CoverKind::Leaflet,
+        PictureType::Media => CoverKind::Media,
+        PictureType::LeadArtist => CoverKind::LeadArtist,
+        PictureType::Artist => CoverKind::Artist,
+        PictureType::Conductor => CoverKind::Conductor,
+        PictureType::Band => CoverKind::Band,
+        PictureType::Composer => CoverKind::Composer,
+        PictureType::Lyricist => CoverKind::Lyricist,
+        PictureType::Illustration => CoverKind::Illustration,
+        _ => CoverKind::Other,
+    }
 }
 

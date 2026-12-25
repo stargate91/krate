@@ -22,7 +22,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         sync_editor_buffers(app);
     }
 
-    let selected_count = app.selected_ids.len();
+    let selected_count = app.ws.selected_ids.len();
     let s = app.strings();
 
     let panel_resp = egui::Panel::left("left_tag_editor")
@@ -71,10 +71,9 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                 if selected_count == 1 {
                     ui.heading(s.editor_single);
-                    if let Some(&id) = app.selected_ids.iter().next()
-                        && let Some(&idx) = app.track_index_by_id.get(&id)
+                    if let Some(&id) = app.ws.selected_ids.iter().next()
+                        && let Some(t) = app.ws.track_by_id(id)
                     {
-                        let t = &app.tracks[idx];
                         ui.label(
                             egui::RichText::new(&t.file_name)
                                 .small()
@@ -139,15 +138,15 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
 
                 if any_field_changed {
-                    app.view_dirty = true;
-                    app.sort_needed = true;
+                    app.ws.view_dirty = true;
+                    app.ws.sort_needed = true;
                 }
 
                 ui.add_space(6.0);
-                let extra_dirty = app.selected_ids.iter().any(|id| {
-                    app.track_index_by_id
-                        .get(id)
-                        .is_some_and(|&idx| !app.tracks[idx].extra_diffs().is_empty())
+                let extra_dirty = app.ws.selected_ids.iter().any(|id| {
+                    app.ws
+                        .track_by_id(*id)
+                        .is_some_and(|t| !t.extra_diffs().is_empty())
                 });
                 ui.horizontal(|ui| {
                     if ui.button(s.editor_extended_btn).clicked() {
@@ -193,12 +192,12 @@ fn render_panel_field(
         };
         let mut display = String::new();
         let mut mixed = false;
-        for (i, id) in app.selected_ids.iter().enumerate() {
-            if let Some(&idx) = app.track_index_by_id.get(id) {
+        for (i, id) in app.ws.selected_ids.iter().enumerate() {
+            if let Some(tr) = app.ws.track_by_id(*id) {
                 let val = crate::core::pattern::format_track_template(
-                    &app.tracks[idx],
+                    tr,
                     i + 1,
-                    app.selected_ids.len(),
+                    app.ws.selected_ids.len(),
                     expr,
                     false,
                 );
@@ -292,10 +291,10 @@ fn render_panel_field(
             } else {
                 if def.kind == TagInputKind::Text {
                     let hist_vals = collect_field_history_values(app, &key);
-                    if !hist_vals.is_empty() || app.selected_ids.len() > 1 {
+                    if !hist_vals.is_empty() || app.ws.selected_ids.len() > 1 {
                         ui.menu_button("▾", |ui| {
                             ui.set_min_width(180.0);
-                            if app.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
+                            if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
                                 revert_to_keep = true;
                                 ui.close();
                             }
@@ -319,7 +318,7 @@ fn render_panel_field(
                         .on_hover_text("Pick <keep>, <blank>, or existing value");
                     }
                 }
-                if app.selected_ids.len() > 1
+                if app.ws.selected_ids.len() > 1
                     && !is_keep
                     && small_icon_button(ui, IconKind::Clear, true)
                         .on_hover_text(s.editor_clear_field)
@@ -328,7 +327,7 @@ fn render_panel_field(
                     app.editor_buffers.insert(key.clone(), String::new());
                     app.editor_keep.insert(key.clone(), false);
                     apply_field_to_selection(app, &key, &label, "", false);
-                    app.view_dirty = true;
+                    app.ws.view_dirty = true;
                 }
             }
         });

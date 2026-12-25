@@ -92,6 +92,7 @@ pub fn import_full_config_zip(src_zip: &Path) -> Result<(AppSettings, usize), St
 
     let mut parsed = settings.unwrap_or_default();
     parsed.normalize();
+    parsed.load_user_mta_actions();
     Ok((parsed, restored))
 }
 

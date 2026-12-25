@@ -1,5 +1,6 @@
 mod rename;
 mod tag_convert;
+mod tag_to_tag;
 
 use std::path::PathBuf;
 
@@ -15,7 +16,8 @@ pub(super) type TagUpdate = (String, String, String);
 pub(super) type ExtractedTrackUpdates = (u64, Vec<TagUpdate>);
 
 pub use rename::{show_filename_to_filename, show_tag_to_filename};
-pub use tag_convert::{show_filename_to_tag, show_tag_to_tag, show_text_to_tag};
+pub use tag_convert::{show_filename_to_tag, show_text_to_tag};
+pub use tag_to_tag::show_tag_to_tag;
 
 pub(super) fn render_rename_preview_grid(
     ui: &mut egui::Ui,
@@ -68,9 +70,9 @@ pub(super) fn dispatch_rename_jobs(
         .into_iter()
         .filter(|p| p.changed && p.error.is_none())
         .filter_map(|p| {
-            app.track_index_by_id
-                .get(&p.track_id)
-                .map(|&idx| (p.track_id, app.tracks[idx].path.clone(), p.new_name))
+            app.ws
+                .track_by_id(p.track_id)
+                .map(|tr| (p.track_id, tr.path.clone(), p.new_name))
         })
         .collect();
     if !jobs.is_empty() {
@@ -147,20 +149,20 @@ pub(super) fn apply_extracted_tag_updates(
     status_verb: &str,
 ) {
     let matched_ids: Vec<u64> = rows.iter().map(|(id, _)| *id).collect();
-    let before = app.capture_snapshots(&matched_ids);
+    let before = app.ws.capture_snapshots(&matched_ids);
     let mut applied = 0usize;
     for (track_id, updates) in rows {
-        if let Some(&idx) = app.track_index_by_id.get(&track_id) {
+        if let Some(tr) = app.ws.track_by_id_mut(track_id) {
             for (field_name, _, new_val) in updates {
-                app.tracks[idx].current_tags.set_any(&field_name, new_val);
+                tr.current_tags.set_any(&field_name, new_val);
             }
             applied += 1;
         }
     }
-    app.push_tag_history(hist_label, before, None);
+    app.ws.push_tag_history(hist_label, before, None);
     app.editor_sync_needed = true;
-    app.view_dirty = true;
-    app.sort_needed = true;
+    app.ws.view_dirty = true;
+    app.ws.sort_needed = true;
     app.status_message = format!("{status_verb} {applied} track(s).");
     app.maybe_auto_save();
 }

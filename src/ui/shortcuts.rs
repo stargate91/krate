@@ -190,7 +190,7 @@ impl KrateApp {
             if self.settings.show_filter_bar {
                 self.filter_focus_requested = true;
             }
-            self.view_dirty = true;
+            self.ws.view_dirty = true;
         }
         if ctrl_e {
             self.dialogs.active = ActiveDialog::Export;
@@ -247,13 +247,13 @@ impl KrateApp {
             self.open_extended_tags_dialog();
         }
         if alt_up {
-            self.move_selected_rows(-1);
+            self.ws.move_selected_rows(-1);
         }
         if alt_down {
-            self.move_selected_rows(1);
+            self.ws.move_selected_rows(1);
         }
         if alt_pgdn {
-            self.move_selected_to_bottom();
+            self.ws.move_selected_to_bottom();
         }
         if f5_key {
             self.refresh_workspace();
@@ -269,24 +269,23 @@ impl KrateApp {
         }
         if f2_key
             && self.inline_edit.is_none()
-            && let Some(first) = self.selected_tracks_in_display_order().first()
+            && let Some(first) = self.ws.selected_tracks_in_display_order().first()
         {
             let id = first.id;
             let field = self.last_clicked_edit_field.clone();
             self.start_inline_edit(id, &field);
         }
         if ctrl_a {
-            self.selected_ids.clear();
-            for &idx in &self.visible_indices {
-                self.selected_ids.insert(self.tracks[idx].id);
-            }
+            self.ws.select_all_visible();
             self.editor_sync_needed = true;
         }
         if ctrl_shift_a {
-            self.invert_selection();
+            self.ws.invert_selection();
+            self.editor_sync_needed = true;
         }
         if ctrl_u {
-            self.unselect_all();
+            self.ws.unselect_all();
+            self.editor_sync_needed = true;
         }
         if !dropped.is_empty() {
             let over_cover = match (self.cover_drop_rect, drop_pos) {
@@ -303,7 +302,7 @@ impl KrateApp {
                             "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif"
                         )
                     });
-            if over_cover && is_single_image && !self.selected_ids.is_empty() {
+            if over_cover && is_single_image && !self.ws.selected_ids.is_empty() {
                 let append = ctx.input(|i| i.modifiers.shift);
                 self.apply_cover_from_image_path(&dropped[0], CoverKind::Front, append);
             } else {
@@ -315,7 +314,7 @@ impl KrateApp {
 
     pub(super) fn handle_close_guard(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.allow_close && self.dirty_count() > 0 {
+        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.dialogs.active = ActiveDialog::ConfirmClose;
         }

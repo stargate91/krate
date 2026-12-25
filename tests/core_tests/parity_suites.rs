@@ -7,15 +7,15 @@ fn mp3tag_full_parity_phases1_to_7() {
         preview_action_group, sync_action_group_mta, to_sentence_case_with_options,
         to_title_case_with_options,
     };
-    use krate::core::ape_ext::{
+    use krate::core::io::ape_ext::{
         is_ape_ext_path, read_ape_ext_tags, save_ape_ext_tags, strip_ape_ext_tags,
     };
-    use krate::core::asf::{read_asf_tags_with_mappings, save_asf_tags_with_mappings};
+    use krate::core::io::asf::{read_asf_tags_with_mappings, save_asf_tags_with_mappings};
     use krate::core::export::{ExportRenderContext, render_export_script_with_context};
     use krate::core::sort::compare_tracks_multi_with_options;
     use krate::core::fs_ops::{move_companion_files_between_dirs, optimize_flac_file};
     use krate::core::io::{ID3V1_GENRES, id3v1_truncation_warnings};
-    use krate::core::matroska::{read_matroska_tags_with_mappings, save_matroska_tags_with_mappings};
+    use krate::core::io::matroska::{read_matroska_tags_with_mappings, save_matroska_tags_with_mappings};
     use krate::core::online_match::auto_align_by_title;
     use krate::core::online_types::MbTrackEntry;
     use krate::core::date::format_unix_date;

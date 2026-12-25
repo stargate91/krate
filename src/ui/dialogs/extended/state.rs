@@ -31,7 +31,7 @@ pub struct ExtendedTagsDialogState {
 pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     let s = app.strings();
     let ids = app.dialogs.extended.target_ids.clone();
-    let before = app.capture_snapshots(&ids);
+    let before = app.ws.capture_snapshots(&ids);
     let removed = app.dialogs.extended.removed.clone();
     let buffers = app.dialogs.extended.buffers.clone();
     let keep = app.dialogs.extended.keep.clone();
@@ -42,8 +42,8 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     let new_covers = app.dialogs.extended.covers.clone();
 
     for &id in &ids {
-        if let Some(&idx) = app.track_index_by_id.get(&id) {
-            let tags = &mut app.tracks[idx].current_tags;
+        if let Some(tr) = app.ws.track_by_id_mut(id) {
+            let tags = &mut tr.current_tags;
             for rm in &removed {
                 tags.set_any(rm, String::new());
             }
@@ -59,15 +59,15 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
                 tags.set_any("UNSYNCEDLYRICS", lyrics.clone());
             }
             if covers_dirty && !covers_keep {
-                app.tracks[idx].cover_edit = CoverEdit::Modified(new_covers.clone());
+                tr.cover_edit = CoverEdit::Modified(new_covers.clone());
             }
         }
     }
 
-    app.push_tag_history(s.hist_extended_tags, before, None);
+    app.ws.push_tag_history(s.hist_extended_tags, before, None);
     app.editor_sync_needed = true;
-    app.view_dirty = true;
-    app.sort_needed = true;
+    app.ws.view_dirty = true;
+    app.ws.sort_needed = true;
     app.cover_texture = None;
     app.status_message = format!("Updated extended tags on {} track(s).", ids.len());
     app.maybe_auto_save();
@@ -75,7 +75,7 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
 
 impl KrateApp {
     pub fn open_extended_tags_dialog(&mut self) {
-        let targets = self.target_tracks_for_tool();
+        let targets = self.ws.target_tracks_for_tool();
         if targets.is_empty() {
             return;
         }
@@ -87,7 +87,7 @@ impl KrateApp {
     pub fn load_extended_tags_for_ids(&mut self, ids: Vec<u64>) {
         let targets: Vec<&Track> = ids
             .iter()
-            .filter_map(|id| self.track_index_by_id.get(id).map(|&i| &self.tracks[i]))
+            .filter_map(|id| self.ws.track_by_id(*id))
             .collect();
         if targets.is_empty() {
             return;
@@ -128,14 +128,7 @@ impl KrateApp {
 
         let cover_lists: Vec<Vec<CoverArt>> = ids
             .iter()
-            .map(|id| {
-                self.track_effective_covers(*id).unwrap_or_else(|| {
-                    self.track_index_by_id
-                        .get(id)
-                        .and_then(|&i| crate::core::io::read_covers_from_disk(&self.tracks[i].path).ok())
-                        .unwrap_or_default()
-                })
-            })
+            .map(|id| self.resolve_track_covers_with_disk_fallback(*id))
             .collect();
         let first_covers = cover_lists.first().cloned().unwrap_or_default();
         let covers_same = cover_lists.iter().all(|c| c == &first_covers);
@@ -174,7 +167,7 @@ impl KrateApp {
     }
 
     pub fn step_extended_tags_target(&mut self, delta: isize) {
-        if self.visible_indices.is_empty() {
+        if self.ws.visible_indices.is_empty() {
             return;
         }
         let anchor_id = self
@@ -183,22 +176,23 @@ impl KrateApp {
             .target_ids
             .first()
             .copied()
-            .unwrap_or_else(|| self.tracks[self.visible_indices[0]].id);
+            .unwrap_or_else(|| self.ws.tracks[self.ws.visible_indices[0]].id);
         let cur_vis = self
+            .ws
             .visible_indices
             .iter()
-            .position(|&idx| self.tracks[idx].id == anchor_id)
+            .position(|&idx| self.ws.tracks[idx].id == anchor_id)
             .unwrap_or(0);
         let next_vis = if delta >= 0 {
-            (cur_vis + delta as usize).min(self.visible_indices.len() - 1)
+            (cur_vis + delta as usize).min(self.ws.visible_indices.len() - 1)
         } else {
             cur_vis.saturating_sub((-delta) as usize)
         };
-        let next_id = self.tracks[self.visible_indices[next_vis]].id;
-        self.selected_ids.clear();
-        self.selected_ids.insert(next_id);
-        self.selection_anchor_vis_idx = Some(next_vis);
-        self.scroll_to_vis_idx = Some(next_vis);
+        let next_id = self.ws.tracks[self.ws.visible_indices[next_vis]].id;
+        self.ws.selected_ids.clear();
+        self.ws.selected_ids.insert(next_id);
+        self.ws.selection_anchor_vis_idx = Some(next_vis);
+        self.ws.scroll_to_vis_idx = Some(next_vis);
         self.editor_sync_needed = true;
         self.load_extended_tags_for_ids(vec![next_id]);
     }

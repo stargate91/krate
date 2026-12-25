@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-
 use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, Track};
 use crate::core::online_match::{auto_align_by_duration, auto_align_by_title};
+use crate::core::workspace::WorkspaceState;
 use crate::ui::cover_preview::load_cover_texture_from_bytes;
 use crate::ui::icons::{IconKind, small_icon_button};
 
@@ -29,8 +28,7 @@ pub(super) fn ensure_mb_cover_texture(
 
 pub(super) fn render_release_detail_and_matcher(
     online: &mut OnlineSearchDialogState,
-    tracks: &[Track],
-    track_index_by_id: &HashMap<u64, usize>,
+    ws: &WorkspaceState,
     s: &Strings,
     ctx: &egui::Context,
     ui: &mut egui::Ui,
@@ -155,7 +153,7 @@ pub(super) fn render_release_detail_and_matcher(
                 .local_track_ids
                 .iter()
                 .flatten()
-                .filter_map(|id| track_index_by_id.get(id).map(|&i| &tracks[i]))
+                .filter_map(|id| ws.track_by_id(*id))
                 .collect();
             let slice = detail
                 .tracks
@@ -175,7 +173,7 @@ pub(super) fn render_release_detail_and_matcher(
                 .local_track_ids
                 .iter()
                 .flatten()
-                .filter_map(|id| track_index_by_id.get(id).map(|&i| &tracks[i]))
+                .filter_map(|id| ws.track_by_id(*id))
                 .collect();
             let slice = detail
                 .tracks
@@ -201,9 +199,7 @@ pub(super) fn render_release_detail_and_matcher(
         .show(ui, |ui| {
             for pos in 0..local_len {
                 let local_opt = online.local_track_ids[pos];
-                let local_track = local_opt.and_then(|local_id| {
-                    track_index_by_id.get(&local_id).map(|&idx| &tracks[idx])
-                });
+                let local_track = local_opt.and_then(|local_id| ws.track_by_id(local_id));
                 let local_name = local_track
                     .map(|t| t.file_name.as_str())
                     .unwrap_or("— (skip / gap) —");

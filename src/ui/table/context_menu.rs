@@ -164,15 +164,15 @@ pub(super) fn render_row_context_menu(
 }
 
 fn select_single_row(app: &mut KrateApp, id: u64, sync_editor: bool) {
-    app.selected_ids.clear();
-    app.selected_ids.insert(id);
+    app.ws.selected_ids.clear();
+    app.ws.selected_ids.insert(id);
     if sync_editor {
         app.editor_sync_needed = true;
     }
 }
 
 fn ensure_row_in_selection(app: &mut KrateApp, id: u64, sync_editor: bool) {
-    if !app.selected_ids.contains(&id) {
+    if !app.ws.selected_ids.contains(&id) {
         select_single_row(app, id, sync_editor);
     }
 }
@@ -188,8 +188,8 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
             app.open_selected_in_player();
         }
         RowContextAction::OpenFolder(id) => {
-            if let Some(&idx) = app.track_index_by_id.get(&id)
-                && let Some(parent) = app.tracks[idx].path.parent()
+            if let Some(tr) = app.ws.track_by_id(id)
+                && let Some(parent) = tr.path.parent()
             {
                 let _ = open::that(parent);
             }
@@ -205,11 +205,11 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
         }
         RowContextAction::MoveUp(id) => {
             ensure_row_in_selection(app, id, true);
-            app.move_selected_rows(-1);
+            app.ws.move_selected_rows(-1);
         }
         RowContextAction::MoveDown(id) => {
             ensure_row_in_selection(app, id, true);
-            app.move_selected_rows(1);
+            app.ws.move_selected_rows(1);
         }
         RowContextAction::RemoveFromList(id) => {
             ensure_row_in_selection(app, id, false);
@@ -236,14 +236,14 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
             app.save_dirty_tracks(true);
         }
         RowContextAction::RevertOne(id) => {
-            let before = app.capture_snapshots(&[id]);
-            if let Some(&idx) = app.track_index_by_id.get(&id) {
-                app.tracks[idx].revert_all();
+            let before = app.ws.capture_snapshots(&[id]);
+            if let Some(tr) = app.ws.track_by_id_mut(id) {
+                tr.revert_all();
             }
-            app.push_tag_history(s.hist_revert_track, before, None);
+            app.ws.push_tag_history(s.hist_revert_track, before, None);
             app.editor_sync_needed = true;
-            app.view_dirty = true;
-            app.sort_needed = true;
+            app.ws.view_dirty = true;
+            app.ws.sort_needed = true;
         }
         RowContextAction::CopyTo(id) => {
             ensure_row_in_selection(app, id, true);

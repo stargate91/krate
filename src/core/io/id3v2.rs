@@ -9,9 +9,9 @@ use lofty::id3::v2::{
 };
 use lofty::tag::{Tag, TagType};
 
+use super::generic::{populate_generic_tag, read_generic_tag_into};
 use super::mapping::{apply_field_or_extra, map_source_field, push_extra_unique};
-use super::read::read_generic_tag_into;
-use super::write::{SaveOptions, populate_generic_tag};
+use super::write::SaveOptions;
 use crate::core::model::{TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagFamily};
 

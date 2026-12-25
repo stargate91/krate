@@ -11,7 +11,7 @@ use crate::core::io::{
 use crate::core::library_db::LibraryDb;
 use crate::core::model::{CoverArt, CoverEdit, Track};
 
-use super::WorkerEvent;
+use super::{LibraryScanOptions, WorkerEvent};
 
 fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -44,11 +44,13 @@ fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) 
     files
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_scan(
     paths: &[PathBuf],
     append: bool,
     recursive: bool,
     options: &ReadOptions,
+    library: &LibraryScanOptions,
     cancel: &AtomicBool,
     next_id: &AtomicU64,
     emit: &impl Fn(WorkerEvent),
@@ -69,10 +71,10 @@ pub(super) fn handle_scan(
         return;
     }
 
-    let use_db = options.library_enabled && !options.list_chapters_as_files;
+    let use_db = library.enabled && !options.list_chapters_as_files;
     let mut lib_db = if use_db {
-        options
-            .library_db_path
+        library
+            .db_path
             .as_deref()
             .and_then(|p| LibraryDb::open(p).ok())
     } else {
@@ -98,7 +100,7 @@ pub(super) fn handle_scan(
 
         for path in chunk {
             if let Some(ref db) = lib_db
-                && LibraryDb::should_cache_path(path, &options.library_include_dirs)
+                && LibraryDb::should_cache_path(path, &library.include_dirs)
             {
                 let id = next_id.fetch_add(1, Ordering::Relaxed);
                 if let Some(cached_track) = db.get_if_fresh(path, id) {
@@ -117,7 +119,7 @@ pub(super) fn handle_scan(
             .map(|path| {
                 let alloc = || next_id.fetch_add(1, Ordering::Relaxed);
                 let cache_this = has_lib_db
-                    && LibraryDb::should_cache_path(path, &options.library_include_dirs);
+                    && LibraryDb::should_cache_path(path, &library.include_dirs);
                 match read_tracks_with_chapters(path, &alloc, options) {
                     Ok(ts) => {
                         let covs = if cache_this
@@ -145,7 +147,7 @@ pub(super) fn handle_scan(
                     if lib_db.is_some()
                         && ts.len() == 1
                         && ts[0].subsong_index.is_none()
-                        && LibraryDb::should_cache_path(&path, &options.library_include_dirs)
+                        && LibraryDb::should_cache_path(&path, &library.include_dirs)
                     {
                         to_cache.push((ts[0].clone(), covs));
                     }
@@ -177,7 +179,7 @@ pub(super) fn handle_scan(
     }
 
     if let Some(ref db) = lib_db
-        && let Some(ref db_path) = options.library_db_path
+        && let Some(ref db_path) = library.db_path
     {
         emit(WorkerEvent::LibraryStatsUpdated {
             stats: db.stats(db_path),
@@ -192,12 +194,16 @@ pub(super) fn handle_scan(
     });
 }
 
-pub(super) fn handle_save(tracks: Vec<Track>, options: SaveOptions, emit: &impl Fn(WorkerEvent)) {
+pub(super) fn handle_save(
+    tracks: Vec<Track>,
+    options: SaveOptions,
+    library_db_path: Option<PathBuf>,
+    emit: &impl Fn(WorkerEvent),
+) {
     let total = tracks.len();
     let mut saved = 0usize;
     let mut failed = 0usize;
-    let mut lib_db = options
-        .library_db_path
+    let mut lib_db = library_db_path
         .as_deref()
         .and_then(|p| LibraryDb::open(p).ok());
 

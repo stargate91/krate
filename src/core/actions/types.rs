@@ -440,3 +440,26 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
     ]
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupedActionGroups {
+    pub folders: std::collections::BTreeMap<String, Vec<(String, ActionGroup)>>,
+    pub root_groups: Vec<ActionGroup>,
+}
+
+/// Splits action groups into `#`-delimited folders and top-level root groups for menu rendering.
+pub fn group_action_groups_by_folder(groups: &[ActionGroup]) -> GroupedActionGroups {
+    let mut grouped = GroupedActionGroups::default();
+    for grp in groups {
+        if let Some((folder, sub)) = grp.name.split_once('#') {
+            grouped
+                .folders
+                .entry(folder.trim().to_string())
+                .or_default()
+                .push((sub.trim().to_string(), grp.clone()));
+        } else {
+            grouped.root_groups.push(grp.clone());
+        }
+    }
+    grouped
+}
+

@@ -54,7 +54,7 @@ pub use krate::core::settings::{
     AppSettings, ColumnDef, ColumnId, ExternalToolDef, FieldMappingRule, Id3v2Encoding, TagConfig,
     TagFamily, TagFamilyFlags,
 };
-pub use krate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
+pub use krate::worker::{LibraryScanOptions, WorkerCommand, WorkerEvent, WorkerHandle};
 
 
 pub fn make_track(id: u64, file_name: &str, title: &str, artist: &str, album: &str) -> Track {

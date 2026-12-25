@@ -44,15 +44,16 @@ fn aggregate_field_dyn(tracks: &[&Track], field_name: &str) -> (String, bool) {
 pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
     app.editor_buffers.clear();
     app.editor_keep.clear();
-    if app.selected_ids.is_empty() {
+    if app.ws.selected_ids.is_empty() {
         app.editor_sync_needed = false;
         return;
     }
 
     let selected: Vec<&Track> = app
+        .ws
         .selected_ids
         .iter()
-        .filter_map(|id| app.track_index_by_id.get(id).map(|&i| &app.tracks[i]))
+        .filter_map(|id| app.ws.track_by_id(*id))
         .collect();
 
     for def in &app.settings.tag_panel_fields {
@@ -83,9 +84,8 @@ pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
 }
 
 pub(super) fn is_field_dirty_in_selection(app: &KrateApp, field_name: &str) -> bool {
-    app.selected_ids.iter().any(|id| {
-        app.track_index_by_id.get(id).is_some_and(|&idx| {
-            let t = &app.tracks[idx];
+    app.ws.selected_ids.iter().any(|id| {
+        app.ws.track_by_id(*id).is_some_and(|t| {
             t.current_tags.get_any(field_name) != t.original_tags.get_any(field_name)
         })
     })
@@ -113,14 +113,12 @@ pub(super) fn apply_field_to_selection(
     coalesce: bool,
 ) {
     let s = app.strings();
-    let mut ids: Vec<u64> = app.selected_ids.iter().copied().collect();
+    let mut ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
     ids.sort_unstable();
-    let before = app.capture_snapshots(&ids);
+    let before = app.ws.capture_snapshots(&ids);
     for &id in &ids {
-        if let Some(&idx) = app.track_index_by_id.get(&id) {
-            app.tracks[idx]
-                .current_tags
-                .set_any(field_name, value.to_string());
+        if let Some(tr) = app.ws.track_by_id_mut(id) {
+            tr.current_tags.set_any(field_name, value.to_string());
         }
     }
     let coalesce_tag = if coalesce {
@@ -128,7 +126,7 @@ pub(super) fn apply_field_to_selection(
     } else {
         None
     };
-    app.push_tag_history(
+    app.ws.push_tag_history(
         format!("{label} {}", s.hist_edit_suffix),
         before,
         coalesce_tag,
@@ -137,18 +135,19 @@ pub(super) fn apply_field_to_selection(
 
 pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, label: &str) {
     let s = app.strings();
-    let ids: Vec<u64> = app.selected_ids.iter().copied().collect();
-    let before = app.capture_snapshots(&ids);
+    let ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
+    let before = app.ws.capture_snapshots(&ids);
     for &id in &ids {
-        if let Some(&idx) = app.track_index_by_id.get(&id) {
-            let orig = app.tracks[idx].original_tags.get_any(field_name);
-            app.tracks[idx].current_tags.set_any(field_name, orig);
+        if let Some(tr) = app.ws.track_by_id_mut(id) {
+            let orig = tr.original_tags.get_any(field_name);
+            tr.current_tags.set_any(field_name, orig);
         }
     }
-    app.push_tag_history(format!("{label} {}", s.hist_revert_suffix), before, None);
+    app.ws
+        .push_tag_history(format!("{label} {}", s.hist_revert_suffix), before, None);
     app.editor_sync_needed = true;
-    app.view_dirty = true;
-    app.sort_needed = true;
+    app.ws.view_dirty = true;
+    app.ws.sort_needed = true;
 }
 
 pub(super) fn collect_genre_options(app: &KrateApp) -> Vec<String> {
@@ -165,7 +164,7 @@ pub(super) fn collect_genre_options(app: &KrateApp) -> Vec<String> {
 
 pub(super) fn collect_field_history_values(app: &KrateApp, field_name: &str) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
-    for tr in app.tracks.iter().take(5000) {
+    for tr in app.ws.tracks.iter().take(5000) {
         let v = tr.current_tags.get_any(field_name);
         let trimmed = v.trim();
         if !trimmed.is_empty() {

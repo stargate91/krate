@@ -2,69 +2,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use lofty::file::FileType;
+
 use crate::core::model::ChapterInfo;
-
-fn md5_hex(data: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
-        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
-        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
-        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
-        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
-    ];
-    const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_le_bytes());
-
-    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut m = [0u32; 16];
-        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
-            m[i] = u32::from_le_bytes(*word);
-        }
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..=15 => ((b & c) | ((!b) & d), i),
-                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
-                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | (!d)), (7 * i) % 16),
-            };
-            let temp = d;
-            d = c;
-            c = b;
-            let sum = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]);
-            b = b.wrapping_add(sum.rotate_left(S[i]));
-            a = temp;
-        }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
-    }
-
-    let mut out = String::with_capacity(32);
-    for w in [a0, b0, c0, d0] {
-        for byte in w.to_le_bytes() {
-            out.push_str(&format!("{byte:02x}"));
-        }
-    }
-    out
-}
 
 pub(crate) fn id3v2_header_len(bytes: &[u8]) -> usize {
     if bytes.len() >= 10 && &bytes[0..3] == b"ID3" {
@@ -79,7 +19,7 @@ pub(crate) fn id3v2_header_len(bytes: &[u8]) -> usize {
     }
 }
 
-fn ape_footer_len(bytes: &[u8], end_limit: usize) -> usize {
+pub(super) fn ape_footer_len(bytes: &[u8], end_limit: usize) -> usize {
     if end_limit < 32 {
         return 0;
     }
@@ -229,76 +169,6 @@ pub fn compute_tag_size_bytes(path: &Path) -> u64 {
     compute_tag_size_breakdown(path).total
 }
 
-fn find_riff_chunk<'a>(bytes: &'a [u8], target: &[u8; 4], is_aiff: bool) -> Option<&'a [u8]> {
-    if bytes.len() < 12 {
-        return None;
-    }
-    let mut pos = 12usize;
-    while pos + 8 <= bytes.len() {
-        let id = &bytes[pos..pos + 4];
-        let size = if is_aiff {
-            u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
-                as usize
-        } else {
-            u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
-                as usize
-        };
-        let data_start = pos + 8;
-        let data_end = data_start.saturating_add(size).min(bytes.len());
-        if id == target {
-            if is_aiff && data_start + 8 <= data_end {
-                return Some(&bytes[data_start + 8..data_end]);
-            }
-            return Some(&bytes[data_start..data_end]);
-        }
-        let padded = size + (size & 1);
-        pos = data_start.saturating_add(padded);
-    }
-    None
-}
-
-pub fn compute_file_md5(path: &Path, audio_only: bool) -> String {
-    let Ok(bytes) = fs::read(path) else {
-        return String::new();
-    };
-    if !audio_only {
-        return md5_hex(&bytes);
-    }
-    if bytes.starts_with(b"fLaC") && bytes.len() >= 42 && (bytes[4] & 0x7F) == 0 {
-        let md5_slice = &bytes[26..42];
-        if md5_slice.iter().any(|&b| b != 0) {
-            let mut hex = String::with_capacity(32);
-            for b in md5_slice {
-                hex.push_str(&format!("{b:02x}"));
-            }
-            return hex;
-        }
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
-        && let Some(payload) = find_riff_chunk(&bytes, b"data", false)
-    {
-        return md5_hex(payload);
-    }
-    if bytes.len() >= 12
-        && &bytes[0..4] == b"FORM"
-        && matches!(&bytes[8..12], b"AIFF" | b"AIFC")
-        && let Some(payload) = find_riff_chunk(&bytes, b"SSND", true)
-    {
-        return md5_hex(payload);
-    }
-
-    let start = id3v2_header_len(&bytes);
-    let mut end = bytes.len();
-    if end >= start + 128 && &bytes[end - 128..end - 125] == b"TAG" {
-        end -= 128;
-    }
-    let ape_len = ape_footer_len(&bytes, end);
-    if ape_len > 0 && end >= start + ape_len {
-        end -= ape_len;
-    }
-    md5_hex(&bytes[start..end])
-}
-
 /// Extracts Nero/MP4 `chpl` chapter entries from an MP4/M4A/M4B file if present.
 pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
     let Ok(bytes) = fs::read(path) else {
@@ -339,5 +209,74 @@ pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
         });
     }
     out
+}
+
+fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
+    let Ok(mut f) = fs::File::open(path) else {
+        return (None, None);
+    };
+    let mut buf = vec![0u8; 65536];
+    let Ok(n) = f.read(&mut buf) else {
+        return (None, None);
+    };
+    let slice = &buf[..n];
+    let pos = id3v2_header_len(slice);
+    let head = &slice[pos..slice.len().min(pos + 4096)];
+    let is_vbr = if head.windows(4).any(|w| w == b"Xing" || w == b"VBRI") {
+        Some(true)
+    } else {
+        Some(false)
+    };
+    let mut mode = None;
+    for i in 0..head.len().saturating_sub(4) {
+        if head[i] == 0xFF && (head[i + 1] & 0xE0) == 0xE0 {
+            let layer = (head[i + 1] >> 1) & 0x03;
+            let br_idx = (head[i + 2] >> 4) & 0x0F;
+            let sr_idx = (head[i + 2] >> 2) & 0x03;
+            if layer != 0 && br_idx != 0x0F && sr_idx != 0x03 {
+                let ch_mode = (head[i + 3] >> 6) & 0x03;
+                mode = Some(
+                    match ch_mode {
+                        0 => "Stereo",
+                        1 => "Joint Stereo",
+                        2 => "Dual Channel",
+                        _ => "Mono",
+                    }
+                    .to_string(),
+                );
+                break;
+            }
+        }
+    }
+    (is_vbr, mode)
+}
+
+pub(super) fn detect_vbr(path: &Path, file_type: FileType) -> Option<bool> {
+    match file_type {
+        FileType::Flac | FileType::WavPack | FileType::Ape | FileType::Vorbis | FileType::Opus => {
+            Some(true)
+        }
+        FileType::Wav | FileType::Aiff | FileType::Dsf | FileType::Dff => Some(false),
+        FileType::Mpeg => detect_mpeg_vbr_and_mode(path).0,
+        _ => None,
+    }
+}
+
+pub(super) fn detect_channel_mode(
+    path: &Path,
+    file_type: FileType,
+    channels: Option<u8>,
+) -> Option<String> {
+    if file_type == FileType::Mpeg
+        && let (_, Some(mode)) = detect_mpeg_vbr_and_mode(path)
+    {
+        return Some(mode);
+    }
+    match channels {
+        Some(1) => Some("Mono".to_string()),
+        Some(2) => Some("Stereo".to_string()),
+        Some(n) if n > 2 => Some("Multichannel".to_string()),
+        _ => None,
+    }
 }
 

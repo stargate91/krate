@@ -4,19 +4,9 @@ use std::path::{Path, PathBuf};
 use regex::RegexBuilder;
 use serde_json::Value;
 
+use super::compiler::{compile_src_commands, tokenize_cmd_args};
 use crate::core::online_http::encode_query_component;
-
-pub fn apply_src_settings_placeholders(
-    raw: &str,
-    settings: &HashMap<String, String>,
-) -> String {
-    let mut out = raw.to_string();
-    for (k, v) in settings {
-        out = out.replace(&format!("#{k}#"), v);
-        out = out.replace(&format!("%{k}%"), v);
-    }
-    out
-}
+use crate::core::text_util::{decode_html_entities, url_decode_str};
 
 pub fn execute_src_script(script: &str, input: &str) -> HashMap<String, String> {
     execute_src_script_with_debug(script, input, None)
@@ -28,47 +18,6 @@ pub fn execute_src_script_with_debug(
     debug_dir: Option<&Path>,
 ) -> HashMap<String, String> {
     execute_src_script_with_options(script, input, debug_dir, &HashMap::new())
-}
-
-fn tokenize_cmd_args(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut chars = line.chars().peekable();
-    while let Some(&ch) = chars.peek() {
-        if ch.is_whitespace() {
-            chars.next();
-            continue;
-        }
-        if ch == '"' {
-            chars.next();
-            let mut s = String::new();
-            while let Some(c) = chars.next() {
-                if c == '\\'
-                    && let Some(&next) = chars.peek()
-                    && (next == '"' || next == '\\')
-                {
-                    s.push(next);
-                    chars.next();
-                    continue;
-                }
-                if c == '"' {
-                    break;
-                }
-                s.push(c);
-            }
-            out.push(s);
-        } else {
-            let mut s = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() {
-                    break;
-                }
-                s.push(c);
-                chars.next();
-            }
-            out.push(s);
-        }
-    }
-    out
 }
 
 #[derive(Debug, Clone)]
@@ -92,116 +41,50 @@ fn json_val_to_string(v: &Value) -> String {
     }
 }
 
-fn decode_html_entities(s: &str) -> String {
-    let mut out = s
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ");
-    if let Ok(re_dec) = RegexBuilder::new(r"&#(\d+);").build() {
-        out = re_dec
-            .replace_all(&out, |caps: &regex::Captures| {
-                caps[1]
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| caps[0].to_string())
-            })
-            .into_owned();
-    }
-    if let Ok(re_hex) = RegexBuilder::new(r"&#[xX]([0-9a-fA-F]+);").build() {
-        out = re_hex
-            .replace_all(&out, |caps: &regex::Captures| {
-                u32::from_str_radix(&caps[1], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| caps[0].to_string())
-            })
-            .into_owned();
-    }
-    out
+struct DebugSink<'a> {
+    dir: Option<&'a Path>,
+    log_path: Option<PathBuf>,
 }
 
-fn url_decode_str(s: &str) -> String {
-    let mut bytes = Vec::with_capacity(s.len());
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'+' {
-            bytes.push(b' ');
-            i += 1;
-        } else if raw[i] == b'%'
-            && i + 2 < raw.len()
-            && let Ok(h1) = std::str::from_utf8(&raw[i + 1..i + 3])
-            && let Ok(b) = u8::from_str_radix(h1, 16)
-        {
-            bytes.push(b);
-            i += 3;
+impl<'a> DebugSink<'a> {
+    fn new(dir: Option<&'a Path>) -> Self {
+        Self { dir, log_path: None }
+    }
+
+    fn set_enabled(&mut self, enable: bool, filename: &str) {
+        if enable && let Some(dir) = self.dir {
+            let fname = Path::new(if filename.is_empty() { "debug.out" } else { filename })
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("debug.out");
+            let _ = std::fs::create_dir_all(dir);
+            self.log_path = Some(dir.join(fname));
         } else {
-            bytes.push(raw[i]);
-            i += 1;
+            self.log_path = None;
         }
     }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
 
-struct JumpTable {
-    if_to_else: HashMap<usize, usize>,
-    if_to_end: HashMap<usize, usize>,
-    else_to_end: HashMap<usize, usize>,
-    while_to_do: HashMap<usize, usize>,
-}
-
-impl JumpTable {
-    fn build(cmds: &[String]) -> Self {
-        let mut if_to_else = HashMap::new();
-        let mut if_to_end = HashMap::new();
-        let mut else_to_end = HashMap::new();
-        let mut do_stack: Vec<usize> = Vec::new();
-        let mut if_stack: Vec<(usize, Option<usize>)> = Vec::new();
-        let mut while_to_do = HashMap::new();
-
-        for (idx, c) in cmds.iter().enumerate() {
-            let low = c.to_ascii_lowercase();
-            let head = low.split_whitespace().next().unwrap_or("");
-            match head {
-                "if" | "ifnot" | "ifgreater" | "ifless" | "ifequal" | "iflonger" => {
-                    if_stack.push((idx, None));
-                }
-                "else" => {
-                    if let Some(top) = if_stack.last_mut() {
-                        top.1 = Some(idx);
-                        if_to_else.insert(top.0, idx);
-                    }
-                }
-                "endif" => {
-                    if let Some((start, else_idx)) = if_stack.pop() {
-                        if_to_end.insert(start, idx);
-                        if let Some(e) = else_idx {
-                            else_to_end.insert(e, idx);
-                        }
-                    }
-                }
-                "do" => do_stack.push(idx),
-                "while" => {
-                    if let Some(d) = do_stack.pop() {
-                        while_to_do.insert(idx, d);
-                    }
-                }
-                _ => {}
-            }
+    fn write_input(&self, filename: &str, input: &str) {
+        if let Some(dir) = self.dir {
+            let fname = Path::new(if filename.is_empty() {
+                "debug-input.out"
+            } else {
+                filename
+            })
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("debug-input.out");
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(fname), input);
         }
+    }
 
-        Self {
-            if_to_else,
-            if_to_end,
-            else_to_end,
-            while_to_do,
+    fn log_step(&self, pc: usize, cur_line: usize, cur_col: usize, cmd: &str) {
+        if let Some(ref log_p) = self.log_path {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_p) {
+                let _ = writeln!(f, "[{pc}] L{}:C{} {cmd}", cur_line + 1, cur_col);
+            }
         }
     }
 }
@@ -215,7 +98,6 @@ struct SrcVm {
     json_mode: bool,
     json_root: Option<Value>,
     json_stack: Vec<JsonScope>,
-    debug_log_path: Option<PathBuf>,
 }
 
 impl SrcVm {
@@ -229,7 +111,6 @@ impl SrcVm {
             json_mode: false,
             json_root: serde_json::from_str(input).ok(),
             json_stack: Vec::new(),
-            debug_log_path: None,
         }
     }
 
@@ -296,15 +177,9 @@ pub fn execute_src_script_with_options(
     debug_dir: Option<&Path>,
     settings_overrides: &HashMap<String, String>,
 ) -> HashMap<String, String> {
-    let expanded_script = apply_src_settings_placeholders(script, settings_overrides);
-    let cmds: Vec<String> = expanded_script
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect();
-
-    let jumps = JumpTable::build(&cmds);
+    let (cmds, jumps) = compile_src_commands(script, settings_overrides);
     let mut vm = SrcVm::new(input);
+    let mut debug = DebugSink::new(debug_dir);
     let mut pc = 0usize;
     let mut steps = 0usize;
     const MAX_STEPS: usize = 50_000;
@@ -322,38 +197,11 @@ pub fn execute_src_script_with_options(
         let arg2 = parts.get(2).map(String::as_str).unwrap_or("");
         let arg3 = parts.get(3).map(String::as_str).unwrap_or("");
 
-        if let Some(ref log_p) = vm.debug_log_path {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_p) {
-                let _ = writeln!(f, "[{pc}] L{}:C{} {}", vm.cur_line + 1, vm.cur_col, cmds[pc]);
-            }
-        }
+        debug.log_step(pc, vm.cur_line, vm.cur_col, &cmds[pc]);
 
         match op.as_str() {
-            "debug" => {
-                if arg1.eq_ignore_ascii_case("on")
-                    && let Some(dir) = debug_dir
-                {
-                    let fname = Path::new(if arg2.is_empty() { "debug.out" } else { arg2 })
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("debug.out");
-                    let _ = std::fs::create_dir_all(dir);
-                    vm.debug_log_path = Some(dir.join(fname));
-                } else {
-                    vm.debug_log_path = None;
-                }
-            }
-            "debugwriteinput" => {
-                if let Some(dir) = debug_dir {
-                    let fname = Path::new(if arg1.is_empty() { "debug-input.out" } else { arg1 })
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("debug-input.out");
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(dir.join(fname), input);
-                }
-            }
+            "debug" => debug.set_enabled(arg1.eq_ignore_ascii_case("on"), arg2),
+            "debugwriteinput" => debug.write_input(arg1, input),
             "outputto" => {
                 if !arg1.is_empty() {
                     vm.current_output = arg1.to_ascii_uppercase();

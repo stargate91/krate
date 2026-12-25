@@ -77,7 +77,7 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            let targets = app.target_tracks_for_tool();
+            let targets = app.ws.target_tracks_for_tool();
             let previews = preview_track_numbering(&targets, &app.dialogs.numbering);
             ui.label(format!("Live preview ({} tracks):", previews.len()));
 
@@ -152,16 +152,18 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
 
     if should_apply {
         let target_ids: Vec<u64> = app
+            .ws
             .target_tracks_for_tool()
             .iter()
             .map(|t| t.id)
             .collect();
-        let before = app.capture_snapshots(&target_ids);
+        let before = app.ws.capture_snapshots(&target_ids);
         let mut id_to_pos: HashMap<u64, usize> = HashMap::new();
         for (pos, id) in target_ids.iter().enumerate() {
             id_to_pos.insert(*id, pos);
         }
         let mut refs: Vec<(usize, &mut crate::core::model::Track)> = app
+            .ws
             .tracks
             .iter_mut()
             .filter_map(|t| id_to_pos.get(&t.id).map(|&pos| (pos, t)))
@@ -172,10 +174,10 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
         let count = ordered.len();
         apply_track_numbering(&mut ordered, &app.dialogs.numbering);
         app.settings.numbering_options = app.dialogs.numbering.clone();
-        app.push_tag_history(s.hist_numbering, before, None);
+        app.ws.push_tag_history(s.hist_numbering, before, None);
         app.editor_sync_needed = true;
-        app.view_dirty = true;
-        app.sort_needed = true;
+        app.ws.view_dirty = true;
+        app.ws.sort_needed = true;
         app.status_message = format!("Numbered {count} track(s) (Ctrl+S to save).");
         app.maybe_auto_save();
         app.dialogs.active = ActiveDialog::None;

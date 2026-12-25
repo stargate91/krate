@@ -4,8 +4,8 @@ mod state;
 use eframe::egui;
 
 use crate::core::i18n::Strings;
-use crate::core::io::common_extended_field_suggestions;
 use crate::core::model::FieldKey;
+use crate::ui::dialogs::common_extended_field_suggestions;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 

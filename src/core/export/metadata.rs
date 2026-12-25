@@ -1,6 +1,9 @@
 use serde::Serialize;
 
-use super::script::{ExportRenderContext, eval_export_for_track, render_export_script};
+use super::script::{
+    ExportEncoding, ExportOutput, ExportRenderContext, eval_export_for_track,
+    render_export_script_with_context,
+};
 use crate::core::model::Track;
 use crate::core::pattern::{EvalState, format_track_template};
 
@@ -71,6 +74,50 @@ struct JsonExportRow<'a> {
     bitrate_kbps: Option<u32>,
     format: &'a str,
     tags: &'a str,
+}
+
+pub fn render_metadata_export_output(
+    tracks: &[&Track],
+    format: ExportFormat,
+    custom_header: &str,
+    custom_row_template: &str,
+    custom_footer: &str,
+    ectx: &ExportRenderContext<'_>,
+) -> ExportOutput {
+    if format == ExportFormat::CustomTemplate
+        && (custom_row_template.to_ascii_lowercase().contains("$loop(")
+            || custom_row_template.to_ascii_lowercase().contains("$filename(")
+            || custom_header.to_ascii_lowercase().contains("$loop("))
+    {
+        let mut script = String::new();
+        if !custom_header.is_empty() {
+            script.push_str(custom_header);
+            if !custom_header.ends_with('\n') {
+                script.push('\n');
+            }
+        }
+        script.push_str(custom_row_template);
+        if !custom_footer.is_empty() {
+            if !script.ends_with('\n') {
+                script.push('\n');
+            }
+            script.push_str(custom_footer);
+        }
+        return render_export_script_with_context(tracks, &script, ectx);
+    }
+
+    ExportOutput {
+        content: render_metadata_export_with_context(
+            tracks,
+            format,
+            custom_header,
+            custom_row_template,
+            custom_footer,
+            ectx,
+        ),
+        suggested_filename: None,
+        encoding: ExportEncoding::Utf8,
+    }
 }
 
 pub fn render_metadata_export(
@@ -232,7 +279,7 @@ pub fn render_metadata_export_with_context(
                     }
                     script.push_str(custom_footer);
                 }
-                return render_export_script(tracks, &script).content;
+                return render_export_script_with_context(tracks, &script, ectx).content;
             }
             let total_secs: u64 = tracks.iter().map(|t| t.properties.duration_secs).sum();
             let total_bytes: u64 = tracks.iter().map(|t| t.file_size_bytes).sum();

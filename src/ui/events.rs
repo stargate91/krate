@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use eframe::egui;
 
-use crate::core::filter::CompiledFilter;
 use crate::core::model::{CoverEdit, HistoryEntry, HistoryPayload};
 use crate::ui::KrateApp;
 use crate::worker::WorkerEvent;
@@ -14,16 +13,10 @@ impl KrateApp {
             match ev {
                 WorkerEvent::ScanStarted { total_files, append } => {
                     if !append {
-                        self.tracks.clear();
-                        self.track_index_by_id.clear();
-                        self.visible_indices.clear();
-                        self.selected_ids.clear();
-                        self.selection_anchor_vis_idx = None;
+                        self.ws.clear_for_scan();
                         self.loaded_covers.clear();
                         self.pending_cover_loads.clear();
                         self.cover_texture = None;
-                        self.history.clear();
-                        self.removed_undo_stack.clear();
                         self.inline_edit = None;
                         self.scan_error_log.clear();
                         self.editor_sync_needed = true;
@@ -40,21 +33,11 @@ impl KrateApp {
                     total,
                     errors,
                 } => {
-                    let start_idx = self.tracks.len();
-                    let compiled = if self.settings.show_filter_bar {
-                        CompiledFilter::parse(&self.filter_query)
-                    } else {
-                        CompiledFilter::parse("")
-                    };
-                    let only_dirty = self.settings.show_only_dirty;
-                    for (offset, t) in tracks.into_iter().enumerate() {
-                        let global_idx = start_idx + offset;
-                        self.track_index_by_id.insert(t.id, global_idx);
-                        if compiled.matches(&t, only_dirty) {
-                            self.visible_indices.push(global_idx);
-                        }
-                        self.tracks.push(t);
-                    }
+                    self.ws.append_scanned_batch(
+                        tracks,
+                        self.settings.show_filter_bar,
+                        self.settings.show_only_dirty,
+                    );
                     self.worker_status.scan_done = scanned;
                     self.worker_status.scan_total = total;
                     self.worker_status.scan_errors += errors.len();
@@ -66,8 +49,8 @@ impl KrateApp {
                     cancelled,
                 } => {
                     self.worker_status.scanning = false;
-                    self.view_dirty = true;
-                    self.sort_needed = true;
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                     self.status_message = if cancelled {
                         format!(
                             "{} ({total} {}).",
@@ -77,7 +60,7 @@ impl KrateApp {
                         format!(
                             "{}: {} {}, {} {}.",
                             s.scan_done_errors_prefix,
-                            self.tracks.len(),
+                            self.ws.tracks.len(),
                             s.status_tracks.to_lowercase(),
                             errors,
                             s.status_errors.to_lowercase()
@@ -86,7 +69,7 @@ impl KrateApp {
                         format!(
                             "{}: {} {}.",
                             s.scan_done_prefix,
-                            self.tracks.len(),
+                            self.ws.tracks.len(),
                             s.status_tracks.to_lowercase()
                         )
                     };
@@ -96,22 +79,22 @@ impl KrateApp {
                     self.worker_status.save_total = total;
                 }
                 WorkerEvent::TrackSaved { track_id } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].mark_saved();
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.mark_saved();
                         self.loaded_covers.remove(&track_id);
                     }
                     self.editor_sync_needed = true;
-                    self.view_dirty = true;
+                    self.ws.view_dirty = true;
                 }
                 WorkerEvent::TrackSaveError { track_id, error } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].last_error = Some(error);
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.last_error = Some(error);
                     }
                 }
                 WorkerEvent::SaveFinished { saved, failed } => {
                     self.worker_status.saving = false;
                     self.editor_sync_needed = true;
-                    self.view_dirty = true;
+                    self.ws.view_dirty = true;
                     self.status_message = if failed == 0 {
                         format!("{saved} {}", s.save_done_ok_suffix)
                     } else {
@@ -130,16 +113,16 @@ impl KrateApp {
                     old_path: _,
                     new_path,
                 } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].update_path(new_path);
-                        self.tracks[idx].last_error = None;
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.update_path(new_path);
+                        tr.last_error = None;
                     }
-                    self.view_dirty = true;
-                    self.sort_needed = true;
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                 }
                 WorkerEvent::TrackRenameError { track_id, error } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].last_error = Some(error);
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.last_error = Some(error);
                     }
                 }
                 WorkerEvent::RenameFinished {
@@ -151,14 +134,14 @@ impl KrateApp {
                 } => {
                     self.worker_status.renaming = false;
                     if record_history && !moves.is_empty() {
-                        self.history.push(HistoryEntry {
+                        self.ws.history.push(HistoryEntry {
                             label,
                             payload: HistoryPayload::Rename { moves },
                             coalesce_tag: None,
                         });
                     }
-                    self.view_dirty = true;
-                    self.sort_needed = true;
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                     self.status_message = if failed == 0 {
                         format!("{renamed} {}", s.rename_done_ok_suffix)
                     } else {
@@ -167,7 +150,7 @@ impl KrateApp {
                 }
                 WorkerEvent::DirectoryRenamed { old_dir, new_dir } => {
                     let mut moves = Vec::new();
-                    for tr in &mut self.tracks {
+                    for tr in &mut self.ws.tracks {
                         if let Ok(rel) = tr.path.strip_prefix(&old_dir) {
                             let old_p = tr.path.clone();
                             let new_p = new_dir.join(rel);
@@ -176,15 +159,15 @@ impl KrateApp {
                         }
                     }
                     if !moves.is_empty() {
-                        self.history.push(HistoryEntry {
+                        self.ws.history.push(HistoryEntry {
                             label: "Format _DIRECTORY".to_string(),
                             payload: HistoryPayload::Rename { moves },
                             coalesce_tag: None,
                         });
                     }
                     self.editor_sync_needed = true;
-                    self.view_dirty = true;
-                    self.sort_needed = true;
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                 }
                 WorkerEvent::DirectoryRenameFinished { renamed, failed } => {
                     self.worker_status.renaming = false;
@@ -202,12 +185,12 @@ impl KrateApp {
                     self.cover_texture = None;
                 }
                 WorkerEvent::CoverBatchTrackUpdated { track_id, covers } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].cover_edit = CoverEdit::Modified(covers);
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.cover_edit = CoverEdit::Modified(covers);
                     }
                     self.cover_texture = None;
                     self.editor_sync_needed = true;
-                    self.view_dirty = true;
+                    self.ws.view_dirty = true;
                 }
                 WorkerEvent::CoverBatchFinished {
                     processed,
@@ -215,7 +198,7 @@ impl KrateApp {
                     summary,
                 } => {
                     if let Some((label, before)) = self.pending_cover_history.take() {
-                        self.push_tag_history(label, before, None);
+                        self.ws.push_tag_history(label, before, None);
                     }
                     self.status_message = if failed == 0 {
                         format!("{summary}: {processed} track(s).")
@@ -227,18 +210,18 @@ impl KrateApp {
                     track_id,
                     tag_summary,
                 } => {
-                    if let Some(&idx) = self.track_index_by_id.get(&track_id) {
-                        self.tracks[idx].original_tags.clear_all();
-                        self.tracks[idx].current_tags.clear_all();
-                        self.tracks[idx].original_cover_count = 0;
-                        self.tracks[idx].cover_edit = CoverEdit::Unchanged { cover_count: 0 };
-                        self.tracks[idx].tag_summary = tag_summary;
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                        tr.original_tags.clear_all();
+                        tr.current_tags.clear_all();
+                        tr.original_cover_count = 0;
+                        tr.cover_edit = CoverEdit::Unchanged { cover_count: 0 };
+                        tr.tag_summary = tag_summary;
                         self.loaded_covers.remove(&track_id);
                     }
                     self.cover_texture = None;
                     self.editor_sync_needed = true;
-                    self.view_dirty = true;
-                    self.sort_needed = true;
+                    self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                 }
                 WorkerEvent::StripFinished { stripped, failed } => {
                     self.status_message = if failed == 0 {
@@ -262,20 +245,13 @@ impl KrateApp {
                 } => {
                     let del_set: HashSet<u64> = deleted_ids.iter().copied().collect();
                     if !del_set.is_empty() {
-                        self.tracks.retain(|t| !del_set.contains(&t.id));
-                        self.track_index_by_id.clear();
-                        for (i, t) in self.tracks.iter().enumerate() {
-                            self.track_index_by_id.insert(t.id, i);
-                        }
-                        self.selected_ids.retain(|id| !del_set.contains(id));
+                        self.ws.retain_tracks(&del_set);
                         for id in &del_set {
                             self.loaded_covers.remove(id);
                             self.pending_cover_loads.remove(id);
                         }
                         self.cover_texture = None;
                         self.editor_sync_needed = true;
-                        self.view_dirty = true;
-                        self.sort_needed = true;
                     }
                     self.status_message = if failed == 0 {
                         format!("Deleted {} file(s) from disk.", deleted_ids.len())

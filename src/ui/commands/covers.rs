@@ -5,12 +5,12 @@ use crate::core::cover_ops::{
     copy_cover_to_clipboard, load_cover_from_image_file_typed, paste_cover_from_clipboard,
 };
 use crate::core::model::{CoverArt, CoverEdit, CoverKind, MultiCoverSummary, Track};
-use crate::ui::KrateApp;
+use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
 impl KrateApp {
     pub fn replace_selected_cover_from_dialog(&mut self, append: bool) {
-        if self.selected_ids.is_empty() {
+        if self.ws.selected_ids.is_empty() {
             return;
         }
         if let Some(img_path) = rfd::FileDialog::new()
@@ -58,28 +58,28 @@ impl KrateApp {
     }
 
     pub fn apply_cover_list_to_selected(&mut self, covers: Vec<CoverArt>, label: &str) {
-        let ids: Vec<u64> = self.selected_ids.iter().copied().collect();
+        let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
         if ids.is_empty() {
             return;
         }
-        let before = self.capture_snapshots(&ids);
+        let before = self.ws.capture_snapshots(&ids);
         for &id in &ids {
-            if let Some(&idx) = self.track_index_by_id.get(&id) {
-                self.tracks[idx].cover_edit = CoverEdit::Modified(covers.clone());
+            if let Some(tr) = self.ws.track_by_id_mut(id) {
+                tr.cover_edit = CoverEdit::Modified(covers.clone());
             }
         }
-        self.push_tag_history(label, before, None);
+        self.ws.push_tag_history(label, before, None);
         self.selected_cover_idx = 0;
         self.cover_texture = None;
         self.editor_sync_needed = true;
-        self.view_dirty = true;
+        self.ws.view_dirty = true;
     }
 
     fn needs_disk_cover_read(&self, ids: &[u64]) -> bool {
         ids.iter().any(|id| {
-            self.track_index_by_id.get(id).is_some_and(|&idx| {
+            self.ws.track_by_id(*id).is_some_and(|tr| {
                 matches!(
-                    self.tracks[idx].cover_edit,
+                    tr.cover_edit,
                     CoverEdit::Unchanged { cover_count } if cover_count > 0
                 ) && !self.loaded_covers.contains_key(id)
             })
@@ -93,15 +93,15 @@ impl KrateApp {
         step_back_idx: bool,
         clear_tex: bool,
     ) {
-        let ids: Vec<u64> = self.selected_ids.iter().copied().collect();
+        let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
         if ids.is_empty() {
             return;
         }
-        let before = self.capture_snapshots(&ids);
+        let before = self.ws.capture_snapshots(&ids);
         if self.needs_disk_cover_read(&ids) {
             let tracks: Vec<Track> = ids
                 .iter()
-                .filter_map(|id| self.track_index_by_id.get(id).map(|&idx| self.tracks[idx].clone()))
+                .filter_map(|id| self.ws.track_by_id(*id).cloned())
                 .collect();
             self.pending_cover_history = Some((history_label.to_string(), before));
             if step_back_idx {
@@ -118,12 +118,12 @@ impl KrateApp {
                 continue;
             };
             if apply_cover_modify_to_list(&mut current, &op)
-                && let Some(&idx) = self.track_index_by_id.get(&id)
+                && let Some(tr) = self.ws.track_by_id_mut(id)
             {
-                self.tracks[idx].cover_edit = CoverEdit::Modified(current);
+                tr.cover_edit = CoverEdit::Modified(current);
             }
         }
-        self.push_tag_history(history_label, before, None);
+        self.ws.push_tag_history(history_label, before, None);
         if step_back_idx {
             self.selected_cover_idx = self.selected_cover_idx.saturating_sub(1);
         }
@@ -131,7 +131,7 @@ impl KrateApp {
             self.cover_texture = None;
         }
         self.editor_sync_needed = true;
-        self.view_dirty = true;
+        self.ws.view_dirty = true;
     }
 
     pub fn append_cover_to_selected(&mut self, art: CoverArt) {
@@ -157,7 +157,7 @@ impl KrateApp {
 
     pub fn copy_selected_cover(&mut self) {
         let s = self.strings();
-        let Some(first_id) = self.selected_ids.iter().next().copied() else {
+        let Some(first_id) = self.ws.selected_ids.iter().next().copied() else {
             return;
         };
         let covers = self.track_effective_covers(first_id).unwrap_or_default();
@@ -179,7 +179,7 @@ impl KrateApp {
     }
 
     pub fn paste_cover_to_selected(&mut self, append: bool) {
-        if self.selected_ids.is_empty() {
+        if self.ws.selected_ids.is_empty() {
             return;
         }
         match paste_cover_from_clipboard(CoverKind::Front) {
@@ -198,8 +198,7 @@ impl KrateApp {
     }
 
     pub fn track_effective_covers(&self, track_id: u64) -> Option<Vec<CoverArt>> {
-        let &idx = self.track_index_by_id.get(&track_id)?;
-        let track = &self.tracks[idx];
+        let track = self.ws.track_by_id(track_id)?;
         match &track.cover_edit {
             CoverEdit::Modified(list) => Some(list.clone()),
             CoverEdit::Unchanged { cover_count: 0 } => Some(Vec::new()),
@@ -207,9 +206,56 @@ impl KrateApp {
         }
     }
 
+    pub(in crate::ui) fn resolve_track_covers_with_disk_fallback(&self, track_id: u64) -> Vec<CoverArt> {
+        self.track_effective_covers(track_id).unwrap_or_else(|| {
+            self.ws
+                .track_by_id(track_id)
+                .and_then(|tr| crate::core::io::read_covers_from_disk(&tr.path).ok())
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn open_manage_covers_dialog(&mut self) {
+        let Some(&first_id) = self.ws.selected_ids.iter().next() else {
+            return;
+        };
+        let list = self.resolve_track_covers_with_disk_fallback(first_id);
+        self.dialogs.covers.list = list;
+        self.dialogs.covers.textures.clear();
+        self.dialogs.active = ActiveDialog::ManageCovers;
+    }
+
+    pub(in crate::ui) fn apply_managed_covers(&mut self, covers: Vec<CoverArt>, merge_mode: bool) {
+        let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
+        let before = self.ws.capture_snapshots(&ids);
+        for &id in &ids {
+            let existing = if merge_mode {
+                self.resolve_track_covers_with_disk_fallback(id)
+            } else {
+                Vec::new()
+            };
+            if let Some(tr) = self.ws.track_by_id_mut(id) {
+                let mut combined = existing;
+                for c in &covers {
+                    if !combined.iter().any(|e| e.data == c.data && e.pic_type == c.pic_type) {
+                        combined.push(c.clone());
+                    }
+                }
+                tr.cover_edit = CoverEdit::Modified(combined);
+            }
+        }
+        self.ws.push_tag_history("Manage covers", before, None);
+        self.selected_cover_idx = 0;
+        self.cover_texture = None;
+        self.dialogs.covers.textures.clear();
+        self.editor_sync_needed = true;
+        self.ws.view_dirty = true;
+        self.maybe_auto_save();
+    }
+
     pub fn export_selected_cover(&mut self) {
         let s = self.strings();
-        let Some(first_id) = self.selected_ids.iter().next().copied() else {
+        let Some(first_id) = self.ws.selected_ids.iter().next().copied() else {
             return;
         };
         let covers = self.track_effective_covers(first_id).unwrap_or_default();
@@ -244,11 +290,10 @@ impl KrateApp {
 
     pub fn ensure_selected_covers_loaded(&mut self) {
         let mut queued = 0usize;
-        for &id in self.selected_ids.iter().take(32) {
-            let Some(&idx) = self.track_index_by_id.get(&id) else {
+        for &id in self.ws.selected_ids.iter().take(32) {
+            let Some(track) = self.ws.track_by_id(id) else {
                 continue;
             };
-            let track = &self.tracks[idx];
             if let CoverEdit::Unchanged { cover_count } = track.cover_edit
                 && cover_count > 0
                 && !self.loaded_covers.contains_key(&id)
@@ -268,7 +313,7 @@ impl KrateApp {
     }
 
     pub fn summarize_selected_cover(&self) -> MultiCoverSummary {
-        if self.selected_ids.is_empty() {
+        if self.ws.selected_ids.is_empty() {
             return MultiCoverSummary::Empty;
         }
         let mut has_any = false;
@@ -276,11 +321,10 @@ impl KrateApp {
         let mut sample_arts: Option<Vec<CoverArt>> = None;
         let mut has_unloaded_disk_cover = false;
 
-        for &id in &self.selected_ids {
-            let Some(&idx) = self.track_index_by_id.get(&id) else {
+        for &id in &self.ws.selected_ids {
+            let Some(track) = self.ws.track_by_id(id) else {
                 continue;
             };
-            let track = &self.tracks[idx];
             match &track.cover_edit {
                 CoverEdit::Modified(list) if list.is_empty() => {
                     has_none = true;

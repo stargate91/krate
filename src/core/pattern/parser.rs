@@ -1,10 +1,8 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regex::Regex;
 
-use super::eval::{TemplateContext, eval_template_ctx};
-use super::rename::{RenamePreview, sanitize_segment_with_rules};
 use crate::core::model::{FieldKey, Track};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -442,145 +440,6 @@ pub fn decode_text_bytes_lossy(bytes: &[u8]) -> String {
         return utf8.to_string();
     }
     encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()
-}
-
-/// Filename -> Filename preview (no tag modification, purely pattern-rearranged rename).
-pub fn preview_filename_to_filename(
-    tracks: &[&Track],
-    from_pattern: &str,
-    to_pattern: &str,
-) -> Result<Vec<RenamePreview>, String> {
-    preview_filename_to_filename_with_rules(tracks, from_pattern, to_pattern, &[])
-}
-
-/// Filename -> Filename preview with custom illegal-char rules and parent folder pattern support.
-pub fn preview_filename_to_filename_with_rules(
-    tracks: &[&Track],
-    from_pattern: &str,
-    to_pattern: &str,
-    char_rules: &[(String, String)],
-) -> Result<Vec<RenamePreview>, String> {
-    let parser = GenericPatternParser::compile_path(from_pattern)?;
-    let mut target_counts: HashMap<PathBuf, usize> = HashMap::new();
-    let mut resolved: Vec<(usize, Option<PathBuf>, RenamePreview)> = Vec::with_capacity(tracks.len());
-
-    for (idx, track) in tracks.iter().enumerate() {
-        if let Some((_, pairs)) = parser.parse_path(&track.path, &track.file_name) {
-            let mut temp_tags = track.current_tags.clone();
-            // Reset positional slots %1..%9 so stale extra tags don't leak into Filename -> Filename
-            for d in '1'..='9' {
-                let mut b = [0u8; 1];
-                temp_tags.extra.remove(d.encode_utf8(&mut b));
-            }
-            for (k, v) in pairs {
-                temp_tags.set_any(&k, v);
-            }
-            let ctx = TemplateContext {
-                tags: &temp_tags,
-                track: Some(track),
-                counter: idx + 1,
-                total_files: tracks.len().max(1),
-                total_duration_secs: track.properties.duration_secs,
-                total_size_bytes: track.file_size_bytes,
-                pad_track: false,
-                working_dir: None,
-                export_target_dir: None,
-                column_headers: None,
-                column_values: None,
-            };
-            let segments: Vec<&str> = to_pattern.trim().split(['/', '\\']).collect();
-            let mut cleaned_parts = Vec::with_capacity(segments.len());
-            let mut seg_err = None;
-            for seg in segments {
-                let raw = eval_template_ctx(ctx, seg);
-                let cleaned = sanitize_segment_with_rules(&raw, char_rules);
-                if cleaned.is_empty() {
-                    seg_err = Some("Pattern produced an empty filename segment.".to_string());
-                    break;
-                }
-                cleaned_parts.push(cleaned);
-            }
-            if let Some(err) = seg_err {
-                resolved.push((
-                    idx,
-                    None,
-                    RenamePreview {
-                        track_id: track.id,
-                        old_name: track.file_name.clone(),
-                        new_name: track.file_name.clone(),
-                        changed: false,
-                        error: Some(err),
-                    },
-                ));
-                continue;
-            }
-            let mut new_name = cleaned_parts.join(std::path::MAIN_SEPARATOR_STR);
-            if let Some(ext) = track.path.extension().and_then(|e| e.to_str())
-                && !ext.is_empty()
-            {
-                new_name.push('.');
-                new_name.push_str(ext);
-            }
-            let changed = new_name != track.file_name;
-            let tp = track.path.parent().map(|p| p.join(&new_name));
-            if let Some(p) = &tp {
-                let key = if cfg!(windows) {
-                    PathBuf::from(p.to_string_lossy().to_lowercase())
-                } else {
-                    p.clone()
-                };
-                *target_counts.entry(key).or_insert(0) += 1;
-            }
-            resolved.push((
-                idx,
-                tp,
-                RenamePreview {
-                    track_id: track.id,
-                    old_name: track.file_name.clone(),
-                    new_name,
-                    changed,
-                    error: None,
-                },
-            ));
-        } else {
-            resolved.push((
-                idx,
-                None,
-                RenamePreview {
-                    track_id: track.id,
-                    old_name: track.file_name.clone(),
-                    new_name: track.file_name.clone(),
-                    changed: false,
-                    error: Some("Source pattern did not match filename.".to_string()),
-                },
-            ));
-        }
-    }
-
-    Ok(resolved
-        .into_iter()
-        .map(|(idx, tp, mut prev)| {
-            if prev.error.is_none()
-                && let Some(p) = tp
-            {
-                let key = if cfg!(windows) {
-                    PathBuf::from(p.to_string_lossy().to_lowercase())
-                } else {
-                    p.clone()
-                };
-                let case_only = tracks[idx]
-                    .path
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&p.to_string_lossy());
-                if target_counts.get(&key).copied().unwrap_or(0) > 1 {
-                    prev.error = Some("Collision: multiple files map to the same path.".to_string());
-                } else if prev.changed && p != tracks[idx].path && !case_only && p.exists() {
-                    prev.error = Some("Collision: target file already exists on disk.".to_string());
-                }
-            }
-            prev
-        })
-        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,21 +1,31 @@
+mod ape;
+pub mod ape_ext;
+pub mod asf;
+mod chapters;
 mod covers;
+mod formats;
+mod generic;
+mod hash;
+mod id3v1;
 mod id3v2;
 mod inspect;
 mod mapping;
+pub mod matroska;
+mod mp4;
 mod read;
+mod vorbis;
 mod write;
 
+pub use chapters::read_tracks_with_chapters;
 pub use covers::{read_cover_from_disk, read_covers_from_disk};
+pub use formats::is_supported_audio;
+pub use hash::compute_file_md5;
+pub(crate) use id3v1::{build_id3v1_slice, read_id3v1_slice};
+pub use id3v1::{ID3V1_GENRES, id3v1_truncation_warnings};
 pub use inspect::{
-    TagSizeBreakdown, compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes,
-    extract_mp4_chapters,
+    TagSizeBreakdown, compute_tag_size_breakdown, compute_tag_size_bytes, extract_mp4_chapters,
 };
 pub(crate) use inspect::id3v2_header_len;
-pub use mapping::{
-    ID3V1_GENRES, common_extended_field_suggestions, extra_name_to_item_key,
-    id3v1_truncation_warnings, is_supported_audio, item_key_to_extra_name,
-};
-pub use read::{
-    ReadOptions, read_track, read_track_with_options, read_tracks_with_chapters,
-};
+pub use mapping::{extra_name_to_item_key, item_key_to_extra_name};
+pub use read::{ReadOptions, read_track, read_track_with_options};
 pub use write::{SaveOptions, save_track, save_track_with_options, strip_all_tags_from_path};

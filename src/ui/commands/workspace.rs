@@ -4,7 +4,7 @@ use crate::core::cue::parse_playlist_or_cue_paths;
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::model::Track;
 use crate::ui::{ActiveDialog, KrateApp};
-use crate::worker::WorkerCommand;
+use crate::worker::{LibraryScanOptions, WorkerCommand};
 
 impl KrateApp {
     pub fn open_folder_dialog(&mut self, append: bool) {
@@ -88,9 +88,9 @@ impl KrateApp {
             return;
         }
         if preserve_order {
-            self.manual_order_mode = true;
+            self.ws.manual_order_mode = true;
         } else if !append {
-            self.manual_order_mode = false;
+            self.ws.manual_order_mode = false;
         }
         if append {
             for p in &paths {
@@ -109,9 +109,11 @@ impl KrateApp {
                 tag_config: self.settings.tag_config.clone(),
                 field_mappings: self.settings.field_mappings.clone(),
                 list_chapters_as_files: self.settings.list_chapters_as_files,
-                library_enabled: self.settings.library_enabled,
-                library_include_dirs: self.settings.library_include_dirs.clone(),
-                library_db_path: self
+            },
+            library: LibraryScanOptions {
+                enabled: self.settings.library_enabled,
+                include_dirs: self.settings.library_include_dirs.clone(),
+                db_path: self
                     .settings
                     .library_enabled
                     .then(crate::core::platform::default_library_db_path),
@@ -134,9 +136,10 @@ impl KrateApp {
     pub fn save_dirty_tracks(&mut self, only_selected: bool) {
         let s = self.strings();
         let to_save: Vec<Track> = self
+            .ws
             .tracks
             .iter()
-            .filter(|t| t.is_dirty() && (!only_selected || self.selected_ids.contains(&t.id)))
+            .filter(|t| t.is_dirty() && (!only_selected || self.ws.selected_ids.contains(&t.id)))
             .cloned()
             .collect();
 
@@ -150,6 +153,7 @@ impl KrateApp {
 
     pub fn force_rewrite_selected_tracks(&mut self) {
         let to_save: Vec<Track> = self
+            .ws
             .target_tracks_for_tool()
             .into_iter()
             .cloned()
@@ -161,13 +165,17 @@ impl KrateApp {
     }
 
     pub fn maybe_auto_save(&mut self) {
-        if self.settings.auto_save_on_batch && !self.worker_status.saving && self.dirty_count() > 0 {
+        if self.settings.auto_save_on_batch
+            && !self.worker_status.saving
+            && self.ws.dirty_count() > 0
+        {
             self.save_dirty_tracks(false);
         }
     }
 
     pub fn optimize_flac_selected(&mut self) {
         let paths: Vec<PathBuf> = self
+            .ws
             .target_tracks_for_tool()
             .into_iter()
             .filter(|t| {
@@ -216,16 +224,17 @@ impl KrateApp {
                 tag_config: self.settings.tag_config.clone(),
                 preserve_mtime: self.settings.preserve_mtime,
                 field_mappings: self.settings.field_mappings.clone(),
-                library_db_path: self
-                    .settings
-                    .library_enabled
-                    .then(crate::core::platform::default_library_db_path),
             },
+            library_db_path: self
+                .settings
+                .library_enabled
+                .then(crate::core::platform::default_library_db_path),
         });
     }
 
     pub fn strip_all_tags_selected(&mut self) {
         let ids: Vec<u64> = self
+            .ws
             .target_tracks_for_tool()
             .iter()
             .map(|t| t.id)
@@ -242,11 +251,7 @@ impl KrateApp {
         self.dialogs.active = ActiveDialog::None;
         let jobs: Vec<(u64, PathBuf)> = ids
             .iter()
-            .filter_map(|id| {
-                self.track_index_by_id
-                    .get(id)
-                    .map(|&idx| (*id, self.tracks[idx].path.clone()))
-            })
+            .filter_map(|id| self.ws.track_by_id(*id).map(|tr| (*id, tr.path.clone())))
             .collect();
         if jobs.is_empty() {
             return;
@@ -256,7 +261,7 @@ impl KrateApp {
     }
 
     pub fn copy_or_move_selected(&mut self, copy_only: bool) {
-        let targets = self.target_tracks_for_tool();
+        let targets = self.ws.target_tracks_for_tool();
         let jobs: Vec<(u64, PathBuf)> = targets.iter().map(|t| (t.id, t.path.clone())).collect();
         if jobs.is_empty() {
             return;
@@ -279,6 +284,7 @@ impl KrateApp {
 
     pub fn request_delete_selected(&mut self) {
         let ids: Vec<u64> = self
+            .ws
             .selected_tracks_in_display_order()
             .iter()
             .map(|t| t.id)
@@ -294,11 +300,7 @@ impl KrateApp {
         let jobs: Vec<(u64, PathBuf)> = self
             .pending_delete_ids
             .iter()
-            .filter_map(|id| {
-                self.track_index_by_id
-                    .get(id)
-                    .map(|&idx| (*id, self.tracks[idx].path.clone()))
-            })
+            .filter_map(|id| self.ws.track_by_id(*id).map(|tr| (*id, tr.path.clone())))
             .collect();
         self.pending_delete_ids.clear();
         self.dialogs.active = ActiveDialog::None;

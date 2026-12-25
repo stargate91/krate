@@ -633,6 +633,65 @@ fn extracted_core_helpers_cue_online_and_cover_modify() {
     assert!(list.is_empty());
 }
 
+#[test]
+fn preview_tag_to_tag_and_folder_grouping_work() {
+    use krate::core::actions::{
+        ActionGroup, BatchAction, CaseMode, FieldTarget, group_action_groups_by_folder,
+        preview_tag_to_tag,
+    };
+
+    let mut t1 = make_track(1, "01.flac", "Song One", "Artist A", "Album X");
+    t1.path = std::path::PathBuf::from("/music/Artist/01.flac");
+    t1.current_tags.track = "1".to_string();
+    t1.current_tags.year = "2024".to_string();
+    let refs = vec![&t1];
+
+    let tag_rows = preview_tag_to_tag(&refs, "ALBUMARTIST", "%artist%", &[]);
+    assert_eq!(tag_rows.len(), 1);
+    assert!(tag_rows[0].changed);
+    assert_eq!(tag_rows[0].new_value, "Artist A");
+
+    let fname_rows = preview_tag_to_tag(&refs, "_FILENAME", "%track% - %title%", &[]);
+    assert_eq!(fname_rows.len(), 1);
+    assert!(fname_rows[0].changed);
+    assert_eq!(fname_rows[0].old_value, "01.flac");
+    assert_eq!(fname_rows[0].new_value, "01 - Song One.flac");
+
+    let dir_rows = preview_tag_to_tag(&refs, "_DIRECTORY", "%year% - %album%", &[]);
+    assert_eq!(dir_rows.len(), 1);
+    assert!(dir_rows[0].changed);
+    assert!(dir_rows[0].new_value.ends_with("2024 - Album X"));
+
+    let sample_act = BatchAction::ChangeCase {
+        target: FieldTarget::AllTextFields,
+        mode: CaseMode::TitleCase,
+    };
+    let groups = vec![
+        ActionGroup {
+            name: "Cleanup # Trim".to_string(),
+            actions: vec![sample_act.clone()],
+            enabled: true,
+            disabled_steps: Vec::new(),
+        },
+        ActionGroup {
+            name: "Cleanup # Case".to_string(),
+            actions: vec![sample_act.clone()],
+            enabled: true,
+            disabled_steps: Vec::new(),
+        },
+        ActionGroup {
+            name: "Standalone".to_string(),
+            actions: vec![sample_act],
+            enabled: true,
+            disabled_steps: Vec::new(),
+        },
+    ];
+    let grouped = group_action_groups_by_folder(&groups);
+    assert_eq!(grouped.folders.get("Cleanup").map(Vec::len), Some(2));
+    assert_eq!(grouped.root_groups.len(), 1);
+    assert_eq!(grouped.root_groups[0].name, "Standalone");
+}
+
 
 
 

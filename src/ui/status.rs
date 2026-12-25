@@ -9,10 +9,10 @@ fn format_mmss(secs: u64) -> String {
 
 pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let s = app.strings();
-    let total = app.tracks.len();
-    let visible = app.visible_indices.len();
-    let selected = app.selected_ids.len();
-    let dirty = app.dirty_count();
+    let total = app.ws.tracks.len();
+    let visible = app.ws.visible_indices.len();
+    let selected = app.ws.selected_ids.len();
+    let dirty = app.ws.dirty_count();
     let err_count = app.scan_error_log.len();
     let player_status = app.player.status();
 

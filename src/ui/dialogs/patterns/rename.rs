@@ -56,7 +56,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            let targets = app.target_tracks_for_tool();
+            let targets = app.ws.target_tracks_for_tool();
             let previews = preview_tag_to_filename_with_rules(
                 &targets,
                 &app.settings.tag_to_filename_pattern,
@@ -103,7 +103,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_rename {
-        let targets = app.target_tracks_for_tool();
+        let targets = app.ws.target_tracks_for_tool();
         let previews = preview_tag_to_filename_with_rules(
             &targets,
             &app.settings.tag_to_filename_pattern,
@@ -179,7 +179,7 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
             });
             ui.separator();
 
-            let targets = app.target_tracks_for_tool();
+            let targets = app.ws.target_tracks_for_tool();
             match preview_filename_to_filename_with_rules(
                 &targets,
                 &app.settings.f2f_from_pattern,
@@ -228,7 +228,7 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_rename {
-        let targets = app.target_tracks_for_tool();
+        let targets = app.ws.target_tracks_for_tool();
         if let Ok(previews) = preview_filename_to_filename_with_rules(
             &targets,
             &app.settings.f2f_from_pattern,

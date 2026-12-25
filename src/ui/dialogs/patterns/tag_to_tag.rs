@@ -1,0 +1,158 @@
+use eframe::egui;
+
+use crate::core::actions::preview_tag_to_tag;
+use crate::core::model::FieldKey;
+use crate::core::pattern::preview_tag_to_filename_with_rules;
+use crate::ui::dialogs::{common_extended_field_suggestions, format_string_field};
+use crate::ui::{ActiveDialog, KrateApp};
+
+use super::dispatch_rename_jobs;
+
+pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let mut open = true;
+    let mut should_apply = false;
+
+    egui::Window::new(s.dlg_t2t_title)
+        .open(&mut open)
+        .default_width(700.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            egui::Grid::new("t2t_inputs").num_columns(2).show(ui, |ui| {
+                ui.label(s.dlg_t2t_target_lbl);
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("t2t_target_combo")
+                        .width(150.0)
+                        .selected_text(app.settings.t2t_target_field.as_str())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut app.settings.t2t_target_field,
+                                "_FILENAME".to_string(),
+                                "_FILENAME",
+                            );
+                            ui.selectable_value(
+                                &mut app.settings.t2t_target_field,
+                                "_DIRECTORY".to_string(),
+                                "_DIRECTORY",
+                            );
+                            for fk in FieldKey::ALL {
+                                let name = fk.upper_name();
+                                ui.selectable_value(
+                                    &mut app.settings.t2t_target_field,
+                                    name.to_string(),
+                                    name,
+                                );
+                            }
+                            for &ext in common_extended_field_suggestions() {
+                                ui.selectable_value(
+                                    &mut app.settings.t2t_target_field,
+                                    ext.to_string(),
+                                    ext,
+                                );
+                            }
+                        });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.settings.t2t_target_field)
+                            .desired_width(140.0),
+                    );
+                });
+                ui.end_row();
+                ui.label(s.dlg_t2t_pattern_lbl);
+                format_string_field(
+                    ui,
+                    "t2t_fmt",
+                    &mut app.settings.t2t_pattern,
+                    340.0,
+                    &app.settings.pattern_history,
+                    &mut app.settings.favorite_patterns,
+                );
+                ui.end_row();
+            });
+            ui.separator();
+
+            let targets = app.ws.target_tracks_for_tool();
+            let rows = preview_tag_to_tag(
+                &targets,
+                &app.settings.t2t_target_field,
+                &app.settings.t2t_pattern,
+                &app.settings.filename_char_replacements,
+            );
+            let changed_rows = rows.iter().filter(|r| r.changed).count();
+
+            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                egui::Grid::new("t2t_preview_grid")
+                    .striped(true)
+                    .num_columns(3)
+                    .show(ui, |ui| {
+                        ui.strong(s.col_file);
+                        ui.strong(s.col_old);
+                        ui.strong(s.col_new);
+                        ui.end_row();
+                        for row in rows.iter().take(180) {
+                            ui.label(&row.file_name);
+                            ui.label(&row.old_value);
+                            if let Some(err) = &row.error {
+                                ui.label(
+                                    egui::RichText::new(format!("{} ({err})", row.new_value))
+                                        .color(egui::Color32::from_rgb(225, 80, 80)),
+                                );
+                            } else if row.changed {
+                                ui.label(
+                                    egui::RichText::new(&row.new_value)
+                                        .color(egui::Color32::from_rgb(100, 200, 130)),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new(&row.new_value)
+                                        .color(ui.visuals().weak_text_color()),
+                                );
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        changed_rows > 0 && !app.settings.t2t_target_field.trim().is_empty(),
+                        egui::Button::new(format!("{} ({changed_rows})", s.btn_apply)),
+                    )
+                    .clicked()
+                {
+                    should_apply = true;
+                }
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+            });
+        });
+
+    if should_apply {
+        let target_field = app.settings.t2t_target_field.trim().to_ascii_uppercase();
+        let pattern = app.settings.t2t_pattern.clone();
+        app.settings.record_pattern_history(&pattern);
+        if target_field == "_FILENAME" {
+            let refs = app.ws.target_tracks_for_tool();
+            let previews = preview_tag_to_filename_with_rules(
+                &refs,
+                &pattern,
+                true,
+                &app.settings.filename_char_replacements,
+            );
+            dispatch_rename_jobs(app, previews, None, false);
+        } else {
+            let action = crate::core::actions::BatchAction::FormatAnyField {
+                field_name: target_field,
+                template: pattern,
+                pad_track: true,
+            };
+            let _ = app.execute_single_batch_action(&action, s.hist_t2t);
+        }
+        app.dialogs.active = ActiveDialog::None;
+    } else if !open {
+        app.dialogs.active = ActiveDialog::None;
+    }
+}
+

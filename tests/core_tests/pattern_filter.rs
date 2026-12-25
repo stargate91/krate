@@ -521,3 +521,75 @@ fn mp3tag_parity_phase2_disc_numbering_absolute_paths_and_directory_rename() {
     assert_eq!(dir_jobs[0].1, Path::new("/music/Art - Alb1"));
 }
 
+#[test]
+fn workspace_state_filter_sort_manual_order_remove_and_history_work() {
+    use krate::core::model::HistoryPayload;
+    use krate::core::settings::ColumnId;
+    use krate::core::workspace::WorkspaceState;
+
+    let mut ws = WorkspaceState::default();
+    let settings = AppSettings::default();
+    let t1 = make_track(1, "01.flac", "Zeta", "Artist B", "Alb");
+    let t2 = make_track(2, "02.flac", "Alpha", "Artist A", "Alb");
+    let t3 = make_track(3, "03.flac", "Beta", "Artist A", "Alb");
+
+    ws.append_scanned_batch(vec![t1, t2, t3], settings.show_filter_bar, settings.show_only_dirty);
+    assert_eq!(ws.tracks.len(), 3);
+    assert_eq!(ws.visible_indices.len(), 3);
+
+    // Sort by Title ascending
+    let title_col = settings
+        .column_defs
+        .iter()
+        .find(|c| c.builtin_id == Some(ColumnId::Title))
+        .unwrap()
+        .clone();
+    ws.push_sort_column(&title_col, false);
+    ws.refresh_visible_view(&settings, false);
+    let ordered_titles: Vec<&str> = ws
+        .visible_indices
+        .iter()
+        .map(|&i| ws.tracks[i].current_tags.title.as_str())
+        .collect();
+    assert_eq!(ordered_titles, vec!["Alpha", "Beta", "Zeta"]);
+
+    // Filter down to Artist A and verify target_tracks_for_tool
+    ws.filter_query = "artist:\"Artist A\"".to_string();
+    ws.refresh_visible_view(&settings, false);
+    assert_eq!(ws.visible_indices.len(), 2);
+    assert_eq!(ws.target_tracks_for_tool().len(), 2);
+
+    // Clear filter, move bottom row up in manual mode
+    ws.filter_query.clear();
+    ws.refresh_visible_view(&settings, false);
+    ws.selected_ids.insert(1); // "Zeta" (currently at vis_idx 2)
+    ws.move_selected_rows(-1);
+    assert!(ws.manual_order_mode);
+    let titles_after_move: Vec<&str> = ws
+        .visible_indices
+        .iter()
+        .map(|&i| ws.tracks[i].current_tags.title.as_str())
+        .collect();
+    assert_eq!(titles_after_move, vec!["Alpha", "Zeta", "Beta"]);
+
+    // Remove selected from list and undo remove
+    assert_eq!(ws.remove_selected_from_list(), 1);
+    assert_eq!(ws.tracks.len(), 2);
+    assert_eq!(ws.undo_remove_from_list(), Some(1));
+    assert_eq!(ws.tracks.len(), 3);
+    assert!(ws.track_by_id(1).is_some());
+
+    // Snapshot history push & apply
+    let before = ws.capture_snapshots(&[1]);
+    ws.track_by_id_mut(1).unwrap().current_tags.title = "Edited".to_string();
+    ws.push_tag_history("Edit Title", before, None);
+    assert_eq!(ws.dirty_count(), 1);
+    if let Some(entry) = ws.history.pop_undo()
+        && let HistoryPayload::Tags { before, .. } = entry.payload
+    {
+        ws.apply_snapshots(&before);
+    }
+    assert_eq!(ws.track_by_id(1).unwrap().current_tags.title, "Zeta");
+    assert_eq!(ws.dirty_count(), 0);
+}
+

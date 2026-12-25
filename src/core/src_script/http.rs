@@ -6,7 +6,7 @@ use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary};
 
 use super::mapper::{parse_src_album_output_with_settings, parse_src_index_output_with_settings};
 use super::parser::SrcScriptDef;
-use super::vm::apply_src_settings_placeholders;
+use super::compiler::apply_src_settings_placeholders;
 
 pub fn search_src_script(def: &SrcScriptDef, query: &str) -> Result<Vec<MbReleaseSummary>, String> {
     search_src_script_with_settings(def, query, &HashMap::new())

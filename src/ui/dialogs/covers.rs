@@ -1,10 +1,11 @@
+use std::collections::HashMap;
+
 use eframe::egui;
 
 use crate::core::cover_ops::{load_cover_from_image_file_typed, paste_cover_from_clipboard};
-use crate::core::model::{CoverArt, CoverEdit, CoverKind};
+use crate::core::model::{CoverArt, CoverKind};
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
 use crate::ui::icons::{IconKind, small_icon_button};
-use std::collections::HashMap;
 use crate::ui::{ActiveDialog, KrateApp};
 
 #[derive(Default)]
@@ -28,7 +29,7 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 ui.label(
                     egui::RichText::new(format!(
                         "Editing covers for {} selected track(s):",
-                        app.selected_ids.len()
+                        app.ws.selected_ids.len()
                     ))
                     .small()
                     .color(ui.visuals().weak_text_color()),
@@ -208,57 +209,11 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     if should_apply {
         let covers: Vec<CoverArt> = std::mem::take(&mut app.dialogs.covers.list);
         let merge_mode = app.dialogs.covers.merge;
-        let ids: Vec<u64> = app.selected_ids.iter().copied().collect();
-        let before = app.capture_snapshots(&ids);
-        for &id in &ids {
-            let existing = if merge_mode {
-                app.track_effective_covers(id).unwrap_or_else(|| {
-                    app.track_index_by_id
-                        .get(&id)
-                        .and_then(|&i| crate::core::io::read_covers_from_disk(&app.tracks[i].path).ok())
-                        .unwrap_or_default()
-                })
-            } else {
-                Vec::new()
-            };
-            if let Some(&idx) = app.track_index_by_id.get(&id) {
-                let mut combined = existing;
-                for c in &covers {
-                    if !combined.iter().any(|e| e.data == c.data && e.pic_type == c.pic_type) {
-                        combined.push(c.clone());
-                    }
-                }
-                app.tracks[idx].cover_edit = CoverEdit::Modified(combined);
-            }
-        }
-        app.push_tag_history("Manage covers", before, None);
-        app.selected_cover_idx = 0;
-        app.cover_texture = None;
-        app.dialogs.covers.textures.clear();
-        app.editor_sync_needed = true;
-        app.view_dirty = true;
-        app.maybe_auto_save();
+        app.apply_managed_covers(covers, merge_mode);
         app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.covers.textures.clear();
         app.dialogs.active = ActiveDialog::None;
-    }
-}
-
-impl KrateApp {
-    pub fn open_manage_covers_dialog(&mut self) {
-        let Some(&first_id) = self.selected_ids.iter().next() else {
-            return;
-        };
-        let list = self.track_effective_covers(first_id).unwrap_or_else(|| {
-            self.track_index_by_id
-                .get(&first_id)
-                .and_then(|&i| crate::core::io::read_covers_from_disk(&self.tracks[i].path).ok())
-                .unwrap_or_default()
-        });
-        self.dialogs.covers.list = list;
-        self.dialogs.covers.textures.clear();
-        self.dialogs.active = ActiveDialog::ManageCovers;
     }
 }
 

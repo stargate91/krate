@@ -7,11 +7,11 @@ use crate::ui::{ActiveDialog, KrateApp, apply_theme};
 pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let s = app.strings();
-    let dirty_total = app.dirty_count();
-    let has_selection = !app.selected_ids.is_empty();
-    let has_tracks = !app.tracks.is_empty();
-    let can_undo = app.history.can_undo();
-    let can_redo = app.history.can_redo();
+    let dirty_total = app.ws.dirty_count();
+    let has_selection = !app.ws.selected_ids.is_empty();
+    let has_tracks = !app.ws.tracks.is_empty();
+    let can_undo = app.ws.history.can_undo();
+    let can_redo = app.ws.history.can_redo();
 
     egui::Panel::top("top_toolbar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
@@ -162,7 +162,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             });
 
             ui.menu_button(s.menu_edit, |ui| {
-                let undo_text = match app.history.undo_label() {
+                let undo_text = match app.ws.history.undo_label() {
                     Some(lbl) => format!("{}: {lbl}  (Ctrl+Z)", s.menu_undo),
                     None => format!("{} (Ctrl+Z)", s.menu_undo),
                 };
@@ -170,7 +170,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     ui.close();
                     app.undo();
                 }
-                let redo_text = match app.history.redo_label() {
+                let redo_text = match app.ws.history.redo_label() {
                     Some(lbl) => format!("{}: {lbl}  (Ctrl+Y)", s.menu_redo),
                     None => format!("{} (Ctrl+Y)", s.menu_redo),
                 };
@@ -206,10 +206,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.selected_ids.clear();
-                    for &idx in &app.visible_indices {
-                        app.selected_ids.insert(app.tracks[idx].id);
-                    }
+                    app.ws.select_all_visible();
                     app.editor_sync_needed = true;
                 }
                 if ui
@@ -217,14 +214,16 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.unselect_all();
+                    app.ws.unselect_all();
+                    app.editor_sync_needed = true;
                 }
                 if ui
                     .add_enabled(has_tracks, egui::Button::new("Invert Selection (Ctrl+Shift+A)"))
                     .clicked()
                 {
                     ui.close();
-                    app.invert_selection();
+                    app.ws.invert_selection();
+                    app.editor_sync_needed = true;
                 }
                 if ui
                     .add_enabled(has_selection, egui::Button::new("Remove from List (Del)"))
@@ -235,7 +234,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
                 if ui
                     .add_enabled(
-                        !app.removed_undo_stack.is_empty(),
+                        !app.ws.removed_undo_stack.is_empty(),
                         egui::Button::new("Undo Remove from List"),
                     )
                     .clicked()
@@ -341,23 +340,10 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.dialogs.active = ActiveDialog::BatchActions;
                 }
                 ui.menu_button("Run Action Group", |ui| {
-                    let groups = app.settings.action_groups.clone();
-                    let mut root_groups = Vec::new();
-                    let mut folders: std::collections::BTreeMap<
-                        String,
-                        Vec<(String, crate::core::actions::ActionGroup)>,
-                    > = std::collections::BTreeMap::new();
-                    for grp in groups {
-                        if let Some((folder, sub)) = grp.name.split_once('#') {
-                            folders
-                                .entry(folder.trim().to_string())
-                                .or_default()
-                                .push((sub.trim().to_string(), grp));
-                        } else {
-                            root_groups.push(grp);
-                        }
-                    }
-                    for (folder, items) in folders {
+                    let grouped = crate::core::actions::group_action_groups_by_folder(
+                        &app.settings.action_groups,
+                    );
+                    for (folder, items) in grouped.folders {
                         ui.menu_button(folder, |ui| {
                             for (lbl, grp) in items {
                                 if ui.add_enabled(has_tracks, egui::Button::new(lbl)).clicked() {
@@ -369,7 +355,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                             }
                         });
                     }
-                    for grp in root_groups {
+                    for grp in grouped.root_groups {
                         if ui.add_enabled(has_tracks, egui::Button::new(&grp.name)).clicked() {
                             ui.close();
                             if let Err(e) = app.execute_action_groups(&[grp]) {
@@ -503,15 +489,15 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .checkbox(&mut app.settings.show_filter_bar, "Filter Bar (F3)")
                     .changed()
                 {
-                    app.view_dirty = true;
+                    app.ws.view_dirty = true;
                     ui.close();
                 }
                 if ui
                     .checkbox(&mut app.settings.natural_sorting, "Natural Sorting")
                     .changed()
                 {
-                    app.view_dirty = true;
-                    app.sort_needed = true;
+                    app.ws.view_dirty = true;
+                    app.ws.sort_needed = true;
                     ui.close();
                 }
                 ui.checkbox(&mut app.settings.show_grid_lines, "Grid Lines");
@@ -582,7 +568,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
             if icon_button(ui, IconKind::Undo, "", can_undo, false)
                 .on_hover_text(
-                    app.history
+                    app.ws
+                        .history
                         .undo_label()
                         .map(|l| format!("{}: {l} (Ctrl+Z)", s.menu_undo))
                         .unwrap_or_else(|| format!("{} (Ctrl+Z)", s.menu_undo)),
@@ -593,7 +580,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
             if icon_button(ui, IconKind::Redo, "", can_redo, false)
                 .on_hover_text(
-                    app.history
+                    app.ws
+                        .history
                         .redo_label()
                         .map(|l| format!("{}: {l} (Ctrl+Y)", s.menu_redo))
                         .unwrap_or_else(|| format!("{} (Ctrl+Y)", s.menu_redo)),

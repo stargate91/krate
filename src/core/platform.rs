@@ -189,6 +189,36 @@ pub fn app_config_dir(subdir: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from(subdir))
 }
 
+/// Splits a command-line template string into arguments, preserving quoted substrings.
+pub fn split_command_args(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    for ch in input.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    args.push(std::mem::take(&mut cur));
+                    has_token = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        args.push(cur);
+    }
+    args
+}
+
 /// Resolves the library database file path (portable `krate_data/library.db` or OS data dir).
 pub fn default_library_db_path() -> std::path::PathBuf {
     resolve_app_base_dir("XDG_DATA_HOME", &[".local", "share"])

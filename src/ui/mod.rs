@@ -18,14 +18,16 @@ use eframe::egui;
 
 use crate::core::export::load_export_templates;
 use crate::core::i18n::Strings;
-use crate::core::model::{CoverArt, TagData, Track, TrackSnapshot, UndoHistory};
+use crate::core::model::{CoverArt, TagData, TrackSnapshot};
 use crate::core::numbering::NumberingOptions;
 use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
-use crate::core::sort::SortColumnSpec;
 use crate::core::src_script::{SrcScriptDef, load_src_scripts};
 use crate::core::websources::{WebSourceDef, default_websources_dir, load_web_sources};
+use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
+
+pub use crate::core::platform::split_command_args;
 
 pub use dialogs::{
     BatchDialogState, ColumnsDialogState, ExportDialogState, ExtendedTagsDialogState,
@@ -115,23 +117,10 @@ pub struct WorkerStatus {
 
 pub struct KrateApp {
     pub settings: AppSettings,
-    pub tracks: Vec<Track>,
-    pub track_index_by_id: HashMap<u64, usize>,
-    pub visible_indices: Vec<usize>,
-    pub selected_ids: HashSet<u64>,
-    pub selection_anchor_vis_idx: Option<usize>,
-    pub scroll_to_vis_idx: Option<usize>,
+    pub ws: WorkspaceState,
     pub last_clicked_edit_field: String,
 
-    pub filter_query: String,
     pub filter_focus_requested: bool,
-    pub sort_stack: Vec<SortColumnSpec>,
-    pub manual_order_mode: bool,
-    pub view_dirty: bool,
-    pub sort_needed: bool,
-
-    pub history: UndoHistory,
-    pub removed_undo_stack: Vec<Vec<(usize, Track)>>,
     pub inline_edit: Option<InlineCellEdit>,
     pub tag_clipboard: Vec<(TagData, Option<Vec<CoverArt>>)>,
 
@@ -170,6 +159,7 @@ impl KrateApp {
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
         settings.normalize();
+        settings.load_user_mta_actions();
 
         apply_theme(&cc.egui_ctx, settings.theme);
 
@@ -186,21 +176,9 @@ impl KrateApp {
 
         Self {
             settings,
-            tracks: Vec::new(),
-            track_index_by_id: HashMap::new(),
-            visible_indices: Vec::new(),
-            selected_ids: HashSet::new(),
-            selection_anchor_vis_idx: None,
-            scroll_to_vis_idx: None,
+            ws: WorkspaceState::default(),
             last_clicked_edit_field: "TITLE".to_string(),
-            filter_query: String::new(),
             filter_focus_requested: false,
-            sort_stack: vec![SortColumnSpec::default()],
-            manual_order_mode: false,
-            view_dirty: false,
-            sort_needed: false,
-            history: UndoHistory::default(),
-            removed_undo_stack: Vec::new(),
             inline_edit: None,
             tag_clipboard: Vec::new(),
             editor_buffers: HashMap::new(),
@@ -230,35 +208,6 @@ impl KrateApp {
     pub fn strings(&self) -> &'static Strings {
         self.settings.locale.strings()
     }
-}
-
-pub fn split_command_args(input: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut has_token = false;
-    for ch in input.chars() {
-        match ch {
-            '"' => {
-                in_quotes = !in_quotes;
-                has_token = true;
-            }
-            c if c.is_whitespace() && !in_quotes => {
-                if has_token {
-                    args.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            c => {
-                cur.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        args.push(cur);
-    }
-    args
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
@@ -308,8 +257,9 @@ impl eframe::App for KrateApp {
         self.process_worker_events(&ctx);
         self.handle_shortcuts_and_dnd(&ctx);
 
-        if self.view_dirty {
-            self.refresh_visible_view();
+        if self.ws.view_dirty {
+            self.ws
+                .refresh_visible_view(&self.settings, self.worker_status.scanning);
         }
         self.ensure_selected_covers_loaded();
 

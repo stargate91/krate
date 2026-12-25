@@ -6,6 +6,7 @@ use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::id3::v2::Id3v2Tag;
 use lofty::tag::Tag;
 
+use crate::core::io::{build_id3v1_slice, read_id3v1_slice};
 use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData};
 use crate::core::settings::{FieldMappingRule, TagConfig, TagFamily};
 
@@ -299,60 +300,6 @@ fn build_ape_tag_bytes(tags: &TagData, covers: &[CoverArt], rules: &[FieldMappin
     out.extend_from_slice(&write_hdr_or_ftr(true));
     out.extend_from_slice(&body);
     out.extend_from_slice(&write_hdr_or_ftr(false));
-    out
-}
-
-fn read_id3v1_slice(slice: &[u8], tags: &mut TagData) {
-    if slice.len() != 128 || &slice[0..3] != b"TAG" {
-        return;
-    }
-    let clean = |b: &[u8]| -> String {
-        let end = b.iter().position(|&x| x == 0).unwrap_or(b.len());
-        let (cow, _, _) = encoding_rs::WINDOWS_1252.decode(&b[..end]);
-        cow.trim().to_string()
-    };
-    tags.title = clean(&slice[3..33]);
-    tags.artist = clean(&slice[33..63]);
-    tags.album = clean(&slice[63..93]);
-    tags.year = clean(&slice[93..97]);
-    if slice[125] == 0 && slice[126] != 0 {
-        tags.comment = clean(&slice[97..125]);
-        tags.track = slice[126].to_string();
-    } else {
-        tags.comment = clean(&slice[97..127]);
-    }
-    if let Some(&g) = crate::core::io::ID3V1_GENRES.get(slice[127] as usize) {
-        tags.genre = g.to_string();
-    }
-}
-
-fn build_id3v1_slice(tags: &TagData) -> [u8; 128] {
-    let mut out = [0u8; 128];
-    out[0..3].copy_from_slice(b"TAG");
-    let put = |dst: &mut [u8], s: &str| {
-        let first = s.split(r"\\").next().unwrap_or("").trim();
-        let (bytes, _, _) = encoding_rs::WINDOWS_1252.encode(first);
-        let n = bytes.len().min(dst.len());
-        dst[..n].copy_from_slice(&bytes[..n]);
-    };
-    put(&mut out[3..33], &tags.title);
-    put(&mut out[33..63], &tags.artist);
-    put(&mut out[63..93], &tags.album);
-    put(&mut out[93..97], &tags.year.chars().take(4).collect::<String>());
-    if let Ok(tr) = tags.track.trim().parse::<u8>()
-        && tr > 0
-    {
-        put(&mut out[97..125], &tags.comment);
-        out[125] = 0;
-        out[126] = tr;
-    } else {
-        put(&mut out[97..127], &tags.comment);
-    }
-    let genre_idx = crate::core::io::ID3V1_GENRES
-        .iter()
-        .position(|g| g.eq_ignore_ascii_case(tags.genre.trim()))
-        .unwrap_or(255) as u8;
-    out[127] = genre_idx;
     out
 }
 

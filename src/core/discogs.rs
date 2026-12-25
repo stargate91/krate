@@ -324,12 +324,20 @@ pub fn search_discogs_with_mode(
         req = req.header("Authorization", &format!("Discogs token={}", token.trim()));
     }
 
-    let resp: DiscogsSearchResponse = req
+    let body = req
         .call()
         .map_err(|e| format!("Discogs search failed (Tip: add a personal token for higher limits): {e}"))?
         .into_body()
-        .read_json()
-        .map_err(|e| format!("Discogs JSON parse error: {e}"))?;
+        .read_to_string()
+        .map_err(|e| format!("Discogs read error: {e}"))?;
+
+    parse_discogs_search_json(&body)
+}
+
+/// Parses a Discogs `/database/search` JSON payload into release summaries.
+pub fn parse_discogs_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    let resp: DiscogsSearchResponse =
+        serde_json::from_str(json_str).map_err(|e| format!("Discogs JSON parse error: {e}"))?;
 
     Ok(resp
         .results

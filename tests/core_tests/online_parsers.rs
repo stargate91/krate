@@ -395,3 +395,36 @@ fn tag_sources_full_parity_tests() {
     assert_eq!(loaded.len(), 1);
 }
 
+#[test]
+fn parse_discogs_search_json_extracts_artist_title_and_metadata() {
+    let json = r#"{
+        "results": [
+            {
+                "id": 12345,
+                "title": "Daft Punk - Discovery",
+                "year": "2001",
+                "country": "France",
+                "catno": "7243 849606 1 2",
+                "label": ["Virgin"]
+            },
+            {
+                "id": 67890,
+                "title": "Various Artists Compilation"
+            }
+        ]
+    }"#;
+    let res = krate::core::discogs::parse_discogs_search_json(json).expect("parse search");
+    assert_eq!(res.len(), 2);
+    assert_eq!(res[0].id, "12345");
+    assert_eq!(res[0].artist, "Daft Punk");
+    assert_eq!(res[0].title, "Discovery");
+    assert_eq!(res[0].date, "2001");
+    assert_eq!(res[0].country, "France");
+    assert_eq!(res[0].label, "Virgin");
+    assert_eq!(res[0].catalog_no, "7243 849606 1 2");
+    assert_eq!(res[0].score, 100);
+    assert_eq!(res[1].artist, "");
+    assert_eq!(res[1].title, "Various Artists Compilation");
+    assert_eq!(res[1].score, 97);
+}
+

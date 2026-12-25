@@ -1,456 +1,78 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use lofty::ape::ApeTag;
-use lofty::config::ParseOptions;
-use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
-use lofty::flac::FlacFile;
-use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4File};
-use lofty::mpeg::MpegFile;
-use lofty::musepack::MpcFile;
-use lofty::ogg::{OggPictureStorage, OpusFile, SpeexFile, VorbisFile, tag::VorbisComments};
-use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagType};
-use lofty::wavpack::WavPackFile;
 use lofty::aac::AacFile;
 use lofty::ape::ApeFile;
+use lofty::config::ParseOptions;
 use lofty::dsf::DsfFile;
+use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
+use lofty::flac::FlacFile;
 use lofty::iff::aiff::AiffFile;
 use lofty::iff::dff::DffFile;
 use lofty::iff::wav::WavFile;
+use lofty::mp4::Mp4File;
+use lofty::mpeg::MpegFile;
+use lofty::musepack::MpcFile;
+use lofty::ogg::{OggPictureStorage, OpusFile, SpeexFile, VorbisFile};
+use lofty::probe::Probe;
+use lofty::tag::Tag;
+use lofty::wavpack::WavPackFile;
 
+use super::ape::read_ape_into;
+use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags};
+use super::asf::read_asf_tags_with_mappings;
+use super::formats::{format_label, is_asf_path, is_matroska_path, tag_type_label};
+use super::generic::read_generic_tag_into;
 use super::id3v2::read_id3v2_into;
-use super::inspect::{extract_mp4_chapters, id3v2_header_len};
-use super::mapping::{
-    apply_field_or_extra, format_label, is_asf_path, is_matroska_path, is_mp4_path,
-    item_key_to_extra_name, map_source_field, mp4_fourcc_to_extra, push_extra_unique,
-    tag_type_label,
-};
+use super::inspect::{detect_channel_mode, detect_vbr};
+use super::matroska::read_matroska_tags_with_mappings;
+use super::mp4::read_ilst_into;
+use super::vorbis::read_vorbis_into;
 use crate::core::date::format_system_time;
 use crate::core::model::{AudioProperties, CoverEdit, TagData, Track};
-use crate::core::settings::{FieldMappingRule, TagConfig, TagFamily};
+use crate::core::settings::{FieldMappingRule, TagConfig};
 
-#[derive(Debug, Clone, Default)]
-pub struct ReadOptions {
-    pub tag_config: TagConfig,
-    pub field_mappings: Vec<FieldMappingRule>,
-    pub list_chapters_as_files: bool,
-    pub library_enabled: bool,
-    pub library_include_dirs: Vec<PathBuf>,
-    pub library_db_path: Option<PathBuf>,
+struct FileMeta {
+    file_name: String,
+    file_size_bytes: u64,
+    file_mod_date: String,
+    file_create_date: String,
 }
 
-
-fn read_multi_joined(tag: &Tag, key: ItemKey) -> Option<String> {
-    let vals: Vec<&str> = tag.get_strings(key).collect();
-    if vals.is_empty() {
-        None
-    } else {
-        Some(vals.join(r"\\"))
-    }
-}
-
-pub(super) fn read_generic_tag_into(
-    tag: &Tag,
-    family: Option<TagFamily>,
-    rules: &[FieldMappingRule],
-    tags: &mut TagData,
-) {
-    tags.title = read_multi_joined(tag, ItemKey::TrackTitle)
-        .or_else(|| tag.title().map(|s| s.into_owned()))
-        .unwrap_or_default();
-    tags.artist = read_multi_joined(tag, ItemKey::TrackArtist)
-        .or_else(|| tag.artist().map(|s| s.into_owned()))
-        .unwrap_or_default();
-    tags.album = read_multi_joined(tag, ItemKey::AlbumTitle)
-        .or_else(|| tag.album().map(|s| s.into_owned()))
-        .unwrap_or_default();
-    tags.album_artist = read_multi_joined(tag, ItemKey::AlbumArtist).unwrap_or_default();
-    tags.composer = read_multi_joined(tag, ItemKey::Composer).unwrap_or_default();
-    tags.year = tag
-        .date()
-        .map(|d| d.to_string())
-        .or_else(|| {
-            tag.get_string(ItemKey::RecordingDate)
-                .or_else(|| tag.get_string(ItemKey::Year))
-                .map(str::to_owned)
-        })
-        .unwrap_or_default();
-    tags.track = tag.track().map(|n| n.to_string()).unwrap_or_default();
-    tags.track_total = tag.track_total().map(|n| n.to_string()).unwrap_or_default();
-    tags.disc = tag.disk().map(|n| n.to_string()).unwrap_or_default();
-    tags.disc_total = tag.disk_total().map(|n| n.to_string()).unwrap_or_default();
-    tags.genre = read_multi_joined(tag, ItemKey::Genre)
-        .or_else(|| tag.genre().map(|s| s.into_owned()))
-        .unwrap_or_default();
-    tags.comment = read_multi_joined(tag, ItemKey::Comment)
-        .or_else(|| tag.comment().map(|s| s.into_owned()))
-        .unwrap_or_default();
-
-    let tag_type = tag.tag_type();
-    for item in tag.items() {
-        if let Some(extra_name) = item_key_to_extra_name(item.key())
-            && let Some(txt) = item.value().text().or_else(|| item.value().locator())
-            && !txt.is_empty()
-        {
-            let target = if let Some(fam) = family {
-                let raw_name = item.key().map_key(tag_type).unwrap_or(extra_name);
-                if rules.iter().any(|r| {
-                    r.tag_family == fam && r.source_field.eq_ignore_ascii_case(raw_name)
-                }) {
-                    map_source_field(fam, raw_name, rules)
-                } else {
-                    extra_name.to_string()
-                }
-            } else {
-                extra_name.to_string()
-            };
-            apply_field_or_extra(tags, &target, vec![txt.to_string()]);
-        }
-    }
-}
-
-fn is_standard_vorbis_key(key: &str) -> bool {
-    matches!(
-        key.trim().to_ascii_uppercase().as_str(),
-        "TITLE"
-            | "ARTIST"
-            | "ALBUM"
-            | "ALBUMARTIST"
-            | "ALBUM ARTIST"
-            | "COMPOSER"
-            | "DATE"
-            | "YEAR"
-            | "TRACKNUMBER"
-            | "TRACKNUM"
-            | "TRACKTOTAL"
-            | "TOTALTRACKS"
-            | "DISCNUMBER"
-            | "DISCTOTAL"
-            | "TOTALDISCS"
-            | "GENRE"
-            | "COMMENT"
-            | "METADATA_BLOCK_PICTURE"
-            | "COVERART"
-    )
-}
-
-fn read_vorbis_into(vc: &VorbisComments, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
-    let generic = Tag::from(vc.clone());
-    read_generic_tag_into(&generic, Some(TagFamily::Vorbis), rules, tags);
-
-    for (k, v) in vc.items() {
-        let trimmed_k = k.trim();
-        if trimmed_k.is_empty() || v.trim().is_empty() {
-            continue;
-        }
-        let mapped = map_source_field(TagFamily::Vorbis, trimmed_k, rules);
-        let has_rule = rules.iter().any(|r| {
-            r.tag_family == TagFamily::Vorbis && r.source_field.eq_ignore_ascii_case(trimmed_k)
-        });
-        if has_rule {
-            apply_field_or_extra(tags, &mapped, vec![v.to_string()]);
-            continue;
-        }
-        if is_standard_vorbis_key(trimmed_k) {
-            continue;
-        }
-        let known = ItemKey::from_key(TagType::VorbisComments, trimmed_k)
-            .and_then(item_key_to_extra_name);
-        if known.is_none() {
-            push_extra_unique(tags, &mapped, v);
+impl FileMeta {
+    fn from_path(path: &Path) -> Self {
+        let meta = fs::metadata(path).ok();
+        Self {
+            file_size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            file_mod_date: meta
+                .as_ref()
+                .map(|m| format_system_time(m.modified()))
+                .unwrap_or_default(),
+            file_create_date: meta
+                .as_ref()
+                .map(|m| format_system_time(m.created()))
+                .unwrap_or_default(),
+            file_name: path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string(),
         }
     }
 
-    vc.pictures().len()
-}
-
-fn is_standard_ape_key(key: &str) -> bool {
-    matches!(
-        key.trim().to_ascii_uppercase().as_str(),
-        "TITLE"
-            | "ARTIST"
-            | "ALBUM"
-            | "ALBUM ARTIST"
-            | "ALBUMARTIST"
-            | "COMPOSER"
-            | "YEAR"
-            | "DATE"
-            | "TRACK"
-            | "DISC"
-            | "GENRE"
-            | "COMMENT"
-            | "COVER ART (FRONT)"
-            | "COVER ART (BACK)"
-    )
-}
-
-fn read_ape_into(ape: &ApeTag, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
-    let generic = Tag::from(ape.clone());
-    read_generic_tag_into(&generic, Some(TagFamily::Ape), rules, tags);
-
-    for item in ape {
-        let key = item.key().trim();
-        if key.is_empty() {
-            continue;
-        }
-        let Some(txt) = item.value().text().or_else(|| item.value().locator()) else {
-            continue;
-        };
-        let vals: Vec<String> = txt
-            .split('\0')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if vals.is_empty() {
-            continue;
-        }
-        let has_rule = rules
-            .iter()
-            .any(|r| r.tag_family == TagFamily::Ape && r.source_field.eq_ignore_ascii_case(key));
-        let mapped = map_source_field(TagFamily::Ape, key, rules);
-        if has_rule {
-            apply_field_or_extra(tags, &mapped, vals);
-            continue;
-        }
-        if is_standard_ape_key(key) {
-            continue;
-        }
-        let known = ItemKey::from_key(TagType::Ape, key).and_then(item_key_to_extra_name);
-        if known.is_none() {
-            for v in vals {
-                push_extra_unique(tags, &mapped, &v);
-            }
-        }
-    }
-
-    generic.pictures().len()
-}
-
-
-fn read_ilst_into(ilst: &Ilst, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
-    let generic = Tag::from(ilst.clone());
-    read_generic_tag_into(&generic, Some(TagFamily::Mp4), rules, tags);
-
-    for atom in ilst {
-        let vals: Vec<String> = atom
-            .data()
-            .filter_map(|d| match d {
-                AtomData::UTF8(s) | AtomData::UTF16(s) => {
-                    let t = s.trim();
-                    (!t.is_empty()).then(|| t.to_string())
-                }
-                AtomData::SignedInteger(v) => Some(v.to_string()),
-                AtomData::UnsignedInteger(v) => Some(v.to_string()),
-                AtomData::Bool(b) => Some(if *b { "1" } else { "0" }.to_string()),
-                _ => None,
-            })
-            .collect();
-        if vals.is_empty() {
-            continue;
-        }
-        match atom.ident() {
-            AtomIdent::Freeform { mean, name } => {
-                let name_str = name.as_ref();
-                let full = format!("----:{mean}:{name_str}");
-                let has_rule = rules.iter().any(|r| {
-                    r.tag_family == TagFamily::Mp4
-                        && (r.source_field.eq_ignore_ascii_case(name_str)
-                            || r.source_field.eq_ignore_ascii_case(&full))
-                });
-                let mapped = if rules.iter().any(|r| {
-                    r.tag_family == TagFamily::Mp4 && r.source_field.eq_ignore_ascii_case(&full)
-                }) {
-                    map_source_field(TagFamily::Mp4, &full, rules)
-                } else {
-                    map_source_field(TagFamily::Mp4, name_str, rules)
-                };
-                if has_rule {
-                    apply_field_or_extra(tags, &mapped, vals);
-                    continue;
-                }
-                let known = ItemKey::from_key(TagType::Mp4Ilst, &full)
-                    .and_then(item_key_to_extra_name)
-                    .or_else(|| {
-                        ItemKey::from_key(TagType::Mp4Ilst, name_str)
-                            .and_then(item_key_to_extra_name)
-                    });
-                if known.is_none()
-                    && crate::core::model::FieldKey::from_name(name_str).is_none()
-                {
-                    for v in vals {
-                        push_extra_unique(tags, &mapped, &v);
-                    }
-                }
-            }
-            AtomIdent::Fourcc(fourcc) => {
-                if let Ok(code) = std::str::from_utf8(fourcc.as_slice()) {
-                    if let Some(rule) = rules.iter().find(|r| {
-                        r.tag_family == TagFamily::Mp4 && r.source_field.eq_ignore_ascii_case(code)
-                    }) {
-                        apply_field_or_extra(tags, &rule.target_field.to_ascii_uppercase(), vals);
-                    } else if let Some(extra_key) = mp4_fourcc_to_extra(code) {
-                        for v in vals {
-                            push_extra_unique(tags, extra_key, &v);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    generic.pictures().len()
-}
-
-pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
-    read_track_with_options(path, id, &ReadOptions::default())
-}
-
-fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
-    use std::io::Read;
-    let Ok(mut f) = fs::File::open(path) else {
-        return (None, None);
-    };
-    let mut buf = vec![0u8; 65536];
-    let Ok(n) = f.read(&mut buf) else {
-        return (None, None);
-    };
-    let slice = &buf[..n];
-    let pos = id3v2_header_len(slice);
-    let head = &slice[pos..slice.len().min(pos + 4096)];
-    let is_vbr = if head.windows(4).any(|w| w == b"Xing" || w == b"VBRI") {
-        Some(true)
-    } else {
-        Some(false)
-    };
-    let mut mode = None;
-    for i in 0..head.len().saturating_sub(4) {
-        if head[i] == 0xFF && (head[i + 1] & 0xE0) == 0xE0 {
-            let layer = (head[i + 1] >> 1) & 0x03;
-            let br_idx = (head[i + 2] >> 4) & 0x0F;
-            let sr_idx = (head[i + 2] >> 2) & 0x03;
-            if layer != 0 && br_idx != 0x0F && sr_idx != 0x03 {
-                let ch_mode = (head[i + 3] >> 6) & 0x03;
-                mode = Some(
-                    match ch_mode {
-                        0 => "Stereo",
-                        1 => "Joint Stereo",
-                        2 => "Dual Channel",
-                        _ => "Mono",
-                    }
-                    .to_string(),
-                );
-                break;
-            }
-        }
-    }
-    (is_vbr, mode)
-}
-
-fn detect_vbr(path: &Path, file_type: FileType) -> Option<bool> {
-    match file_type {
-        FileType::Flac | FileType::WavPack | FileType::Ape | FileType::Vorbis | FileType::Opus => {
-            Some(true)
-        }
-        FileType::Wav | FileType::Aiff | FileType::Dsf | FileType::Dff => Some(false),
-        FileType::Mpeg => detect_mpeg_vbr_and_mode(path).0,
-        _ => None,
-    }
-}
-
-fn detect_channel_mode(path: &Path, file_type: FileType, channels: Option<u8>) -> Option<String> {
-    if file_type == FileType::Mpeg
-        && let (_, Some(mode)) = detect_mpeg_vbr_and_mode(path)
-    {
-        return Some(mode);
-    }
-    match channels {
-        Some(1) => Some("Mono".to_string()),
-        Some(2) => Some("Stereo".to_string()),
-        Some(n) if n > 2 => Some("Multichannel".to_string()),
-        _ => None,
-    }
-}
-
-pub fn read_track_with_options(
-    path: &Path,
-    id: u64,
-    opts: &ReadOptions,
-) -> Result<Track, String> {
-    let meta = fs::metadata(path).ok();
-    let file_size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-    let file_mod_date = meta
-        .as_ref()
-        .map(|m| format_system_time(m.modified()))
-        .unwrap_or_default();
-    let file_create_date = meta
-        .as_ref()
-        .map(|m| format_system_time(m.created()))
-        .unwrap_or_default();
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_string();
-
-    if is_asf_path(path) {
-        let (tags, covers, properties) =
-            crate::core::asf::read_asf_tags_with_mappings(path, &opts.field_mappings)?;
-        let cover_count = covers.len();
-        return Ok(Track {
+    fn into_track(
+        self,
+        id: u64,
+        path: &Path,
+        tags: TagData,
+        cover_count: usize,
+        properties: AudioProperties,
+        (tag_summary, tag_read): (String, String),
+    ) -> Track {
+        Track {
             id,
             path: path.to_path_buf(),
-            file_name,
-            original_tags: tags.clone(),
-            current_tags: tags,
-            original_has_cover: cover_count > 0,
-            original_cover_count: cover_count,
-            cover_edit: CoverEdit::Unchanged { cover_count },
-            properties,
-            tag_summary: "WMA".to_string(),
-            tag_read: "ASF".to_string(),
-            file_size_bytes,
-            file_mod_date,
-            file_create_date,
-            subsong_index: None,
-            subsong_count: None,
-            last_error: None,
-        });
-    }
-
-    if is_matroska_path(path) {
-        let (tags, covers, properties, _chapters) =
-            crate::core::matroska::read_matroska_tags_with_mappings(path, &opts.field_mappings)?;
-        let cover_count = covers.len();
-        return Ok(Track {
-            id,
-            path: path.to_path_buf(),
-            file_name,
-            original_tags: tags.clone(),
-            current_tags: tags,
-            original_has_cover: cover_count > 0,
-            original_cover_count: cover_count,
-            cover_edit: CoverEdit::Unchanged { cover_count },
-            properties,
-            tag_summary: "Matroska".to_string(),
-            tag_read: "Matroska".to_string(),
-            file_size_bytes,
-            file_mod_date,
-            file_create_date,
-            subsong_index: None,
-            subsong_count: None,
-            last_error: None,
-        });
-    }
-
-    if crate::core::ape_ext::is_ape_ext_path(path) {
-        let (tags, covers, properties, tag_summary, tag_read) =
-            crate::core::ape_ext::read_ape_ext_tags(path, &opts.tag_config, &opts.field_mappings)?;
-        let cover_count = covers.len();
-        return Ok(Track {
-            id,
-            path: path.to_path_buf(),
-            file_name,
+            file_name: self.file_name,
             original_tags: tags.clone(),
             current_tags: tags,
             original_has_cover: cover_count > 0,
@@ -459,13 +81,70 @@ pub fn read_track_with_options(
             properties,
             tag_summary,
             tag_read,
-            file_size_bytes,
-            file_mod_date,
-            file_create_date,
+            file_size_bytes: self.file_size_bytes,
+            file_mod_date: self.file_mod_date,
+            file_create_date: self.file_create_date,
             subsong_index: None,
             subsong_count: None,
             last_error: None,
-        });
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReadOptions {
+    pub tag_config: TagConfig,
+    pub field_mappings: Vec<FieldMappingRule>,
+    pub list_chapters_as_files: bool,
+}
+
+pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
+    read_track_with_options(path, id, &ReadOptions::default())
+}
+
+pub fn read_track_with_options(
+    path: &Path,
+    id: u64,
+    opts: &ReadOptions,
+) -> Result<Track, String> {
+    let fmeta = FileMeta::from_path(path);
+
+    if is_asf_path(path) {
+        let (tags, covers, properties) = read_asf_tags_with_mappings(path, &opts.field_mappings)?;
+        return Ok(fmeta.into_track(
+            id,
+            path,
+            tags,
+            covers.len(),
+            properties,
+            ("WMA".to_string(), "ASF".to_string()),
+        ));
+    }
+
+    if is_matroska_path(path) {
+        let (tags, covers, properties, _chapters) =
+            read_matroska_tags_with_mappings(path, &opts.field_mappings)?;
+        return Ok(fmeta.into_track(
+            id,
+            path,
+            tags,
+            covers.len(),
+            properties,
+            ("Matroska".to_string(), "Matroska".to_string()),
+        ));
+    }
+
+    if is_ape_ext_path(path) {
+        let (tags, covers, properties, tag_summary, tag_read) =
+            read_ape_ext_tags(path, &opts.tag_config, &opts.field_mappings)?;
+        return Ok(fmeta.into_track(
+            id,
+            path,
+            tags,
+            covers.len(),
+            properties,
+            (tag_summary, tag_read),
+        ));
     }
 
     let probe = Probe::open(path)
@@ -656,7 +335,7 @@ pub fn read_track_with_options(
                 let generic = Tag::from(riff.clone());
                 read_generic_tag_into(
                     &generic,
-                    Some(TagFamily::Riff),
+                    Some(crate::core::settings::TagFamily::Riff),
                     &opts.field_mappings,
                     &mut tags,
                 );
@@ -777,84 +456,12 @@ pub fn read_track_with_options(
         tag_read = present_types[0].to_string();
     }
 
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_string();
-
-    Ok(Track {
+    Ok(fmeta.into_track(
         id,
-        path: path.to_path_buf(),
-        file_name,
-        original_tags: tags.clone(),
-        current_tags: tags,
-        original_has_cover: cover_count > 0,
-        original_cover_count: cover_count,
-        cover_edit: CoverEdit::Unchanged { cover_count },
+        path,
+        tags,
+        cover_count,
         properties,
-        tag_summary,
-        tag_read,
-        file_size_bytes,
-        file_mod_date,
-        file_create_date,
-        subsong_index: None,
-        subsong_count: None,
-        last_error: None,
-    })
+        (tag_summary, tag_read),
+    ))
 }
-
-pub fn read_tracks_with_chapters(
-    path: &Path,
-    alloc_id: &dyn Fn() -> u64,
-    opts: &ReadOptions,
-) -> Result<Vec<Track>, String> {
-    let base = read_track_with_options(path, alloc_id(), opts)?;
-    if !opts.list_chapters_as_files {
-        return Ok(vec![base]);
-    }
-
-    let chapters = if is_matroska_path(path) {
-        crate::core::matroska::read_matroska_tags(path)
-            .map(|(_, _, _, ch)| ch)
-            .unwrap_or_default()
-    } else if is_mp4_path(path) {
-        extract_mp4_chapters(path)
-    } else {
-        Vec::new()
-    };
-
-    if chapters.is_empty() {
-        return Ok(vec![base]);
-    }
-
-    let total_secs = base.properties.duration_secs;
-    let count = chapters.len() as u32;
-    let mut out = Vec::with_capacity(chapters.len());
-    for (idx, ch) in chapters.iter().enumerate() {
-        let mut tr = base.clone();
-        if idx > 0 {
-            tr.id = alloc_id();
-        }
-        tr.subsong_index = Some((idx + 1) as u32);
-        tr.subsong_count = Some(count);
-        let end_ms = ch
-            .end_ms
-            .or_else(|| chapters.get(idx + 1).map(|next| next.start_ms))
-            .unwrap_or(total_secs.saturating_mul(1000));
-        if end_ms >= ch.start_ms {
-            tr.properties.duration_secs = (end_ms - ch.start_ms) / 1000;
-        }
-        if !ch.title.trim().is_empty() {
-            tr.current_tags.title = ch.title.trim().to_string();
-            tr.original_tags.title = tr.current_tags.title.clone();
-        }
-        let track_str = (idx + 1).to_string();
-        tr.current_tags.track = track_str.clone();
-        tr.original_tags.track = track_str;
-        out.push(tr);
-    }
-
-    Ok(out)
-}
-

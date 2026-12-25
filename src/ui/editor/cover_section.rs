@@ -48,10 +48,10 @@ pub(super) fn render_cover_section(
     dirty_color: egui::Color32,
 ) {
     let s = app.strings();
-    let cover_dirty = app.selected_ids.iter().any(|id| {
-        app.track_index_by_id
-            .get(id)
-            .is_some_and(|&idx| app.tracks[idx].cover_edit.is_dirty())
+    let cover_dirty = app.ws.selected_ids.iter().any(|id| {
+        app.ws
+            .track_by_id(*id)
+            .is_some_and(|t| t.cover_edit.is_dirty())
     });
 
     let summary = app.summarize_selected_cover();
@@ -146,7 +146,7 @@ pub(super) fn render_cover_section(
                 }
                 let cover_idx = app.selected_cover_idx;
                 let art = &arts[cover_idx];
-                let first_id = app.selected_ids.iter().next().copied().unwrap_or(0);
+                let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
                 let cache_id = first_id.wrapping_mul(31).wrapping_add(cover_idx as u64);
                 if let Some(tex_id) = ensure_cover_texture(app, &ctx, art, cache_id) {
                     let img_resp = ui
@@ -263,7 +263,7 @@ pub(super) fn render_cover_section(
         && let Some((arts, cover_idx)) = &single_loaded_art
         && let Some(art) = arts.get(*cover_idx).cloned()
     {
-        let first_id = app.selected_ids.iter().next().copied().unwrap_or(0);
+        let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
         let cache_id = first_id.wrapping_mul(31).wrapping_add(*cover_idx as u64);
         if let Some(tex_id) = ensure_cover_texture(app, &ctx, &art, cache_id) {
             show_cover_lightbox_window(
@@ -328,18 +328,18 @@ pub(super) fn render_cover_section(
                 .on_hover_text(s.editor_cover_revert)
                 .clicked()
         {
-            let ids: Vec<u64> = app.selected_ids.iter().copied().collect();
-            let before = app.capture_snapshots(&ids);
+            let ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
+            let before = app.ws.capture_snapshots(&ids);
             for &id in &ids {
-                if let Some(&idx) = app.track_index_by_id.get(&id) {
-                    let orig = app.tracks[idx].original_cover_count;
-                    app.tracks[idx].cover_edit = CoverEdit::Unchanged { cover_count: orig };
+                if let Some(tr) = app.ws.track_by_id_mut(id) {
+                    let orig = tr.original_cover_count;
+                    tr.cover_edit = CoverEdit::Unchanged { cover_count: orig };
                 }
             }
-            app.push_tag_history(s.hist_cover_revert, before, None);
+            app.ws.push_tag_history(s.hist_cover_revert, before, None);
             app.selected_cover_idx = 0;
             app.cover_texture = None;
-            app.view_dirty = true;
+            app.ws.view_dirty = true;
         }
     });
 }

@@ -3,8 +3,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use lofty::picture::PictureType;
 use serde::{Deserialize, Serialize};
+
+pub use crate::core::history::{HistoryEntry, HistoryPayload, TrackSnapshot, UndoHistory};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FieldKey {
@@ -181,40 +182,6 @@ impl CoverKind {
             .copied()
             .find(|k| k.label().eq_ignore_ascii_case(label.trim()))
             .unwrap_or(CoverKind::Other)
-    }
-
-    pub fn to_lofty(self) -> PictureType {
-        match self {
-            CoverKind::Front => PictureType::CoverFront,
-            CoverKind::Back => PictureType::CoverBack,
-            CoverKind::Leaflet => PictureType::Leaflet,
-            CoverKind::Media => PictureType::Media,
-            CoverKind::LeadArtist => PictureType::LeadArtist,
-            CoverKind::Artist => PictureType::Artist,
-            CoverKind::Conductor => PictureType::Conductor,
-            CoverKind::Band => PictureType::Band,
-            CoverKind::Composer => PictureType::Composer,
-            CoverKind::Lyricist => PictureType::Lyricist,
-            CoverKind::Illustration => PictureType::Illustration,
-            CoverKind::Other => PictureType::Other,
-        }
-    }
-
-    pub fn from_lofty(pt: PictureType) -> Self {
-        match pt {
-            PictureType::CoverFront => CoverKind::Front,
-            PictureType::CoverBack => CoverKind::Back,
-            PictureType::Leaflet => CoverKind::Leaflet,
-            PictureType::Media => CoverKind::Media,
-            PictureType::LeadArtist => CoverKind::LeadArtist,
-            PictureType::Artist => CoverKind::Artist,
-            PictureType::Conductor => CoverKind::Conductor,
-            PictureType::Band => CoverKind::Band,
-            PictureType::Composer => CoverKind::Composer,
-            PictureType::Lyricist => CoverKind::Lyricist,
-            PictureType::Illustration => CoverKind::Illustration,
-            _ => CoverKind::Other,
-        }
     }
 }
 
@@ -617,112 +584,4 @@ pub enum MultiCoverSummary {
     SingleLoaded(Vec<CoverArt>),
     SingleOnDisk,
     Mixed,
-}
-
-#[derive(Debug, Clone)]
-pub struct TrackSnapshot {
-    pub track_id: u64,
-    pub tags: TagData,
-    pub cover_edit: CoverEdit,
-}
-
-impl TrackSnapshot {
-    pub fn from_track(track: &Track) -> Self {
-        Self {
-            track_id: track.id,
-            tags: track.current_tags.clone(),
-            cover_edit: track.cover_edit.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum HistoryPayload {
-    Tags {
-        before: Vec<TrackSnapshot>,
-        after: Vec<TrackSnapshot>,
-    },
-    Rename {
-        /// (track_id, old_path, new_path)
-        moves: Vec<(u64, PathBuf, PathBuf)>,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct HistoryEntry {
-    pub label: String,
-    pub payload: HistoryPayload,
-    pub coalesce_tag: Option<(u64, FieldKey)>,
-}
-
-#[derive(Debug, Default)]
-pub struct UndoHistory {
-    undo_stack: Vec<HistoryEntry>,
-    redo_stack: Vec<HistoryEntry>,
-}
-
-impl UndoHistory {
-    const MAX_ENTRIES: usize = 64;
-
-    pub fn push(&mut self, entry: HistoryEntry) {
-        let is_empty = match &entry.payload {
-            HistoryPayload::Tags { before, .. } => before.is_empty(),
-            HistoryPayload::Rename { moves } => moves.is_empty(),
-        };
-        if is_empty {
-            return;
-        }
-        self.redo_stack.clear();
-
-        if let Some(tag) = entry.coalesce_tag
-            && let HistoryPayload::Tags {
-                after: new_after, ..
-            } = &entry.payload
-            && let Some(last) = self.undo_stack.last_mut()
-            && last.coalesce_tag == Some(tag)
-            && let HistoryPayload::Tags { after, .. } = &mut last.payload
-            && after.len() == new_after.len()
-        {
-            *after = new_after.clone();
-            return;
-        }
-
-        self.undo_stack.push(entry);
-        if self.undo_stack.len() > Self::MAX_ENTRIES {
-            self.undo_stack.remove(0);
-        }
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
-    }
-
-    pub fn undo_label(&self) -> Option<&str> {
-        self.undo_stack.last().map(|e| e.label.as_str())
-    }
-
-    pub fn redo_label(&self) -> Option<&str> {
-        self.redo_stack.last().map(|e| e.label.as_str())
-    }
-
-    pub fn pop_undo(&mut self) -> Option<HistoryEntry> {
-        let entry = self.undo_stack.pop()?;
-        self.redo_stack.push(entry.clone());
-        Some(entry)
-    }
-
-    pub fn pop_redo(&mut self) -> Option<HistoryEntry> {
-        let entry = self.redo_stack.pop()?;
-        self.undo_stack.push(entry.clone());
-        Some(entry)
-    }
-
-    pub fn clear(&mut self) {
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-    }
 }
