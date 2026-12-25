@@ -1,8 +1,8 @@
 use std::path::Path;
 
+use crate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
 use crate::core::cover_ops::{
-    CoverModifyOp, apply_cover_modify_to_list, copy_cover_to_clipboard,
-    load_cover_from_image_file_typed, paste_cover_from_clipboard,
+    copy_cover_to_clipboard, load_cover_from_image_file_typed, paste_cover_from_clipboard,
 };
 use crate::core::model::{CoverArt, CoverEdit, CoverKind, MultiCoverSummary, Track};
 use crate::ui::KrateApp;

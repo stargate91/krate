@@ -3,6 +3,7 @@ use eframe::egui;
 use crate::core::cover_ops::{load_cover_from_image_file_typed, paste_cover_from_clipboard};
 use crate::core::io::common_extended_field_suggestions;
 use crate::core::model::{CoverEdit, CoverKind, FieldKey, Track};
+use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
 use crate::ui::icons::{IconKind, small_icon_button};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::core::model::CoverArt;
@@ -310,19 +311,13 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
                     let c_idx = app.dialogs.extended.cover_idx;
                     let art = &mut app.dialogs.extended.covers[c_idx];
                     let tex_key = format!("ext_cov_{c_idx}_{}", art.data.len());
-                    let tex_id = app
-                        .dialogs
-                        .extended.cover_textures
-                        .entry(tex_key.clone())
-                        .or_insert_with(|| {
-                            let img = image::load_from_memory(&art.data)
-                                .map(|i| i.thumbnail(220, 220).to_rgba8())
-                                .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
-                            let sz = [img.width() as usize, img.height() as usize];
-                            let cimg = egui::ColorImage::from_rgba_unmultiplied(sz, &img.into_raw());
-                            ctx.load_texture(tex_key, cimg, egui::TextureOptions::LINEAR)
-                        })
-                        .id();
+                    let tex_id = ensure_cached_thumbnail_texture(
+                        ctx,
+                        &mut app.dialogs.extended.cover_textures,
+                        &tex_key,
+                        &art.data,
+                        220,
+                    );
                     cols[1].image((tex_id, egui::vec2(170.0, 170.0)));
 
                     let dims = match (art.width, art.height) {

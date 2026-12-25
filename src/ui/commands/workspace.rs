@@ -114,7 +114,7 @@ impl KrateApp {
                 library_db_path: self
                     .settings
                     .library_enabled
-                    .then(crate::core::settings::default_library_db_path),
+                    .then(crate::core::platform::default_library_db_path),
             },
         });
     }
@@ -219,7 +219,7 @@ impl KrateApp {
                 library_db_path: self
                     .settings
                     .library_enabled
-                    .then(crate::core::settings::default_library_db_path),
+                    .then(crate::core::platform::default_library_db_path),
             },
         });
     }

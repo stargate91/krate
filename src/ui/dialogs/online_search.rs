@@ -15,6 +15,7 @@ use crate::core::online_types::{
 };
 use crate::core::src_script::load_src_scripts;
 use crate::core::websources::{default_websources_dir, load_web_sources};
+use crate::ui::cover_preview::{load_cover_texture_from_bytes, show_cover_lightbox_window};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
@@ -90,14 +91,7 @@ fn ensure_mb_cover_texture(
     {
         return Some(tex.id());
     }
-    let img = image::load_from_memory(&art.data).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &img.into_raw());
-    let tex = ctx.load_texture(
-        format!("mb_cover_{mbid}"),
-        color_img,
-        egui::TextureOptions::LINEAR,
-    );
+    let tex = load_cover_texture_from_bytes(ctx, format!("mb_cover_{mbid}"), &art.data, None)?;
     let id = tex.id();
     app.dialogs.online.cover_texture = Some((mbid.to_string(), tex));
     Some(id)
@@ -626,32 +620,16 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             .cloned()
         && let Some(detail) = &app.dialogs.online.selected_detail
     {
-        let mut zoom_open = true;
         let tex_key = format!("{}_{}", detail.id, app.dialogs.online.cover_preview_idx);
         if let Some(tex_id) = ensure_mb_cover_texture(app, ctx, &art, &tex_key) {
-            egui::Window::new("Cover Art Preview")
-                .open(&mut zoom_open)
-                .collapsible(false)
-                .resizable(true)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .show(ctx, |ui| {
-                    let w = art.width.unwrap_or(500) as f32;
-                    let h = art.height.unwrap_or(500) as f32;
-                    let max_side = 520.0;
-                    let scale = (max_side / w.max(h)).min(1.0);
-                    ui.image((tex_id, egui::vec2(w * scale, h * scale)));
-                    ui.label(format!(
-                        "{} | {}x{} px | {} KB | {}",
-                        art.pic_type.label(),
-                        art.width.unwrap_or(0),
-                        art.height.unwrap_or(0),
-                        art.size_kb(),
-                        art.mime_type
-                    ));
-                });
-        }
-        if !zoom_open {
-            app.dialogs.online.cover_zoom_open = false;
+            show_cover_lightbox_window(
+                ctx,
+                "Cover Art Preview",
+                tex_id,
+                &art,
+                520.0,
+                &mut app.dialogs.online.cover_zoom_open,
+            );
         }
     }
 

@@ -1,0 +1,641 @@
+use super::common::*;
+
+#[test]
+fn test_multi_select_keep_logic_and_revert() {
+    let mut t1 = make_track(1, "01.flac", "Song A", "Artist X", "Album Z");
+    let t2 = make_track(2, "02.flac", "Song B", "Artist X", "Album Z");
+
+    assert_eq!(
+        aggregate_field([&t1, &t2].into_iter(), FieldKey::Artist),
+        MultiFieldValue::Same("Artist X".to_string())
+    );
+    assert_eq!(
+        aggregate_field([&t1, &t2].into_iter(), FieldKey::Title),
+        MultiFieldValue::Keep
+    );
+
+    assert!(!t1.is_dirty());
+    t1.current_tags.title = "Edited Song A".to_string();
+    assert!(t1.is_dirty());
+    assert!(t1.is_field_dirty(FieldKey::Title));
+    assert_eq!(t1.diffs().len(), 1);
+    assert_eq!(t1.diffs()[0].old_value, "Song A");
+    assert_eq!(t1.diffs()[0].new_value, "Edited Song A");
+
+    t1.revert_field(FieldKey::Title);
+    assert!(!t1.is_dirty());
+    assert_eq!(t1.current_tags.title, "Song A");
+}
+
+
+#[test]
+fn test_track_numbering_wizard() {
+    let mut t1 = make_track(1, "a.mp3", "A", "Art", "Alb");
+    let mut t2 = make_track(2, "b.mp3", "B", "Art", "Alb");
+    t1.path = Path::new("/album1/a.mp3").to_path_buf();
+    t2.path = Path::new("/album1/b.mp3").to_path_buf();
+
+    let opts = NumberingOptions {
+        start_at: 1,
+        zero_pad: 2,
+        save_total: true,
+        reset_per_folder: true,
+        reset_per_disc: false,
+        ..Default::default()
+    };
+
+    let preview = preview_track_numbering(&[&t1, &t2], &opts);
+    assert_eq!(preview[0].new_track, "01");
+    assert_eq!(preview[0].new_total, "02");
+    assert_eq!(preview[1].new_track, "02");
+
+    let mut refs = [&mut t1, &mut t2];
+    apply_track_numbering(&mut refs, &opts);
+    assert_eq!(t1.current_tags.formatted_track(), "01/02");
+    assert_eq!(t2.current_tags.formatted_track(), "02/02");
+}
+
+
+#[test]
+fn test_batch_actions() {
+    assert_eq!(to_title_case("hello world (don't stop)"), "Hello World (Don't Stop)");
+    assert_eq!(to_sentence_case("HELLO. WORLD!"), "Hello. World!");
+    assert_eq!(trim_spaces("  too   many   spaces  ", true), "too many spaces");
+
+    let mut tracks = vec![make_track(
+        1,
+        "1.flac",
+        "  my   song (feat. Guest) ",
+        "the   band",
+        "album",
+    )];
+    let mut selected = HashSet::new();
+    selected.insert(1);
+
+    let trim_act = BatchAction::TrimWhitespace {
+        target: FieldTarget::AllTextFields,
+        collapse_inner: true,
+    };
+    let changed = apply_batch_action(&mut tracks, &selected, &trim_act).unwrap();
+    assert_eq!(changed, 2);
+    assert_eq!(tracks[0].current_tags.title, "my song (feat. Guest)");
+    assert_eq!(tracks[0].current_tags.artist, "the band");
+
+    let regex_act = BatchAction::RegexReplace {
+        target: FieldTarget::Single(FieldKey::Title),
+        pattern: r"\s*\(feat\..*\)".to_string(),
+        replacement: String::new(),
+        case_insensitive: true,
+        whole_words: false,
+    };
+    let preview = preview_batch_action(&[&tracks[0]], &regex_act).unwrap();
+    assert_eq!(preview[0].new_value, "my song");
+    apply_batch_action(&mut tracks, &selected, &regex_act).unwrap();
+    assert_eq!(tracks[0].current_tags.title, "my song");
+
+    let case_act = BatchAction::ChangeCase {
+        target: FieldTarget::Single(FieldKey::Title),
+        mode: CaseMode::TitleCase,
+    };
+    apply_batch_action(&mut tracks, &selected, &case_act).unwrap();
+    assert_eq!(tracks[0].current_tags.title, "My Song");
+
+    let fmt_act = BatchAction::FormatField {
+        target: FieldKey::AlbumArtist,
+        template: "%artist%".to_string(),
+        pad_track: true,
+    };
+    apply_batch_action(&mut tracks, &selected, &fmt_act).unwrap();
+    assert_eq!(tracks[0].current_tags.album_artist, "the band");
+}
+
+
+#[test]
+fn test_undo_history_coalescing_and_action_groups() {
+    let mut t = make_track(1, "song.flac", "  hello   world (feat. X) ", "the band", "");
+    let before1 = vec![TrackSnapshot::from_track(&t)];
+    t.current_tags.title = "A".to_string();
+    let after1 = vec![TrackSnapshot::from_track(&t)];
+
+    let mut history = UndoHistory::default();
+    history.push(HistoryEntry {
+        label: "Cím szerkesztése".to_string(),
+        payload: HistoryPayload::Tags {
+            before: before1.clone(),
+            after: after1,
+        },
+        coalesce_tag: Some((1, FieldKey::Title)),
+    });
+
+    // Second edit on same (track, field) should coalesce into 1 undo step
+    let before2 = vec![TrackSnapshot::from_track(&t)];
+    t.current_tags.title = "AB".to_string();
+    let after2 = vec![TrackSnapshot::from_track(&t)];
+    history.push(HistoryEntry {
+        label: "Cím szerkesztése".to_string(),
+        payload: HistoryPayload::Tags {
+            before: before2,
+            after: after2,
+        },
+        coalesce_tag: Some((1, FieldKey::Title)),
+    });
+
+    let popped = history.pop_undo().expect("undo entry");
+    match popped.payload {
+        HistoryPayload::Tags { before, after } => {
+            assert_eq!(before[0].tags.title, "  hello   world (feat. X) ");
+            assert_eq!(after[0].tags.title, "AB");
+        }
+        _ => panic!("expected tags payload"),
+    }
+    assert!(!history.can_undo());
+    assert!(history.can_redo());
+
+    // Action group test
+    let mut tracks = vec![make_track(
+        1,
+        "1.flac",
+        "  hello   world (feat. guest) ",
+        "  the   artist ",
+        "album",
+    )];
+    let mut sel = HashSet::new();
+    sel.insert(1);
+    let groups = default_action_groups();
+    apply_action_group(&mut tracks, &sel, &groups[0]).unwrap();
+    assert_eq!(tracks[0].current_tags.title, "Hello World (Feat. Guest)");
+    assert_eq!(tracks[0].current_tags.album_artist, "the artist");
+}
+
+
+#[test]
+fn test_locales_en_json_deserializes() {
+    let s = Locale::En.strings();
+    assert!(!s.menu_file.is_empty());
+    assert_eq!(s.field_label(FieldKey::Title), "Title");
+    assert_eq!(s.column_label(ColumnId::FileName), "Filename");
+
+    let raw = include_str!("../../locales/en.json");
+    let parsed = Locale::validate_json(raw).expect("locales/en.json must deserialize cleanly");
+    assert_eq!(parsed.btn_save, "Save");
+
+    let raw_hu = include_str!("../../locales/hu.json");
+    let parsed_hu = Locale::validate_json(raw_hu).expect("locales/hu.json must deserialize cleanly");
+    assert_eq!(parsed_hu.btn_save, "Mentés");
+    assert_eq!(Locale::Hu.strings().menu_file, "Fájl");
+}
+
+
+#[test]
+fn test_phase3_and_4_extended_cleanup_converters_export() {
+    let mut t = make_track(1, "01 - Artist - Title.flac", "Title", "Artist", "Album");
+    t.current_tags.genre = "Rock; Pop; Rock".to_string();
+    t.current_tags.comment = "rip note".to_string();
+    let mut sel = HashSet::new();
+    sel.insert(1);
+
+    let mut list = vec![t];
+    apply_batch_action(
+        &mut list,
+        &sel,
+        &BatchAction::SplitFieldBySeparator {
+            field_name: "GENRE".to_string(),
+            separator: "; ".to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(list[0].current_tags.genre, "Rock\\\\Pop\\\\Rock");
+
+    apply_batch_action(
+        &mut list,
+        &sel,
+        &BatchAction::RemoveDuplicateFields {
+            field_name: Some("GENRE".to_string()),
+        },
+    )
+    .unwrap();
+    assert_eq!(list[0].current_tags.genre, "Rock\\\\Pop");
+
+    apply_batch_action(
+        &mut list,
+        &sel,
+        &BatchAction::GuessValues {
+            source_template: "%artist% / %title%".to_string(),
+            target_pattern: "%albumartist% / %composer%".to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(list[0].current_tags.album_artist, "Artist");
+    assert_eq!(list[0].current_tags.composer, "Title");
+
+    apply_batch_action(
+        &mut list,
+        &sel,
+        &BatchAction::RemoveFieldsExcept {
+            keep_fields: vec!["TITLE".to_string(), "ARTIST".to_string(), "GENRE".to_string()],
+        },
+    )
+    .unwrap();
+    assert_eq!(list[0].current_tags.comment, "");
+    assert_eq!(list[0].current_tags.album, "");
+    assert_eq!(list[0].current_tags.title, "Title");
+
+    let f2f = preview_filename_to_filename(
+        &[&list[0]],
+        "%track% - %artist% - %title%",
+        "%track%. %title% (%artist%)",
+    )
+    .unwrap();
+    assert_eq!(f2f[0].new_name, "01. Title (Artist).flac");
+
+    let txt_prev =
+        preview_text_file_to_tag(&[&list[0]], "99 | New Album | Synth", "%track% | %album% | %genre%")
+            .unwrap();
+    assert!(txt_prev[0].matched);
+    assert_eq!(txt_prev[0].updates[0], ("TRACK".to_string(), "".to_string(), "99".to_string()));
+
+    let m3u = render_playlist(
+        &[&list[0]],
+        Path::new("/music/album.m3u8"),
+        &PlaylistOptions {
+            format: PlaylistFormat::M3u8,
+            relative_paths: true,
+            title_template: "%artist% - %title%".to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(m3u.contains("#EXTM3U"));
+    assert!(m3u.contains("01 - Artist - Title.flac"));
+
+    let csv = render_metadata_export(&[&list[0]], ExportFormat::Csv, "", "", "");
+    assert!(csv.contains("Title,Artist"));
+    let json = render_metadata_export(&[&list[0]], ExportFormat::Json, "", "", "");
+    assert!(json.contains("\"title\": \"Title\""));
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let flac = dir.path().join("strip.flac");
+    write_minimal_flac(&flac);
+    let mut tr = read_track(&flac, 10).unwrap();
+    tr.current_tags.title = "To Strip".to_string();
+    save_track(&tr).unwrap();
+    strip_all_tags_from_path(&flac).unwrap();
+    let stripped = read_track(&flac, 10).unwrap();
+    assert_eq!(stripped.current_tags.title, "");
+}
+
+
+#[test]
+fn phase4_extended_actions_codepage_import_text_and_f2t_any_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let audio_path = dir.path().join("CAT001 - hello (world).mp3");
+    write_minimal_mp3(&audio_path);
+    let lyrics_path = dir.path().join("Lyrics.txt");
+    fs::write(&lyrics_path, "Verse 1\nChorus\n").unwrap();
+
+    let mut tr = read_track(&audio_path, 1).unwrap();
+    tr.current_tags.artist = "Artist".to_string();
+    // Simulate Latin-1 misdecoded Hungarian windows-1250 bytes: 'Árvíztűrő' -> bytes for windows-1250
+    // In windows-1250, 'ő' is 0xF5 (Latin-1 'õ') and 'ű' is 0xFB (Latin-1 'û')
+    let mojibake = "\u{00F5}\u{00FB}";
+    assert_eq!(convert_codepage_str(mojibake, "windows-1250").unwrap(), "őű");
+
+    // Custom delimiter title case
+    assert_eq!(
+        to_title_case_with_delimiters("hello-world (mix)", " (-"),
+        "Hello-World (Mix)"
+    );
+
+    // Filename -> Tag supporting extended fields (%catalognumber%)
+    let f2t = preview_filename_to_tag_any(&[&tr], "%catalognumber% - %title%").unwrap();
+    assert!(f2t[0].matched);
+    assert!(
+        f2t[0]
+            .updates
+            .iter()
+            .any(|(k, _, v)| k == "CATALOGNUMBER" && v == "CAT001")
+    );
+
+    // Custom field Replace & _FILENAME ChangeCase preview
+    let mut ids = HashSet::new();
+    ids.insert(tr.id);
+    tr.current_tags.set_any("PUBLISHER", "old label".to_string());
+    let custom_act = BatchAction::SimpleReplace {
+        target: FieldTarget::Custom("PUBLISHER".to_string()),
+        find: "old".to_string(),
+        replace: "new".to_string(),
+        case_sensitive: false,
+        whole_words: true,
+    };
+    let n = apply_batch_action(std::slice::from_mut(&mut tr), &ids, &custom_act).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(tr.current_tags.get_any("PUBLISHER"), "new label");
+
+    let fn_act = BatchAction::ChangeCase {
+        target: FieldTarget::Filename,
+        mode: CaseMode::Upper,
+    };
+    let renames = collect_filename_renames(&[&tr], &fn_act).unwrap();
+    assert_eq!(renames.len(), 1);
+    assert_eq!(renames[0].2, "CAT001 - HELLO (WORLD).mp3");
+
+    // Import Text File action
+    let import_act = BatchAction::ImportTextFile {
+        target_field: "UNSYNCEDLYRICS".to_string(),
+        file_pattern: "Lyrics.txt".to_string(),
+    };
+    apply_batch_action(std::slice::from_mut(&mut tr), &ids, &import_act).unwrap();
+    assert_eq!(tr.current_tags.get_any("UNSYNCEDLYRICS"), "Verse 1\nChorus");
+
+    // Adjust Cover to PNG
+    let art = CoverArt::from_bytes("image/png", minimal_1x1_png());
+    let converted = adjust_cover_image_fmt(&art, None, CoverTargetFormat::Jpeg, 85).unwrap();
+    assert_eq!(converted.mime_type, "image/jpeg");
+    let png_back = adjust_cover_image_fmt(&converted, None, CoverTargetFormat::Png, 85).unwrap();
+    assert_eq!(png_back.mime_type, "image/png");
+}
+
+
+#[test]
+fn phase6_playlists_cue_tools_and_settings_backup_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder_a = dir.path().join("AlbumA");
+    let folder_b = dir.path().join("AlbumB");
+    fs::create_dir_all(&folder_a).unwrap();
+    fs::create_dir_all(&folder_b).unwrap();
+
+    // M3U8, PLS, and CUE parsing (preserving entry order)
+    let m3u_path = dir.path().join("list.m3u8");
+    fs::write(
+        &m3u_path,
+        "#EXTM3U\n#EXTINF:120,Song 2\nAlbumB/02.flac\n#EXTINF:100,Song 1\nAlbumA/01.mp3\n",
+    )
+    .unwrap();
+    let m3u_paths = parse_playlist_or_cue_paths(&m3u_path).unwrap();
+    assert_eq!(
+        m3u_paths,
+        vec![
+            dir.path().join("AlbumB/02.flac"),
+            dir.path().join("AlbumA/01.mp3")
+        ]
+    );
+
+    let pls_path = dir.path().join("list.pls");
+    fs::write(&pls_path, "[playlist]\nFile1=AlbumB/02.flac\nNumberOfEntries=1\n").unwrap();
+    let pls_paths = parse_playlist_or_cue_paths(&pls_path).unwrap();
+    assert_eq!(pls_paths, vec![dir.path().join("AlbumB/02.flac")]);
+
+    let cue_path = dir.path().join("disc.cue");
+    fs::write(&cue_path, "PERFORMER \"Art\"\nFILE \"AlbumA/CDImage.flac\" WAVE\n  TRACK 01 AUDIO\n").unwrap();
+    let cue_paths = parse_playlist_or_cue_paths(&cue_path).unwrap();
+    assert_eq!(cue_paths, vec![dir.path().join("AlbumA/CDImage.flac")]);
+
+    // Per-folder / partitioned playlist generation
+    let mut t1 = make_track(1, "01.flac", "T1", "Art", "AlbA");
+    t1.path = folder_a.join("01.flac");
+    let mut t2 = make_track(2, "02.flac", "T2", "Art", "AlbB");
+    t2.path = folder_b.join("02.flac");
+
+    let written =
+        generate_playlists_per_folder(&[&t1, &t2], "%_folderpath%\\%album%", &PlaylistOptions::default()).unwrap();
+    assert_eq!(written.len(), 2);
+    assert!(folder_a.join("AlbA.m3u8").exists());
+    assert!(folder_b.join("AlbB.m3u8").exists());
+
+    // Quoted command argument splitting + Settings backup export/import
+    assert_eq!(
+        krate::ui::split_command_args("--title \"My Track\" \"C:\\Music Files\\01.mp3\""),
+        vec!["--title", "My Track", "C:\\Music Files\\01.mp3"]
+    );
+
+    let mut cfg = AppSettings::default();
+    cfg.locale = Locale::En;
+    cfg.external_tools.push(ExternalToolDef {
+        name: "Audacity".to_string(),
+        executable: "audacity".to_string(),
+        args_template: "\"%_path%\"".to_string(),
+        for_all_selected: false,
+    });
+    let _json = cfg.export_settings_json().unwrap();
+    let cfg = AppSettings::default();
+    assert_eq!(
+        cfg.column_defs
+            .iter()
+            .find(|c| c.builtin_id == Some(ColumnId::FileName))
+            .and_then(|c| c.edit_field.as_deref()),
+        Some("_FILENAME")
+    );
+}
+
+
+#[test]
+fn mp3tag_parity_phase3_mta_cue_partitioned_export_and_natural_loop() {
+    // 1. Mp3tag .mta INI parse & format roundtrip
+    let mta_raw = "[#0]\nT=5\nF=ALBUMARTIST\n1=%artist%\n\n[#1]\nT=1\nF=TITLE\n1=0\n\n[#2]\nT=12\n1=cover.jpg\n";
+    let grp = parse_mta_ini("Test MTA", mta_raw).unwrap();
+    assert_eq!(grp.actions.len(), 3);
+    assert!(matches!(grp.actions[2], BatchAction::Cover(CoverBatchAction::ImportFromFile { .. })));
+    let exported_mta = format_mta_ini(&grp);
+    let reparsed = parse_mta_ini("Test MTA", &exported_mta).unwrap();
+    assert_eq!(reparsed.actions.len(), 3);
+
+    // 2. Natural numeric sorting in $loop(%track%)
+    let mut t10 = make_track(1, "10.flac", "Ten", "Art", "Alb");
+    t10.current_tags.track = "10".to_string();
+    let mut t2 = make_track(2, "02.flac", "Two", "Art", "Alb");
+    t2.current_tags.track = "2".to_string();
+    let mut t1 = make_track(3, "01.flac", "One", "Art", "Alb");
+    t1.current_tags.track = "1".to_string();
+    let loop_out = render_export_script(&[&t10, &t2, &t1], "$loop(%track%)%track%:%title%\n$loopend()");
+    assert_eq!(loop_out.content, "01:One\n02:Two\n10:Ten\n");
+
+    // 3. Full CUE sheet metadata parsing + Partitioned Export + M3U ANSI bytes
+    let dir = tempfile::tempdir().unwrap();
+    let cue_path = dir.path().join("album.cue");
+    fs::write(
+        &cue_path,
+        "REM GENRE Electronic\nREM DATE 2024\nPERFORMER \"Global Artist\"\nTITLE \"Global Album\"\nFILE \"01.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"First Track\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second Track\"\n    PERFORMER \"Guest Act\"\n    INDEX 01 03:45:00\n",
+    )
+    .unwrap();
+    let sheet = parse_cue_sheet(&cue_path).unwrap();
+    assert_eq!(sheet.album_title, "Global Album");
+    assert_eq!(sheet.genre, "Electronic");
+    assert_eq!(sheet.year, "2024");
+    assert_eq!(sheet.tracks.len(), 2);
+    assert_eq!(sheet.tracks[0].title, "First Track");
+    assert_eq!(sheet.tracks[1].performer, "Guest Act");
+
+    t1.path = dir.path().join("A").join("01.flac");
+    t2.path = dir.path().join("B").join("02.flac");
+    fs::create_dir_all(t1.path.parent().unwrap()).unwrap();
+    fs::create_dir_all(t2.path.parent().unwrap()).unwrap();
+    let written = export_metadata_partitioned(
+        &[&t1, &t2],
+        "$loop(%track%)%title%\n$loopend()",
+        "%_folderpath%list.txt",
+        false,
+    )
+    .unwrap();
+    assert_eq!(written.len(), 2);
+    assert!(dir.path().join("A/list.txt").exists());
+    assert!(dir.path().join("B/list.txt").exists());
+
+    let mut ansi_tr = make_track(9, "01.mp3", "Őrült", "Árpád", "Alb");
+    ansi_tr.path = dir.path().join("01.mp3");
+    let m3u_bytes = render_playlist_bytes(
+        &[&ansi_tr],
+        &dir.path().join("pl.m3u"),
+        &PlaylistOptions {
+            format: PlaylistFormat::M3u,
+            relative_paths: true,
+            title_template: "%artist% - %title%".to_string(),
+            ansi_encoding_for_m3u: true,
+        },
+    );
+    assert!(!m3u_bytes.is_empty());
+}
+
+
+#[test]
+fn extracted_core_helpers_cue_online_and_cover_modify() {
+    use std::collections::HashMap;
+    use krate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
+    use krate::core::cue::{CueSheet, CueTrackInfo, apply_cue_sheet_to_tracks};
+    use krate::core::online_types::{
+        MbReleaseDetail, MbTrackEntry, OnlineImportFields, apply_online_release_to_tracks,
+    };
+
+    // 1. CUE sheet application by path + positional fallback
+    let mut t1 = make_track(1, "01.flac", "", "", "");
+    let mut t2 = make_track(2, "02.flac", "", "", "");
+    let mut tracks = vec![t1.clone(), t2.clone()];
+    let idx_map: HashMap<u64, usize> = [(1, 0), (2, 1)].into_iter().collect();
+    let sheet = CueSheet {
+        album_title: "CUE Album".to_string(),
+        album_performer: "Album Performer".to_string(),
+        genre: "Electronic".to_string(),
+        year: "2024".to_string(),
+        tracks: vec![
+            CueTrackInfo {
+                track_number: 1,
+                title: "Intro".to_string(),
+                performer: String::new(),
+                file_path: Some(t1.path.clone()),
+                index01: "00:00:00".to_string(),
+            },
+            CueTrackInfo {
+                track_number: 2,
+                title: "Main".to_string(),
+                performer: "Guest".to_string(),
+                file_path: None,
+                index01: "03:15:00".to_string(),
+            },
+        ],
+    };
+    let applied = apply_cue_sheet_to_tracks(&mut tracks, &idx_map, &[1, 2], &sheet);
+    assert_eq!(applied, 2);
+    assert_eq!(tracks[0].current_tags.title, "Intro");
+    assert_eq!(tracks[0].current_tags.artist, "Album Performer");
+    assert_eq!(tracks[0].current_tags.track, "01");
+    assert_eq!(tracks[0].current_tags.track_total, "02");
+    assert_eq!(tracks[1].current_tags.artist, "Guest");
+
+    // 2. Online release application with gap slot, offset, and cover_only_mode
+    t1.current_tags.title = "KeepTitle".to_string();
+    t2.current_tags.title = "OldTitle".to_string();
+    let mut online_tracks = vec![t1, t2];
+    let detail = MbReleaseDetail {
+        id: "rel-1".to_string(),
+        title: "Online Album".to_string(),
+        artist: "Online Album Artist".to_string(),
+        year: "2025".to_string(),
+        genre: "Ambient".to_string(),
+        label: "TestLabel".to_string(),
+        catalog_no: "CAT-01".to_string(),
+        country: "DE".to_string(),
+        barcode: "123456".to_string(),
+        release_type: "Album".to_string(),
+        mb_album_id: "mb-alb".to_string(),
+        mb_artist_id: "mb-art".to_string(),
+        release_group_id: "mb-rg".to_string(),
+        disc_total: 1,
+        credits: vec![("PRODUCER".to_string(), "Prod".to_string())],
+        tracks: vec![
+            MbTrackEntry {
+                disc: 1,
+                position: 1,
+                total_in_disc: 2,
+                title: "Skipped".to_string(),
+                artist: "A".to_string(),
+                length_ms: None,
+                recording_id: String::new(),
+                track_mbid: String::new(),
+                isrc: String::new(),
+            },
+            MbTrackEntry {
+                disc: 1,
+                position: 2,
+                total_in_disc: 2,
+                title: "Matched".to_string(),
+                artist: "Track Artist".to_string(),
+                length_ms: None,
+                recording_id: String::new(),
+                track_mbid: "mb-trk-2".to_string(),
+                isrc: "ISRC2".to_string(),
+            },
+        ],
+    };
+    let cov = CoverArt::from_bytes("image/png", vec![1, 2, 3]);
+    let fields = OnlineImportFields::default();
+    let updated = apply_online_release_to_tracks(
+        &mut online_tracks,
+        &idx_map,
+        &[None, Some(2)],
+        &detail,
+        std::slice::from_ref(&cov),
+        0,
+        &fields,
+        true,
+        false,
+    );
+    assert_eq!(updated, 1);
+    assert_eq!(online_tracks[0].current_tags.title, "KeepTitle");
+    assert_eq!(online_tracks[1].current_tags.title, "Matched");
+    assert_eq!(online_tracks[1].current_tags.album, "Online Album");
+    assert_eq!(online_tracks[1].current_tags.get_any("ISRC"), "ISRC2");
+    assert_eq!(online_tracks[1].cover_edit, CoverEdit::Modified(vec![cov.clone()]));
+
+    // Verify track_offset + cover_only_mode keeps tags intact
+    let updated_offset = apply_online_release_to_tracks(
+        &mut online_tracks,
+        &idx_map,
+        &[Some(1)],
+        &detail,
+        std::slice::from_ref(&cov),
+        1,
+        &fields,
+        false,
+        true,
+    );
+    assert_eq!(updated_offset, 1);
+    assert_eq!(online_tracks[0].current_tags.title, "KeepTitle");
+    assert_eq!(online_tracks[0].cover_edit, CoverEdit::Modified(vec![cov.clone()]));
+
+    // 3. CoverModifyOp list helper
+    let mut list = vec![cov];
+    assert!(apply_cover_modify_to_list(
+        &mut list,
+        &CoverModifyOp::SetKind {
+            cover_idx: 0,
+            kind: CoverKind::Back,
+        }
+    ));
+    assert_eq!(list[0].pic_type, CoverKind::Back);
+    assert!(apply_cover_modify_to_list(&mut list, &CoverModifyOp::RemoveAt(0)));
+    assert!(list.is_empty());
+}
+
+
+
+
+
+

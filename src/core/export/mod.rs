@@ -8,8 +8,8 @@ pub use playlist::{
     generate_playlists_with_options, render_playlist, render_playlist_bytes,
 };
 pub use script::{
-    ExportEncoding, ExportOutput, ExportRenderContext, cmp_natural_ci,
-    default_export_configs_dir, export_metadata_partitioned, export_metadata_with_options,
-    export_script_presets, load_export_templates, render_export_script,
-    render_export_script_with_context, strip_filename_directive,
+    ExportEncoding, ExportOutput, ExportRenderContext, default_export_configs_dir,
+    export_metadata_partitioned, export_metadata_with_options, export_script_presets,
+    load_export_templates, render_export_script, render_export_script_with_context,
+    strip_filename_directive,
 };

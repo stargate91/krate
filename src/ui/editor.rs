@@ -5,6 +5,7 @@ use crate::core::model::{
 };
 use crate::core::settings::{FieldSize, TagInputKind, TagPanelFieldDef};
 use crate::ui::KrateApp;
+use crate::ui::cover_preview::{load_cover_texture_from_bytes, show_cover_lightbox_window};
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
 
 const GENRE_PRESETS: &[&str] = &[
@@ -101,15 +102,12 @@ fn ensure_cover_texture(
         return Some(tex.id());
     }
 
-    let img = image::load_from_memory(&art.data).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    let pixels = img.into_raw();
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-    let tex = ctx.load_texture(
+    let tex = load_cover_texture_from_bytes(
+        ctx,
         format!("cover_preview_{cache_key_id}_{data_len}"),
-        color_image,
-        egui::TextureOptions::LINEAR,
-    );
+        &art.data,
+        None,
+    )?;
     let tex_id = tex.id();
     app.cover_texture = Some((cache_key_id, data_len, tex));
     Some(tex_id)
@@ -784,29 +782,14 @@ fn render_cover_section(app: &mut KrateApp, ui: &mut egui::Ui, dirty_color: egui
         let first_id = app.selected_ids.iter().next().copied().unwrap_or(0);
         let cache_id = first_id.wrapping_mul(31).wrapping_add(*cover_idx as u64);
         if let Some(tex_id) = ensure_cover_texture(app, &ctx, &art, cache_id) {
-            let mut zoom_open = true;
-            egui::Window::new("Cover Art Lightbox")
-                .open(&mut zoom_open)
-                .collapsible(false)
-                .resizable(true)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .show(&ctx, |ui| {
-                    let w = art.width.unwrap_or(500) as f32;
-                    let h = art.height.unwrap_or(500) as f32;
-                    let scale = (560.0 / w.max(h)).min(1.0);
-                    ui.image((tex_id, egui::vec2(w * scale, h * scale)));
-                    ui.label(format!(
-                        "{} | {}x{} px | {} KB | {}",
-                        art.pic_type.label(),
-                        art.width.unwrap_or(0),
-                        art.height.unwrap_or(0),
-                        art.size_kb(),
-                        art.mime_type
-                    ));
-                });
-            if !zoom_open {
-                app.dialogs.cover_zoom_open = false;
-            }
+            show_cover_lightbox_window(
+                &ctx,
+                "Cover Art Lightbox",
+                tex_id,
+                &art,
+                560.0,
+                &mut app.dialogs.cover_zoom_open,
+            );
         }
     }
 

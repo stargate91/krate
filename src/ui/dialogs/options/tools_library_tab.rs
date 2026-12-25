@@ -1,10 +1,11 @@
 use eframe::egui;
 
+use crate::core::config_backup::{export_full_config_zip, import_full_config_zip};
 use crate::core::i18n::Locale;
-use crate::core::platform::register_windows_explorer_menu;
-use crate::core::settings::{
-    AppSettings, ExternalToolDef, default_library_db_path, detect_portable_dir,
+use crate::core::platform::{
+    default_library_db_path, detect_portable_dir, register_windows_explorer_menu,
 };
+use crate::core::settings::{AppSettings, ExternalToolDef};
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::worker::WorkerCommand;
@@ -151,7 +152,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .add_filter("ZIP Archive", &["zip"])
                 .save_file()
         {
-            match app.settings.export_full_config_zip(&path) {
+            match export_full_config_zip(&app.settings, &path) {
                 Ok(cnt) => {
                     app.status_message = format!("Exported full config backup ({cnt} files).");
                 }
@@ -163,7 +164,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .add_filter("ZIP Archive", &["zip"])
                 .pick_file()
         {
-            match AppSettings::import_full_config_zip(&path) {
+            match import_full_config_zip(&path) {
                 Ok((imported, cnt)) => {
                     app.settings = imported;
                     app.dialogs.export_templates =

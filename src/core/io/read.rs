@@ -2,10 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lofty::ape::ApeTag;
-use lofty::config::{ParseOptions, ParsingMode};
+use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::flac::FlacFile;
-use lofty::id3::v2::{Frame, GeneralEncapsulatedObject, Id3v2Tag, SynchronizedTextFrame};
 use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4File};
 use lofty::mpeg::MpegFile;
 use lofty::musepack::MpcFile;
@@ -20,12 +19,15 @@ use lofty::iff::aiff::AiffFile;
 use lofty::iff::dff::DffFile;
 use lofty::iff::wav::WavFile;
 
+use super::id3v2::read_id3v2_into;
+use super::inspect::{extract_mp4_chapters, id3v2_header_len};
 use super::mapping::{
     apply_field_or_extra, format_label, is_asf_path, is_matroska_path, is_mp4_path,
     item_key_to_extra_name, map_source_field, mp4_fourcc_to_extra, push_extra_unique,
     tag_type_label,
 };
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData, Track};
+use crate::core::date::format_system_time;
+use crate::core::model::{AudioProperties, CoverEdit, TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagConfig, TagFamily};
 
 #[derive(Debug, Clone, Default)]
@@ -48,7 +50,7 @@ fn read_multi_joined(tag: &Tag, key: ItemKey) -> Option<String> {
     }
 }
 
-fn read_generic_tag_into(
+pub(super) fn read_generic_tag_into(
     tag: &Tag,
     family: Option<TagFamily>,
     rules: &[FieldMappingRule],
@@ -106,185 +108,6 @@ fn read_generic_tag_into(
             apply_field_or_extra(tags, &target, vec![txt.to_string()]);
         }
     }
-}
-
-fn read_id3v2_into(id3v2: &Id3v2Tag, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
-    let generic = Tag::from(id3v2.clone());
-    read_generic_tag_into(&generic, Some(TagFamily::Id3v2), rules, tags);
-
-    for frame in id3v2.iter() {
-        match frame {
-            Frame::UserText(ut) => {
-                let desc = ut.description.trim();
-                if desc.is_empty() {
-                    continue;
-                }
-                let mapped = map_source_field(TagFamily::Id3v2, desc, rules);
-                let vals: Vec<String> = ut
-                    .content
-                    .split('\0')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !vals.is_empty() {
-                    apply_field_or_extra(tags, &mapped, vals);
-                }
-            }
-            Frame::Text(tf) => {
-                let fid = tf.id().as_str();
-                if let Some(rule) = rules.iter().find(|r| {
-                    r.tag_family == TagFamily::Id3v2 && r.source_field.eq_ignore_ascii_case(fid)
-                }) {
-                    let vals: Vec<String> = tf
-                        .value
-                        .split('\0')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    apply_field_or_extra(tags, &rule.target_field.to_ascii_uppercase(), vals);
-                }
-            }
-            Frame::Comment(cf) => {
-                let desc = cf.description.trim();
-                let content = cf.content.trim();
-                if content.is_empty() {
-                    continue;
-                }
-                let lang = std::str::from_utf8(&cf.language).unwrap_or("eng").to_ascii_uppercase();
-                let raw_key = if desc.is_empty() {
-                    if lang != "ENG" && !lang.trim().is_empty() {
-                        format!("COMMENT:{lang}")
-                    } else {
-                        continue;
-                    }
-                } else if lang != "ENG" && !lang.trim().is_empty() {
-                    format!("COMMENT:{lang}:{desc}")
-                } else {
-                    format!("COMMENT:{desc}")
-                };
-                let has_rule = rules.iter().any(|r| {
-                    r.tag_family == TagFamily::Id3v2
-                        && (r.source_field.eq_ignore_ascii_case(desc)
-                            || r.source_field.eq_ignore_ascii_case(&raw_key))
-                });
-                let target = if has_rule {
-                    if rules.iter().any(|r| {
-                        r.tag_family == TagFamily::Id3v2
-                            && r.source_field.eq_ignore_ascii_case(&raw_key)
-                    }) {
-                        map_source_field(TagFamily::Id3v2, &raw_key, rules)
-                    } else {
-                        map_source_field(TagFamily::Id3v2, desc, rules)
-                    }
-                } else {
-                    raw_key.to_ascii_uppercase()
-                };
-                push_extra_unique(tags, &target, content);
-            }
-            Frame::UnsynchronizedText(uslt) => {
-                let content = uslt.content.trim();
-                if content.is_empty() {
-                    continue;
-                }
-                let lang = std::str::from_utf8(&uslt.language)
-                    .unwrap_or("eng")
-                    .to_ascii_uppercase();
-                let desc = uslt.description.trim();
-                if !desc.is_empty() {
-                    push_extra_unique(tags, &format!("UNSYNCEDLYRICS:{lang}:{desc}"), content);
-                } else if lang != "ENG" && !lang.trim().is_empty() {
-                    push_extra_unique(tags, &format!("UNSYNCEDLYRICS:{lang}"), content);
-                } else {
-                    push_extra_unique(tags, "LYRICS", content);
-                }
-            }
-            Frame::UserUrl(wxxx) => {
-                let url = wxxx.content.trim();
-                if url.is_empty() {
-                    continue;
-                }
-                let desc = wxxx.description.trim();
-                let key = if desc.is_empty() {
-                    "WXXX".to_string()
-                } else {
-                    format!("WXXX:{}", desc.to_ascii_uppercase())
-                };
-                push_extra_unique(tags, &key, url);
-            }
-            Frame::UniqueFileIdentifier(ufid) => {
-                let owner = ufid.owner.trim();
-                if !owner.is_empty() {
-                    let hex_or_txt = match std::str::from_utf8(&ufid.identifier) {
-                        Ok(s) if s.chars().all(|c| c.is_ascii_graphic() || c == ' ') => s.to_string(),
-                        _ => ufid
-                            .identifier
-                            .iter()
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<String>(),
-                    };
-                    push_extra_unique(tags, &format!("UFID:{}", owner.to_ascii_uppercase()), &hex_or_txt);
-                }
-            }
-            Frame::Private(priv_f) => {
-                let owner = priv_f.owner.trim();
-                if !owner.is_empty() {
-                    let preview = format!("({} bytes)", priv_f.private_data.len());
-                    push_extra_unique(tags, &format!("PRIV:{}", owner.to_ascii_uppercase()), &preview);
-                }
-            }
-            Frame::Binary(bf) if bf.id().as_str() == "GEOB" => {
-                if let Ok(geob) =
-                    GeneralEncapsulatedObject::parse(&bf.data, ParsingMode::Relaxed, bf.flags())
-                {
-                    let desc = geob
-                        .descriptor
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or(geob.file_name.as_deref())
-                        .unwrap_or("OBJECT");
-                    let info = format!(
-                        "{} ({} bytes)",
-                        geob.mime_type.as_deref().unwrap_or("application/octet-stream"),
-                        geob.data.len()
-                    );
-                    push_extra_unique(tags, &format!("GEOB:{}", desc.to_ascii_uppercase()), &info);
-                }
-            }
-            Frame::Popularimeter(popm) => {
-                let email = popm.email.trim();
-                let popm_val = format!("{email}|{}|{}", popm.rating, popm.counter);
-                push_extra_unique(tags, "POPULARIMETER", &popm_val);
-                if popm.counter > 0 {
-                    push_extra_unique(tags, "PLAYCOUNTER", &popm.counter.to_string());
-                }
-                if popm.rating > 0 && !tags.extra.contains_key("RATING") {
-                    push_extra_unique(tags, "RATING", &popm.rating.to_string());
-                }
-            }
-            Frame::Binary(bf) if bf.id().as_str() == "SYLT" => {
-                if let Ok(sylt) =
-                    SynchronizedTextFrame::parse(&bf.data, ParsingMode::Relaxed, bf.flags())
-                {
-                    let lines: Vec<String> = sylt
-                        .content
-                        .iter()
-                        .map(|(ms, txt)| {
-                            let mins = ms / 60_000;
-                            let secs = (ms % 60_000) / 1000;
-                            let cs = (ms % 1000) / 10;
-                            format!("[{mins:02}:{secs:02}.{cs:02}]{}", txt.trim())
-                        })
-                        .collect();
-                    if !lines.is_empty() {
-                        push_extra_unique(tags, "SYNCEDLYRICS", &lines.join("\n"));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    generic.pictures().len()
 }
 
 fn is_standard_vorbis_key(key: &str) -> bool {
@@ -483,34 +306,6 @@ pub fn read_track(path: &Path, id: u64) -> Result<Track, String> {
     read_track_with_options(path, id, &ReadOptions::default())
 }
 
-fn format_system_time(st: std::io::Result<std::time::SystemTime>) -> String {
-    let Ok(time) = st else {
-        return String::new();
-    };
-    let Ok(dur) = time.duration_since(std::time::UNIX_EPOCH) else {
-        return String::new();
-    };
-    let secs = dur.as_secs();
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    // Howard Hinnant civil_from_days (UTC)
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}")
-}
-
 fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
     use std::io::Read;
     let Ok(mut f) = fs::File::open(path) else {
@@ -521,14 +316,7 @@ fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
         return (None, None);
     };
     let slice = &buf[..n];
-    let mut pos = 0usize;
-    if slice.len() >= 10 && &slice[0..3] == b"ID3" {
-        let sz = ((slice[6] as usize & 0x7f) << 21)
-            | ((slice[7] as usize & 0x7f) << 14)
-            | ((slice[8] as usize & 0x7f) << 7)
-            | (slice[9] as usize & 0x7f);
-        pos = (10 + sz).min(slice.len());
-    }
+    let pos = id3v2_header_len(slice);
     let head = &slice[pos..slice.len().min(pos + 4096)];
     let is_vbr = if head.windows(4).any(|w| w == b"Xing" || w == b"VBRI") {
         Some(true)
@@ -1031,7 +819,7 @@ pub fn read_tracks_with_chapters(
             .map(|(_, _, _, ch)| ch)
             .unwrap_or_default()
     } else if is_mp4_path(path) {
-        crate::core::matroska::extract_mp4_chapters(path)
+        extract_mp4_chapters(path)
     } else {
         Vec::new()
     };
@@ -1068,59 +856,5 @@ pub fn read_tracks_with_chapters(
     }
 
     Ok(out)
-}
-
-pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
-    if is_asf_path(path) {
-        let (_, mut covers, _) = crate::core::asf::read_asf_tags(path)?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-    if is_matroska_path(path) {
-        let (_, mut covers, _, _) = crate::core::matroska::read_matroska_tags(path)?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-    if crate::core::ape_ext::is_ape_ext_path(path) {
-        let (_, mut covers, _, _, _) =
-            crate::core::ape_ext::read_ape_ext_tags(path, &TagConfig::default(), &[])?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-
-    let tagged_file = Probe::open(path)
-        .map_err(|e| format!("Failed to open cover ({}): {e}", path.display()))?
-        .read()
-        .map_err(|e| format!("Failed to read cover ({}): {e}", path.display()))?;
-
-    let Some(tag) = tagged_file.primary_tag().or_else(|| tagged_file.first_tag()) else {
-        return Ok(Vec::new());
-    };
-
-    let mut covers: Vec<CoverArt> = tag
-        .pictures()
-        .iter()
-        .map(|p| {
-            let mime = p
-                .mime_type()
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_else(|| "image/jpeg".to_string());
-            let desc = p.description().unwrap_or("").to_string();
-            CoverArt::from_bytes_full(
-                CoverKind::from_lofty(p.pic_type()),
-                mime,
-                desc,
-                p.data().to_vec(),
-            )
-        })
-        .collect();
-
-    // Put front cover first for intuitive display.
-    covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-    Ok(covers)
-}
-
-pub fn read_cover_from_disk(path: &Path) -> Result<Option<CoverArt>, String> {
-    Ok(read_covers_from_disk(path)?.into_iter().next())
 }
 

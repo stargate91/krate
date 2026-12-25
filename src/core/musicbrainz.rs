@@ -505,7 +505,7 @@ pub fn auto_align_by_title(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) 
             } else {
                 local_norm
             };
-            let dist = crate::core::file_inspect::levenshtein_distance(&candidate, &target_norm);
+            let dist = crate::core::pattern::levenshtein_distance(&candidate, &target_norm);
             if dist < best_dist {
                 best_dist = dist;
                 best_idx = i;

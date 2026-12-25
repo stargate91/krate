@@ -1,15 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData};
+use crate::core::model::{AudioProperties, ChapterInfo, CoverArt, CoverEdit, CoverKind, TagData};
 use crate::core::settings::{FieldMappingRule, TagFamily};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChapterInfo {
-    pub title: String,
-    pub start_ms: u64,
-    pub end_ms: Option<u64>,
-}
 
 fn read_vint_id(b: &[u8], pos: usize) -> Option<(u32, usize)> {
     let first = *b.get(pos)?;
@@ -462,71 +455,5 @@ pub fn save_matroska_tags_with_mappings(
     }
 
     fs::write(path, out).map_err(|e| format!("Failed to save Matroska: {e}"))
-}
-
-/// Extracts Nero/MP4 `chpl` chapter entries from an MP4/M4A/M4B file if present.
-pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
-    let Ok(bytes) = fs::read(path) else {
-        return Vec::new();
-    };
-    fn find_chpl(slice: &[u8]) -> Option<&[u8]> {
-        let mut pos = 0usize;
-        while pos + 8 <= slice.len() {
-            let sz32 = u32::from_be_bytes([slice[pos], slice[pos + 1], slice[pos + 2], slice[pos + 3]]) as usize;
-            let kind = &slice[pos + 4..pos + 8];
-            let (atom_len, hdr) = if sz32 == 1 && pos + 16 <= slice.len() {
-                let sz64 = u64::from_be_bytes([
-                    slice[pos + 8], slice[pos + 9], slice[pos + 10], slice[pos + 11],
-                    slice[pos + 12], slice[pos + 13], slice[pos + 14], slice[pos + 15],
-                ]) as usize;
-                (sz64, 16)
-            } else if sz32 >= 8 {
-                (sz32, 8)
-            } else {
-                break;
-            };
-            let end = pos.saturating_add(atom_len).min(slice.len());
-            if kind == b"chpl" {
-                return Some(&slice[pos + hdr..end]);
-            }
-            if matches!(kind, b"moov" | b"udta")
-                && let Some(found) = find_chpl(&slice[pos + hdr..end])
-            {
-                return Some(found);
-            }
-            pos = end;
-        }
-        None
-    }
-
-    let Some(chpl) = find_chpl(&bytes) else {
-        return Vec::new();
-    };
-    if chpl.len() < 9 {
-        return Vec::new();
-    }
-    let count = chpl[8] as usize;
-    let mut pos = 9usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        if pos + 9 > chpl.len() {
-            break;
-        }
-        let ts_100ns = u64::from_be_bytes([
-            chpl[pos], chpl[pos + 1], chpl[pos + 2], chpl[pos + 3],
-            chpl[pos + 4], chpl[pos + 5], chpl[pos + 6], chpl[pos + 7],
-        ]);
-        let title_len = chpl[pos + 8] as usize;
-        pos += 9;
-        let end = pos.saturating_add(title_len).min(chpl.len());
-        let title = String::from_utf8_lossy(&chpl[pos..end]).to_string();
-        pos = end;
-        out.push(ChapterInfo {
-            title,
-            start_ms: ts_100ns / 10_000,
-            end_ms: None,
-        });
-    }
-    out
 }
 

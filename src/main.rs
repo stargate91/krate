@@ -48,7 +48,7 @@ fn build_app_icon() -> egui::IconData {
 }
 
 fn instance_lock_path() -> PathBuf {
-    if let Some(portable) = krate::core::settings::detect_portable_dir() {
+    if let Some(portable) = krate::core::platform::detect_portable_dir() {
         return portable.join("krate_data").join("instance.port");
     }
     #[cfg(windows)]
@@ -158,7 +158,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let ipc_bundle = start_ipc_server(&lock_path);
-    let persistence_path = krate::core::settings::detect_portable_dir().map(|d| d.join("krate_data"));
+    let persistence_path = krate::core::platform::detect_portable_dir().map(|d| d.join("krate_data"));
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

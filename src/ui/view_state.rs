@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::core::filter::{CompiledFilter, SortColumnSpec, compare_tracks_multi_with_options};
+use crate::core::filter::CompiledFilter;
 use crate::core::model::{FieldKey, HistoryEntry, HistoryPayload, Track, TrackSnapshot};
 use crate::core::settings::ColumnDef;
+use crate::core::sort::{SortColumnSpec, compare_tracks_multi_with_options};
 use crate::ui::{InlineCellEdit, KrateApp};
 use crate::worker::WorkerCommand;
 

@@ -95,3 +95,87 @@ where
     out
 }
 
+#[cfg(windows)]
+pub fn get_volume_label(path: &std::path::Path) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {
+        return String::new();
+    };
+    let mut root = prefix.as_os_str().to_os_string();
+    root.push("\\");
+    let wide_root: Vec<u16> = root.encode_wide().chain(std::iter::once(0)).collect();
+    let mut vol_buf = [0u16; 261];
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetVolumeInformationW(
+            lpRootPathName: *const u16,
+            lpVolumeNameBuffer: *mut u16,
+            nVolumeNameSize: u32,
+            lpVolumeSerialNumber: *mut u32,
+            lpMaximumComponentLength: *mut u32,
+            lpFileSystemFlags: *mut u32,
+            lpFileSystemNameBuffer: *mut u16,
+            nFileSystemNameSize: u32,
+        ) -> i32;
+    }
+    let ok = unsafe {
+        GetVolumeInformationW(
+            wide_root.as_ptr(),
+            vol_buf.as_mut_ptr(),
+            vol_buf.len() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 {
+        let nul = vol_buf.iter().position(|&c| c == 0).unwrap_or(vol_buf.len());
+        return String::from_utf16_lossy(&vol_buf[..nul]);
+    }
+    String::new()
+}
+
+#[cfg(not(windows))]
+pub fn get_volume_label(path: &std::path::Path) -> String {
+    let _ = path;
+    String::new()
+}
+
+/// Checks whether portable mode is active (`--portable` CLI arg or `krate.portable` beside exe).
+pub fn detect_portable_dir() -> Option<std::path::PathBuf> {
+    let has_flag = std::env::args_os().any(|a| a == "--portable");
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?.to_path_buf();
+    if has_flag || exe_dir.join("krate.portable").exists() || exe_dir.join("krate_data").is_dir() {
+        Some(exe_dir)
+    } else {
+        None
+    }
+}
+
+pub fn default_library_db_path() -> std::path::PathBuf {
+    if let Some(portable) = detect_portable_dir() {
+        return portable.join("krate_data").join("library.db");
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return std::path::PathBuf::from(appdata).join("krate").join("library.db");
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            return std::path::PathBuf::from(xdg).join("krate").join("library.db");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return std::path::PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("krate")
+                .join("library.db");
+        }
+    }
+    std::path::PathBuf::from("krate_library.db")
+}
+

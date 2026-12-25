@@ -7,7 +7,7 @@ use crate::core::export::PlaylistFormat;
 use crate::core::model::{CoverKind, FieldKey};
 
 pub fn default_actions_dir() -> PathBuf {
-    if let Some(portable) = crate::core::settings::detect_portable_dir() {
+    if let Some(portable) = crate::core::platform::detect_portable_dir() {
         return portable.join("krate_data").join("actions");
     }
     #[cfg(windows)]

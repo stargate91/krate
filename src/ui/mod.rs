@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod cover_preview;
 pub mod dialogs;
 pub mod editor;
 pub mod events;
@@ -16,12 +17,12 @@ use std::sync::Arc;
 use eframe::egui;
 
 use crate::core::export::load_export_templates;
-use crate::core::filter::SortColumnSpec;
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, TagData, Track, TrackSnapshot, UndoHistory};
 use crate::core::numbering::NumberingOptions;
 use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
+use crate::core::sort::SortColumnSpec;
 use crate::core::src_script::{SrcScriptDef, load_src_scripts};
 use crate::core::websources::{WebSourceDef, default_websources_dir, load_web_sources};
 use crate::worker::WorkerHandle;

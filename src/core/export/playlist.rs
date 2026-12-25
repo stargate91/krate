@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::script::cmp_natural_ci;
+use crate::core::sort::cmp_natural_ci;
 use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
 

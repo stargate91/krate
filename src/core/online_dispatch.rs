@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::core::acoustid::{fetch_gnudb_release, lookup_acoustid, search_gnudb};
+use crate::core::acoustid::lookup_acoustid;
 use crate::core::bandcamp::{BandcampSearchOptions, fetch_bandcamp_release, search_bandcamp};
 use crate::core::deezer::{fetch_deezer_release, search_deezer};
 use crate::core::discogs::{
     DiscogsSearchMode, fetch_discogs_covers, fetch_discogs_release, search_discogs_with_mode,
 };
+use crate::core::gnudb::{fetch_gnudb_release, search_gnudb};
 use crate::core::itunes::{
     ItunesSearchOptions, fetch_itunes_release_with_options, search_itunes_with_options,
 };

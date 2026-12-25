@@ -1,5 +1,8 @@
+use std::fs;
 use std::io::Read;
 use std::path::Path;
+
+use crate::core::model::ChapterInfo;
 
 fn md5_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
@@ -28,10 +31,10 @@ fn md5_hex(data: &[u8]) -> String {
     msg.extend_from_slice(&bit_len.to_le_bytes());
 
     let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            m[i] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            m[i] = u32::from_le_bytes(*word);
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
@@ -63,7 +66,7 @@ fn md5_hex(data: &[u8]) -> String {
     out
 }
 
-fn id3v2_header_len(bytes: &[u8]) -> usize {
+pub(super) fn id3v2_header_len(bytes: &[u8]) -> usize {
     if bytes.len() >= 10 && &bytes[0..3] == b"ID3" {
         let size = ((bytes[6] as usize & 0x7f) << 21)
             | ((bytes[7] as usize & 0x7f) << 14)
@@ -91,15 +94,24 @@ fn ape_footer_len(bytes: &[u8], end_limit: usize) -> usize {
     total.min(end_limit)
 }
 
-fn find_mp4_atom_size(bytes: &[u8], target: &[u8; 4]) -> Option<u64> {
+/// Walks an ISO-BMFF/MP4 box tree (`moov`, `udta`, `meta`) looking for `target`,
+/// returning `(full_box_len, payload_slice)` of the first matching atom.
+fn find_mp4_atom<'a>(bytes: &'a [u8], target: &[u8; 4]) -> Option<(u64, &'a [u8])> {
     let mut pos = 0usize;
     while pos + 8 <= bytes.len() {
-        let sz32 = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let sz32 =
+            u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
         let kind = &bytes[pos + 4..pos + 8];
         let (atom_len, hdr_len) = if sz32 == 1 && pos + 16 <= bytes.len() {
             let sz64 = u64::from_be_bytes([
-                bytes[pos + 8], bytes[pos + 9], bytes[pos + 10], bytes[pos + 11],
-                bytes[pos + 12], bytes[pos + 13], bytes[pos + 14], bytes[pos + 15],
+                bytes[pos + 8],
+                bytes[pos + 9],
+                bytes[pos + 10],
+                bytes[pos + 11],
+                bytes[pos + 12],
+                bytes[pos + 13],
+                bytes[pos + 14],
+                bytes[pos + 15],
             ]) as usize;
             (sz64, 16)
         } else if sz32 >= 8 {
@@ -109,14 +121,15 @@ fn find_mp4_atom_size(bytes: &[u8], target: &[u8; 4]) -> Option<u64> {
         };
         let end = pos.saturating_add(atom_len).min(bytes.len());
         if kind == target {
-            return Some((end - pos) as u64);
+            return Some(((end - pos) as u64, &bytes[pos + hdr_len..end]));
         }
         if matches!(kind, b"moov" | b"udta") {
-            if let Some(found) = find_mp4_atom_size(&bytes[pos + hdr_len..end], target) {
+            if let Some(found) = find_mp4_atom(&bytes[pos + hdr_len..end], target) {
                 return Some(found);
             }
-        } else if kind == b"meta" && pos + hdr_len + 4 <= end
-            && let Some(found) = find_mp4_atom_size(&bytes[pos + hdr_len + 4..end], target)
+        } else if kind == b"meta"
+            && pos + hdr_len + 4 <= end
+            && let Some(found) = find_mp4_atom(&bytes[pos + hdr_len + 4..end], target)
         {
             return Some(found);
         }
@@ -134,7 +147,7 @@ pub struct TagSizeBreakdown {
 }
 
 pub fn compute_tag_size_breakdown(path: &Path) -> TagSizeBreakdown {
-    let Ok(mut f) = std::fs::File::open(path) else {
+    let Ok(mut f) = fs::File::open(path) else {
         return TagSizeBreakdown::default();
     };
     let Ok(meta) = f.metadata() else {
@@ -158,10 +171,8 @@ pub fn compute_tag_size_breakdown(path: &Path) -> TagSizeBreakdown {
                 | ((head[pos + 2] as usize) << 8)
                 | (head[pos + 3] as usize);
             if block_type == 1 {
-                // PADDING
                 padding += (4 + len) as u64;
             } else if block_type == 4 {
-                // VORBIS_COMMENT
                 prepended += (4 + len) as u64;
             }
             pos = pos.saturating_add(4 + len);
@@ -170,25 +181,18 @@ pub fn compute_tag_size_breakdown(path: &Path) -> TagSizeBreakdown {
             }
         }
     } else if head.len() >= 12 && matches!(&head[4..8], b"ftyp") {
-        if let Some(ilst_sz) = find_mp4_atom_size(&head, b"ilst") {
+        if let Some((ilst_sz, _)) = find_mp4_atom(&head, b"ilst") {
             prepended += ilst_sz;
         }
     } else if head.starts_with(b"OggS") {
-        if let Some(pos) = head.windows(7).position(|w| w == b"\x03vorbis") {
-            let _ = pos;
-            if let Some(ogg2) = head[4..].windows(4).position(|w| w == b"OggS") {
-                let page2_start = 4 + ogg2;
-                if let Some(ogg3) = head[page2_start + 4..].windows(4).position(|w| w == b"OggS") {
-                    prepended += ogg3 as u64;
-                }
-            }
-        } else if let Some(pos) = head.windows(8).position(|w| w == b"OpusTags") {
-            let _ = pos;
-            if let Some(ogg2) = head[4..].windows(4).position(|w| w == b"OggS") {
-                let page2_start = 4 + ogg2;
-                if let Some(ogg3) = head[page2_start + 4..].windows(4).position(|w| w == b"OggS") {
-                    prepended += ogg3 as u64;
-                }
+        let has_tag_page = head.windows(7).any(|w| w == b"\x03vorbis")
+            || head.windows(8).any(|w| w == b"OpusTags");
+        if has_tag_page
+            && let Some(ogg2) = head[4..].windows(4).position(|w| w == b"OggS")
+        {
+            let page2_start = 4 + ogg2;
+            if let Some(ogg3) = head[page2_start + 4..].windows(4).position(|w| w == b"OggS") {
+                prepended += ogg3 as u64;
             }
         }
     }
@@ -233,9 +237,11 @@ fn find_riff_chunk<'a>(bytes: &'a [u8], target: &[u8; 4], is_aiff: bool) -> Opti
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
         let size = if is_aiff {
-            u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize
+            u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
+                as usize
         } else {
-            u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize
+            u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
+                as usize
         };
         let data_start = pos + 8;
         let data_end = data_start.saturating_add(size).min(bytes.len());
@@ -252,7 +258,7 @@ fn find_riff_chunk<'a>(bytes: &'a [u8], target: &[u8; 4], is_aiff: bool) -> Opti
 }
 
 pub fn compute_file_md5(path: &Path, audio_only: bool) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = fs::read(path) else {
         return String::new();
     };
     if !audio_only {
@@ -293,143 +299,45 @@ pub fn compute_file_md5(path: &Path, audio_only: bool) -> String {
     md5_hex(&bytes[start..end])
 }
 
-#[cfg(windows)]
-pub fn get_volume_label(path: &Path) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {
-        return String::new();
+/// Extracts Nero/MP4 `chpl` chapter entries from an MP4/M4A/M4B file if present.
+pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
     };
-    let mut root = prefix.as_os_str().to_os_string();
-    root.push("\\");
-    let wide_root: Vec<u16> = root.encode_wide().chain(std::iter::once(0)).collect();
-    let mut vol_buf = [0u16; 261];
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetVolumeInformationW(
-            lpRootPathName: *const u16,
-            lpVolumeNameBuffer: *mut u16,
-            nVolumeNameSize: u32,
-            lpVolumeSerialNumber: *mut u32,
-            lpMaximumComponentLength: *mut u32,
-            lpFileSystemFlags: *mut u32,
-            lpFileSystemNameBuffer: *mut u16,
-            nFileSystemNameSize: u32,
-        ) -> i32;
-    }
-    let ok = unsafe {
-        GetVolumeInformationW(
-            wide_root.as_ptr(),
-            vol_buf.as_mut_ptr(),
-            vol_buf.len() as u32,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0,
-        )
+    let Some((_, chpl)) = find_mp4_atom(&bytes, b"chpl") else {
+        return Vec::new();
     };
-    if ok != 0 {
-        let nul = vol_buf.iter().position(|&c| c == 0).unwrap_or(vol_buf.len());
-        return String::from_utf16_lossy(&vol_buf[..nul]);
+    if chpl.len() < 9 {
+        return Vec::new();
     }
-    String::new()
-}
-
-#[cfg(not(windows))]
-pub fn get_volume_label(path: &Path) -> String {
-    let _ = path;
-    String::new()
-}
-
-pub fn levenshtein_distance(a: &str, b: &str) -> usize {
-    let va: Vec<char> = a.chars().collect();
-    let vb: Vec<char> = b.chars().collect();
-    if va.is_empty() {
-        return vb.len();
-    }
-    if vb.is_empty() {
-        return va.len();
-    }
-    let mut prev: Vec<usize> = (0..=vb.len()).collect();
-    let mut curr = vec![0usize; vb.len() + 1];
-    for (i, &ca) in va.iter().enumerate() {
-        curr[0] = i + 1;
-        for (j, &cb) in vb.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+    let count = chpl[8] as usize;
+    let mut pos = 9usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        if pos + 9 > chpl.len() {
+            break;
         }
-        std::mem::swap(&mut prev, &mut curr);
+        let ts_100ns = u64::from_be_bytes([
+            chpl[pos],
+            chpl[pos + 1],
+            chpl[pos + 2],
+            chpl[pos + 3],
+            chpl[pos + 4],
+            chpl[pos + 5],
+            chpl[pos + 6],
+            chpl[pos + 7],
+        ]);
+        let title_len = chpl[pos + 8] as usize;
+        pos += 9;
+        let end = pos.saturating_add(title_len).min(chpl.len());
+        let title = String::from_utf8_lossy(&chpl[pos..end]).to_string();
+        pos = end;
+        out.push(ChapterInfo {
+            title,
+            start_ms: ts_100ns / 10_000,
+            end_ms: None,
+        });
     }
-    prev[vb.len()]
-}
-
-fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400) as u32;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d, hour, min, sec)
-}
-
-pub fn format_unix_date(fmt: &str, unix_secs: i64) -> String {
-    let (y, m, d, hh, mm, ss) = civil_from_unix(unix_secs);
-    let f = if fmt.trim().is_empty() { "%Y-%m-%d" } else { fmt };
-    f.replace("%F", &format!("{y:04}-{m:02}-{d:02}"))
-        .replace("%T", &format!("{hh:02}:{mm:02}:{ss:02}"))
-        .replace("%Y", &format!("{y:04}"))
-        .replace("%y", &format!("{:02}", y.rem_euclid(100)))
-        .replace("%m", &format!("{m:02}"))
-        .replace("%d", &format!("{d:02}"))
-        .replace("%H", &format!("{hh:02}"))
-        .replace("%M", &format!("{mm:02}"))
-        .replace("%S", &format!("{ss:02}"))
-        .replace("yyyy", &format!("{y:04}"))
-        .replace("MM", &format!("{m:02}"))
-        .replace("dd", &format!("{d:02}"))
-        .replace("HH", &format!("{hh:02}"))
-        .replace("mm", &format!("{mm:02}"))
-        .replace("ss", &format!("{ss:02}"))
-}
-
-pub fn parse_date_input_to_unix(raw: &str) -> Option<i64> {
-    let t = raw.trim();
-    if let Ok(ts) = t.parse::<i64>() {
-        return Some(ts);
-    }
-    // Try YYYY-MM-DD[ HH:MM:SS]
-    let (date_part, time_part) = t.split_once([' ', 'T']).unwrap_or((t, ""));
-    let mut dp = date_part.split('-');
-    let y: i64 = dp.next()?.parse().ok()?;
-    let m: i64 = dp.next().unwrap_or("1").parse().ok()?;
-    let d: i64 = dp.next().unwrap_or("1").parse().ok()?;
-    let (hh, mm, ss) = if !time_part.is_empty() {
-        let mut tp = time_part.trim_end_matches('Z').split(':');
-        (
-            tp.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0),
-            tp.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0),
-            tp.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0),
-        )
-    } else {
-        (0, 0, 0)
-    };
-    let y_adj = if m <= 2 { y - 1 } else { y };
-    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
-    let yoe = (y_adj - era * 400) as u64;
-    let m_adj = (if m > 2 { m - 3 } else { m + 9 }) as u64;
-    let doy = (153 * m_adj + 2) / 5 + (d.max(1) as u64) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + (doe as i64) - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    out
 }
 

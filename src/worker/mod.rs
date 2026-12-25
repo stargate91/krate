@@ -9,9 +9,9 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use crate::core::actions::CoverBatchAction;
+pub use crate::core::actions::CoverModifyOp;
+use crate::core::actions::{run_cover_batch, run_cover_modify};
 use crate::core::bandcamp::BandcampSearchOptions;
-pub use crate::core::cover_ops::CoverModifyOp;
-use crate::core::cover_ops::{run_cover_batch, run_cover_modify};
 use crate::core::discogs::DiscogsSearchMode;
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::itunes::ItunesSearchOptions;

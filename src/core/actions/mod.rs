@@ -1,7 +1,12 @@
+mod cover;
 mod engine;
 mod mta;
 mod text;
 mod types;
+
+pub use cover::{
+    CoverBatchResult, CoverModifyOp, apply_cover_modify_to_list, run_cover_batch, run_cover_modify,
+};
 
 pub use engine::{
     apply_action_group, apply_batch_action, collect_directory_renames, collect_filename_renames,

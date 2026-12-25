@@ -3,12 +3,34 @@ use std::path::{Path, PathBuf};
 
 use regex::RegexBuilder;
 
-use crate::core::file_inspect::{
-    compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes, format_unix_date,
-    get_volume_label, levenshtein_distance, parse_date_input_to_unix,
+use crate::core::date::{format_unix_date, parse_date_input_to_unix};
+use crate::core::io::{
+    compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes, read_cover_from_disk,
 };
-use crate::core::io::read_cover_from_disk;
 use crate::core::model::{CoverArt, CoverEdit, TagData, Track};
+use crate::core::platform::get_volume_label;
+
+pub fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let va: Vec<char> = a.chars().collect();
+    let vb: Vec<char> = b.chars().collect();
+    if va.is_empty() {
+        return vb.len();
+    }
+    if vb.is_empty() {
+        return va.len();
+    }
+    let mut prev: Vec<usize> = (0..=vb.len()).collect();
+    let mut curr = vec![0usize; vb.len() + 1];
+    for (i, &ca) in va.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in vb.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[vb.len()]
+}
 
 
 #[derive(Debug, Clone, PartialEq, Eq)]

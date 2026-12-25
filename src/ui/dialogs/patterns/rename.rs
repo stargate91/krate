@@ -1,0 +1,246 @@
+use eframe::egui;
+
+use crate::core::pattern::{
+    preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
+};
+use crate::ui::dialogs::format_string_field;
+use crate::ui::{ActiveDialog, KrateApp};
+
+use super::{dispatch_rename_jobs, render_rename_preview_grid};
+
+pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let mut open = true;
+    let mut should_rename = false;
+
+    egui::Window::new(s.dlg_t2f_title)
+        .open(&mut open)
+        .default_width(700.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            ui.label(s.dlg_t2f_pattern_help);
+            ui.horizontal(|ui| {
+                format_string_field(
+                    ui,
+                    "t2f_fmt",
+                    &mut app.settings.tag_to_filename_pattern,
+                    340.0,
+                    &app.settings.pattern_history,
+                    &mut app.settings.favorite_patterns,
+                );
+                ui.checkbox(&mut app.settings.pad_track_in_pattern, s.dlg_t2f_pad_track);
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(
+                    &mut app.settings.prune_empty_dirs_on_move,
+                    s.dlg_t2f_prune_dirs,
+                );
+                ui.checkbox(
+                    &mut app.settings.move_companion_files_on_rename,
+                    "Move companion files (.jpg, .cue, .log, ...)",
+                );
+            });
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(s.dlg_presets);
+                for preset in [
+                    "%track% - %artist% - %title%",
+                    "%track% - %title%",
+                    "%artist% - %title%",
+                    "%artist%/%album%/%track% - %title%",
+                ] {
+                    if ui.small_button(preset).clicked() {
+                        app.settings.tag_to_filename_pattern = preset.to_string();
+                    }
+                }
+            });
+
+            ui.separator();
+            let targets = app.target_tracks_for_tool();
+            let previews = preview_tag_to_filename_with_rules(
+                &targets,
+                &app.settings.tag_to_filename_pattern,
+                app.settings.pad_track_in_pattern,
+                &app.settings.filename_char_replacements,
+            );
+            let changed_count = previews
+                .iter()
+                .filter(|p| p.changed && p.error.is_none())
+                .count();
+            let error_count = previews.iter().filter(|p| p.error.is_some()).count();
+
+            ui.label(format!(
+                "Live preview ({} files, {} to rename, {} errors/collisions):",
+                previews.len(),
+                changed_count,
+                error_count
+            ));
+
+            render_rename_preview_grid(ui, s, "t2f_preview_grid", 260.0, &previews);
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
+                        egui::Button::new(format!("{} ({changed_count})", s.dlg_t2f_rename_btn)),
+                    )
+                    .clicked()
+                {
+                    should_rename = true;
+                }
+                if error_count > 0 {
+                    ui.label(
+                        egui::RichText::new(s.dlg_t2f_fix_collisions)
+                            .small()
+                            .color(egui::Color32::from_rgb(225, 80, 80)),
+                    );
+                }
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+            });
+        });
+
+    if should_rename {
+        let targets = app.target_tracks_for_tool();
+        let previews = preview_tag_to_filename_with_rules(
+            &targets,
+            &app.settings.tag_to_filename_pattern,
+            app.settings.pad_track_in_pattern,
+            &app.settings.filename_char_replacements,
+        );
+        let pat = app.settings.tag_to_filename_pattern.clone();
+        dispatch_rename_jobs(app, previews, Some(pat), true);
+        app.dialogs.active = ActiveDialog::None;
+    } else if !open {
+        app.dialogs.active = ActiveDialog::None;
+    }
+}
+
+pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let mut open = true;
+    let mut should_rename = false;
+
+    egui::Window::new(s.dlg_f2f_title)
+        .open(&mut open)
+        .default_width(720.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            egui::Grid::new("f2f_inputs").num_columns(2).show(ui, |ui| {
+                ui.label(s.dlg_f2f_from_lbl);
+                format_string_field(
+                    ui,
+                    "f2f_from_fmt",
+                    &mut app.settings.f2f_from_pattern,
+                    380.0,
+                    &app.settings.pattern_history,
+                    &mut app.settings.favorite_patterns,
+                );
+                ui.end_row();
+                ui.label(s.dlg_f2f_to_lbl);
+                format_string_field(
+                    ui,
+                    "f2f_to_fmt",
+                    &mut app.settings.f2f_to_pattern,
+                    380.0,
+                    &app.settings.pattern_history,
+                    &mut app.settings.favorite_patterns,
+                );
+                ui.end_row();
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Positional (%1..%9):");
+                for n in 1..=5 {
+                    let tok = format!("%{n}");
+                    if ui.small_button(&tok).clicked() {
+                        app.settings.f2f_to_pattern.push_str(&tok);
+                    }
+                }
+                if ui.small_button("Preset: %1 - %2 - %3 -> %2 - %1 - %3").clicked() {
+                    app.settings.f2f_from_pattern = "%1 - %2 - %3".to_string();
+                    app.settings.f2f_to_pattern = "%2 - %1 - %3".to_string();
+                }
+                if ui.small_button("Preset: %1 - %2 -> %2 - %1").clicked() {
+                    app.settings.f2f_from_pattern = "%1 - %2".to_string();
+                    app.settings.f2f_to_pattern = "%2 - %1".to_string();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(
+                    &mut app.settings.prune_empty_dirs_on_move,
+                    s.dlg_t2f_prune_dirs,
+                );
+                ui.checkbox(
+                    &mut app.settings.move_companion_files_on_rename,
+                    "Move companion files (.jpg, .cue, .log, ...)",
+                );
+            });
+            ui.separator();
+
+            let targets = app.target_tracks_for_tool();
+            match preview_filename_to_filename_with_rules(
+                &targets,
+                &app.settings.f2f_from_pattern,
+                &app.settings.f2f_to_pattern,
+                &app.settings.filename_char_replacements,
+            ) {
+                Ok(previews) => {
+                    let changed_count = previews
+                        .iter()
+                        .filter(|p| p.changed && p.error.is_none())
+                        .count();
+                    let error_count = previews.iter().filter(|p| p.error.is_some()).count();
+
+                    ui.label(format!(
+                        "Live preview ({} files, {} to rename, {} errors):",
+                        previews.len(),
+                        changed_count,
+                        error_count
+                    ));
+
+                    render_rename_preview_grid(ui, s, "f2f_preview_grid", 240.0, &previews);
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
+                                egui::Button::new(format!(
+                                    "{} ({changed_count})",
+                                    s.dlg_t2f_rename_btn
+                                )),
+                            )
+                            .clicked()
+                        {
+                            should_rename = true;
+                        }
+                        if ui.button(s.btn_close).clicked() {
+                            app.dialogs.active = ActiveDialog::None;
+                        }
+                    });
+                }
+                Err(err) => {
+                    ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+                }
+            }
+        });
+
+    if should_rename {
+        let targets = app.target_tracks_for_tool();
+        if let Ok(previews) = preview_filename_to_filename_with_rules(
+            &targets,
+            &app.settings.f2f_from_pattern,
+            &app.settings.f2f_to_pattern,
+            &app.settings.filename_char_replacements,
+        ) {
+            let to_pat = app.settings.f2f_to_pattern.clone();
+            dispatch_rename_jobs(app, previews, Some(to_pat), false);
+        }
+        app.dialogs.active = ActiveDialog::None;
+    } else if !open {
+        app.dialogs.active = ActiveDialog::None;
+    }
+}
+

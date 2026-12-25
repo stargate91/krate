@@ -4,6 +4,7 @@ use crate::core::model::Track;
 use crate::core::pattern::{
     EvalState, TemplateContext, eval_template_ctx, eval_template_with_state, format_track_template,
 };
+use crate::core::sort::cmp_natural_ci;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExportEncoding {
@@ -35,52 +36,6 @@ impl ExportOutput {
                     out.extend_from_slice(&u.to_le_bytes());
                 }
                 out
-            }
-        }
-    }
-}
-
-pub fn cmp_natural_ci(a: &str, b: &str) -> std::cmp::Ordering {
-    let mut ia = a.chars().peekable();
-    let mut ib = b.chars().peekable();
-    loop {
-        match (ia.peek().copied(), ib.peek().copied()) {
-            (None, None) => return std::cmp::Ordering::Equal,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(&c) = ia.peek() {
-                    if c.is_ascii_digit() {
-                        na.push(c);
-                        ia.next();
-                    } else {
-                        break;
-                    }
-                }
-                let mut nb = String::new();
-                while let Some(&c) = ib.peek() {
-                    if c.is_ascii_digit() {
-                        nb.push(c);
-                        ib.next();
-                    } else {
-                        break;
-                    }
-                }
-                let va = na.trim_start_matches('0');
-                let vb = nb.trim_start_matches('0');
-                let ord = va.len().cmp(&vb.len()).then_with(|| va.cmp(vb)).then_with(|| na.len().cmp(&nb.len()));
-                if ord != std::cmp::Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(ca), Some(cb)) => {
-                ia.next();
-                ib.next();
-                let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-                if ord != std::cmp::Ordering::Equal {
-                    return ord;
-                }
             }
         }
     }

@@ -4,7 +4,8 @@ mod tools_library_tab;
 
 use eframe::egui;
 
-use crate::core::settings::{FieldSize, TagFamily, TagInputKind, default_library_db_path};
+use crate::core::platform::default_library_db_path;
+use crate::core::settings::{FieldSize, TagFamily, TagInputKind};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 

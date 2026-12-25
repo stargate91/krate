@@ -441,6 +441,13 @@ impl TagData {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChapterInfo {
+    pub title: String,
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AudioProperties {
     pub duration_secs: u64,
