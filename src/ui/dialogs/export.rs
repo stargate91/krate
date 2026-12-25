@@ -10,6 +10,34 @@ use crate::core::export::{
 };
 use crate::ui::{ActiveDialog, KrateApp};
 
+pub struct ExportDialogState {
+    pub tab: usize,
+    pub playlist_opts: crate::core::export::PlaylistOptions,
+    pub format: ExportFormat,
+    pub custom_header: String,
+    pub custom_row: String,
+    pub custom_footer: String,
+    pub per_file: bool,
+    pub per_file_expr: String,
+    pub append: bool,
+}
+
+impl Default for ExportDialogState {
+    fn default() -> Self {
+        Self {
+            tab: 0,
+            playlist_opts: Default::default(),
+            format: ExportFormat::Csv,
+            custom_header: "Artist\tAlbum\tTrack\tTitle\n".to_string(),
+            custom_row: "%artist%\t%album%\t%track%\t%title%\n".to_string(),
+            custom_footer: String::new(),
+            per_file: false,
+            per_file_expr: "%_folderpath%export.txt".to_string(),
+            append: false,
+        }
+    }
+}
+
 pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
     let mut open = true;
@@ -20,8 +48,8 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         .resizable(true)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut app.dialogs.export_tab, 0, s.tab_playlist);
-                ui.selectable_value(&mut app.dialogs.export_tab, 1, s.tab_metadata_export);
+                ui.selectable_value(&mut app.dialogs.export.tab, 0, s.tab_playlist);
+                ui.selectable_value(&mut app.dialogs.export.tab, 1, s.tab_metadata_export);
             });
             ui.separator();
 
@@ -30,11 +58,11 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             let mut export_content_to_save: Option<String> = None;
             let mut close_clicked = false;
 
-            if app.dialogs.export_tab == 0 {
+            if app.dialogs.export.tab == 0 {
                 ui.horizontal(|ui| {
                     ui.label(s.lbl_playlist_format);
                     egui::ComboBox::from_id_salt("playlist_fmt_combo")
-                        .selected_text(app.dialogs.export_playlist_opts.format.label())
+                        .selected_text(app.dialogs.export.playlist_opts.format.label())
                         .show_ui(ui, |ui| {
                             for fmt in [
                                 PlaylistFormat::M3u8,
@@ -42,7 +70,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 PlaylistFormat::Pls,
                             ] {
                                 ui.selectable_value(
-                                    &mut app.dialogs.export_playlist_opts.format,
+                                    &mut app.dialogs.export.playlist_opts.format,
                                     fmt,
                                     fmt.label(),
                                 );
@@ -50,12 +78,12 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         });
                 });
                 ui.checkbox(
-                    &mut app.dialogs.export_playlist_opts.relative_paths,
+                    &mut app.dialogs.export.playlist_opts.relative_paths,
                     s.lbl_relative_paths,
                 );
-                if app.dialogs.export_playlist_opts.format == PlaylistFormat::M3u {
+                if app.dialogs.export.playlist_opts.format == PlaylistFormat::M3u {
                     ui.checkbox(
-                        &mut app.dialogs.export_playlist_opts.ansi_encoding_for_m3u,
+                        &mut app.dialogs.export.playlist_opts.ansi_encoding_for_m3u,
                         "Write M3U using Windows-1252 / ANSI encoding",
                     );
                 }
@@ -63,7 +91,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     ui.label(s.lbl_title_template);
                     ui.add(
                         egui::TextEdit::singleline(
-                            &mut app.dialogs.export_playlist_opts.title_template,
+                            &mut app.dialogs.export.playlist_opts.title_template,
                         )
                         .desired_width(300.0),
                     );
@@ -76,10 +104,10 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     .unwrap_or_else(|| Path::new("."));
                 let dummy_pl = preview_dir.join(format!(
                     "playlist.{}",
-                    app.dialogs.export_playlist_opts.format.ext()
+                    app.dialogs.export.playlist_opts.format.ext()
                 ));
                 let preview =
-                    render_playlist(&targets, &dummy_pl, &app.dialogs.export_playlist_opts);
+                    render_playlist(&targets, &dummy_pl, &app.dialogs.export.playlist_opts);
                 let preview_head: String = preview.lines().take(24).collect::<Vec<_>>().join("\n");
                 let has_targets = !targets.is_empty();
 
@@ -130,7 +158,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     ui.label(s.lbl_export_format);
                     egui::ComboBox::from_id_salt("export_fmt_combo")
-                        .selected_text(app.dialogs.export_format.label())
+                        .selected_text(app.dialogs.export.format.label())
                         .show_ui(ui, |ui| {
                             for fmt in [
                                 ExportFormat::Csv,
@@ -140,28 +168,28 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 ExportFormat::Xml,
                                 ExportFormat::CustomTemplate,
                             ] {
-                                ui.selectable_value(&mut app.dialogs.export_format, fmt, fmt.label());
+                                ui.selectable_value(&mut app.dialogs.export.format, fmt, fmt.label());
                             }
                         });
                 });
 
-                if app.dialogs.export_format == ExportFormat::CustomTemplate {
+                if app.dialogs.export.format == ExportFormat::CustomTemplate {
                     ui.horizontal_wrapped(|ui| {
                         ui.label("Script presets:");
                         for &(label, script) in export_script_presets() {
                             if ui.small_button(label).clicked() {
-                                app.dialogs.export_custom_header.clear();
-                                app.dialogs.export_custom_footer.clear();
-                                app.dialogs.export_custom_row = script.to_string();
+                                app.dialogs.export.custom_header.clear();
+                                app.dialogs.export.custom_footer.clear();
+                                app.dialogs.export.custom_row = script.to_string();
                             }
                         }
                         if !app.dialogs.export_templates.is_empty() {
                             ui.menu_button("User .mte Templates", |ui| {
                                 for (name, tpl) in app.dialogs.export_templates.clone() {
                                     if ui.button(&name).clicked() {
-                                        app.dialogs.export_custom_header.clear();
-                                        app.dialogs.export_custom_footer.clear();
-                                        app.dialogs.export_custom_row = tpl;
+                                        app.dialogs.export.custom_header.clear();
+                                        app.dialogs.export.custom_footer.clear();
+                                        app.dialogs.export.custom_row = tpl;
                                         ui.close();
                                     }
                                 }
@@ -176,7 +204,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 .add_filter("Mp3tag Export Template", &["mte", "txt"])
                                 .save_file()
                             {
-                                let _ = std::fs::write(&p, &app.dialogs.export_custom_row);
+                                let _ = std::fs::write(&p, &app.dialogs.export.custom_row);
                                 app.dialogs.export_templates = load_export_templates(None);
                             }
                         }
@@ -185,24 +213,24 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut app.dialogs.export_per_file, "One file per:");
+                        ui.checkbox(&mut app.dialogs.export.per_file, "One file per:");
                         ui.add_enabled(
-                            app.dialogs.export_per_file,
-                            egui::TextEdit::singleline(&mut app.dialogs.export_per_file_expr)
+                            app.dialogs.export.per_file,
+                            egui::TextEdit::singleline(&mut app.dialogs.export.per_file_expr)
                                 .desired_width(220.0),
                         );
-                        ui.checkbox(&mut app.dialogs.export_append, "Append");
+                        ui.checkbox(&mut app.dialogs.export.append, "Append");
                     });
                     egui::Grid::new("export_custom_grid").num_columns(2).show(ui, |ui| {
                         ui.label(s.lbl_custom_header);
                         ui.add(
-                            egui::TextEdit::singleline(&mut app.dialogs.export_custom_header)
+                            egui::TextEdit::singleline(&mut app.dialogs.export.custom_header)
                                 .desired_width(440.0),
                         );
                         ui.end_row();
                         ui.label("Template / $loop() script:");
                         ui.add(
-                            egui::TextEdit::multiline(&mut app.dialogs.export_custom_row)
+                            egui::TextEdit::multiline(&mut app.dialogs.export.custom_row)
                                 .font(egui::TextStyle::Monospace)
                                 .desired_rows(4)
                                 .desired_width(440.0),
@@ -210,7 +238,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         ui.end_row();
                         ui.label(s.lbl_custom_footer);
                         ui.add(
-                            egui::TextEdit::singleline(&mut app.dialogs.export_custom_footer)
+                            egui::TextEdit::singleline(&mut app.dialogs.export.custom_footer)
                                 .desired_width(440.0),
                         );
                         ui.end_row();
@@ -232,32 +260,32 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     column_patterns: visible_cols.iter().map(|c| c.value_pattern.clone()).collect(),
                 };
                 let mut export_output: Option<ExportOutput> = None;
-                let content = if app.dialogs.export_format == ExportFormat::CustomTemplate
-                    && (app.dialogs.export_custom_row.to_ascii_lowercase().contains("$loop(")
+                let content = if app.dialogs.export.format == ExportFormat::CustomTemplate
+                    && (app.dialogs.export.custom_row.to_ascii_lowercase().contains("$loop(")
                         || app
                             .dialogs
-                            .export_custom_row
+                            .export.custom_row
                             .to_ascii_lowercase()
                             .contains("$filename(")
                         || app
                             .dialogs
-                            .export_custom_header
+                            .export.custom_header
                             .to_ascii_lowercase()
                             .contains("$loop("))
                 {
                     let mut script = String::new();
-                    if !app.dialogs.export_custom_header.is_empty() {
-                        script.push_str(&app.dialogs.export_custom_header);
+                    if !app.dialogs.export.custom_header.is_empty() {
+                        script.push_str(&app.dialogs.export.custom_header);
                         if !script.ends_with('\n') {
                             script.push('\n');
                         }
                     }
-                    script.push_str(&app.dialogs.export_custom_row);
-                    if !app.dialogs.export_custom_footer.is_empty() {
+                    script.push_str(&app.dialogs.export.custom_row);
+                    if !app.dialogs.export.custom_footer.is_empty() {
                         if !script.ends_with('\n') {
                             script.push('\n');
                         }
-                        script.push_str(&app.dialogs.export_custom_footer);
+                        script.push_str(&app.dialogs.export.custom_footer);
                     }
                     let out = render_export_script_with_context(&targets, &script, &ectx);
                     let c = out.content.clone();
@@ -266,10 +294,10 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 } else {
                     render_metadata_export_with_context(
                         &targets,
-                        app.dialogs.export_format,
-                        &app.dialogs.export_custom_header,
-                        &app.dialogs.export_custom_row,
-                        &app.dialogs.export_custom_footer,
+                        app.dialogs.export.format,
+                        &app.dialogs.export.custom_header,
+                        &app.dialogs.export.custom_row,
+                        &app.dialogs.export.custom_footer,
                         &ectx,
                     )
                 };
@@ -305,14 +333,14 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 });
 
                 if save_export_clicked && let Some(content) = export_content_to_save {
-                    if app.dialogs.export_format == ExportFormat::CustomTemplate
-                        && app.dialogs.export_per_file
+                    if app.dialogs.export.format == ExportFormat::CustomTemplate
+                        && app.dialogs.export.per_file
                     {
                         match export_metadata_partitioned(
                             &targets,
                             &content,
-                            &app.dialogs.export_per_file_expr,
-                            app.dialogs.export_append,
+                            &app.dialogs.export.per_file_expr,
+                            app.dialogs.export.append,
                         ) {
                             Ok(written) => {
                                 app.status_message = format!(
@@ -328,11 +356,11 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         let default_name = export_output
                             .as_ref()
                             .and_then(|o| o.suggested_filename.clone())
-                            .unwrap_or_else(|| format!("export.{}", app.dialogs.export_format.ext()));
+                            .unwrap_or_else(|| format!("export.{}", app.dialogs.export.format.ext()));
                         let ext = Path::new(&default_name)
                             .extension()
                             .and_then(|e| e.to_str())
-                            .unwrap_or_else(|| app.dialogs.export_format.ext());
+                            .unwrap_or_else(|| app.dialogs.export.format.ext());
                         let mut dlg = rfd::FileDialog::new()
                             .set_file_name(&default_name)
                             .add_filter("Export", &[ext]);
@@ -343,7 +371,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             }
                         }
                         if let Some(save_path) = dlg.save_file() {
-                            let write_res = if app.dialogs.export_append && save_path.exists() {
+                            let write_res = if app.dialogs.export.append && save_path.exists() {
                                 use std::io::Write;
                                 std::fs::OpenOptions::new()
                                     .append(true)
@@ -369,7 +397,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             }
 
             if save_playlist_clicked {
-                let ext = app.dialogs.export_playlist_opts.format.ext();
+                let ext = app.dialogs.export.playlist_opts.format.ext();
                 let mut dlg = rfd::FileDialog::new()
                     .set_file_name(format!("playlist.{ext}"))
                     .add_filter("Playlist", &[ext]);
@@ -384,7 +412,7 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     let bytes = render_playlist_bytes(
                         &targets,
                         &save_path,
-                        &app.dialogs.export_playlist_opts,
+                        &app.dialogs.export.playlist_opts,
                     );
                     match std::fs::write(&save_path, bytes) {
                         Ok(()) => {

@@ -4,60 +4,13 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::core::model::{CoverArt, CoverKind, Track};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CoverResolution {
-    Thumb250,
-    #[default]
-    Medium500,
-    Large1200,
-    Original,
-}
-
-impl CoverResolution {
-    pub fn label(self) -> &'static str {
-        match self {
-            CoverResolution::Thumb250 => "250 px",
-            CoverResolution::Medium500 => "500 px",
-            CoverResolution::Large1200 => "1200 px",
-            CoverResolution::Original => "Original",
-        }
-    }
-}
+use crate::core::online_types::{
+    CoverResolution, MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent,
+    encode_query_component,
+};
 
 const USER_AGENT: &str = "Krate/0.1.0 (https://github.com/stargate91/krate)";
 static LAST_MB_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OnlineProvider {
-    MusicBrainz,
-    Discogs,
-    AppleMusic,
-    Itunes,
-    Deezer,
-    Bandcamp,
-    AcoustId,
-    GnuDb,
-    WebSource(String),
-    SrcScript(String),
-}
-
-impl OnlineProvider {
-    pub fn label(&self) -> String {
-        match self {
-            OnlineProvider::MusicBrainz => "MusicBrainz + Cover Art Archive".to_string(),
-            OnlineProvider::Discogs => "Discogs".to_string(),
-            OnlineProvider::AppleMusic => "Apple Music (Countries)".to_string(),
-            OnlineProvider::Itunes => "iTunes Store (Countries)".to_string(),
-            OnlineProvider::Deezer => "Deezer".to_string(),
-            OnlineProvider::Bandcamp => "Bandcamp".to_string(),
-            OnlineProvider::AcoustId => "AcoustID (Audio Fingerprint)".to_string(),
-            OnlineProvider::GnuDb => "GnuDB / Freedb (TOC)".to_string(),
-            OnlineProvider::WebSource(name) => format!("Web Source: {name}"),
-            OnlineProvider::SrcScript(name) => format!("Mp3tag .src: {name}"),
-        }
-    }
-}
 
 fn enforce_mb_rate_limit() {
     let min_gap = Duration::from_millis(1100);
@@ -70,52 +23,6 @@ fn enforce_mb_rate_limit() {
         }
         *guard = Some(Instant::now());
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct MbReleaseSummary {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub date: String,
-    pub country: String,
-    pub track_count: usize,
-    pub score: u32,
-    pub label: String,
-    pub catalog_no: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct MbTrackEntry {
-    pub disc: u32,
-    pub position: u32,
-    pub total_in_disc: usize,
-    pub title: String,
-    pub artist: String,
-    pub length_ms: Option<u64>,
-    pub recording_id: String,
-    pub track_mbid: String,
-    pub isrc: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct MbReleaseDetail {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub year: String,
-    pub genre: String,
-    pub label: String,
-    pub catalog_no: String,
-    pub country: String,
-    pub barcode: String,
-    pub release_type: String,
-    pub mb_album_id: String,
-    pub mb_artist_id: String,
-    pub release_group_id: String,
-    pub tracks: Vec<MbTrackEntry>,
-    pub disc_total: u32,
-    pub credits: Vec<(String, String)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,27 +141,6 @@ fn format_artist_credit(credits: &[ApiArtistCredit]) -> String {
         }
     }
     out.trim().to_string()
-}
-
-pub(crate) fn encode_query_component(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for byte in input.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char)
-            }
-            b' ' => out.push('+'),
-            b => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-pub(crate) fn build_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .into()
 }
 
 pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary>, String> {
@@ -619,7 +505,7 @@ pub fn auto_align_by_title(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) 
             } else {
                 local_norm
             };
-            let dist = crate::core::pattern::levenshtein_distance(&candidate, &target_norm);
+            let dist = crate::core::file_inspect::levenshtein_distance(&candidate, &target_norm);
             if dist < best_dist {
                 best_dist = dist;
                 best_idx = i;

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::core::musicbrainz::{
+use crate::core::online_types::{
     MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
 };
 

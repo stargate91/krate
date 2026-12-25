@@ -1,0 +1,252 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use rayon::prelude::*;
+use walkdir::WalkDir;
+
+use crate::core::io::{
+    ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk,
+    read_tracks_with_chapters, save_track_with_options,
+};
+use crate::core::library_db::LibraryDb;
+use crate::core::model::{CoverArt, CoverEdit, Track};
+
+use super::WorkerEvent;
+
+fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in paths {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if root.is_file() {
+            if is_supported_audio(root) {
+                files.push(root.clone());
+            }
+        } else if root.is_dir() {
+            let max_depth = if recursive { usize::MAX } else { 1 };
+            for entry in WalkDir::new(root)
+                .max_depth(max_depth)
+                .follow_links(false)
+                .into_iter()
+                .flatten()
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let p = entry.path();
+                if p.is_file() && is_supported_audio(p) {
+                    files.push(p.to_path_buf());
+                }
+            }
+        }
+    }
+    files
+}
+
+pub(super) fn handle_scan(
+    paths: &[PathBuf],
+    append: bool,
+    recursive: bool,
+    options: &ReadOptions,
+    cancel: &AtomicBool,
+    next_id: &AtomicU64,
+    emit: &impl Fn(WorkerEvent),
+) {
+    let files = collect_audio_files(paths, recursive, cancel);
+    let total = files.len();
+    emit(WorkerEvent::ScanStarted {
+        total_files: total,
+        append,
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        emit(WorkerEvent::ScanFinished {
+            total: 0,
+            errors: 0,
+            cancelled: true,
+        });
+        return;
+    }
+
+    let use_db = options.library_enabled && !options.list_chapters_as_files;
+    let mut lib_db = if use_db {
+        options
+            .library_db_path
+            .as_deref()
+            .and_then(|p| LibraryDb::open(p).ok())
+    } else {
+        None
+    };
+
+    let mut scanned = 0usize;
+    let mut errors = 0usize;
+    const CHUNK_SIZE: usize = 250;
+
+    for chunk in files.chunks(CHUNK_SIZE) {
+        if cancel.load(Ordering::Relaxed) {
+            emit(WorkerEvent::ScanFinished {
+                total: scanned,
+                errors,
+                cancelled: true,
+            });
+            return;
+        }
+
+        let mut tracks = Vec::with_capacity(chunk.len());
+        let mut misses: Vec<PathBuf> = Vec::with_capacity(chunk.len());
+
+        for path in chunk {
+            if let Some(ref db) = lib_db
+                && LibraryDb::should_cache_path(path, &options.library_include_dirs)
+            {
+                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                if let Some(cached_track) = db.get_if_fresh(path, id) {
+                    scanned += 1;
+                    tracks.push(cached_track);
+                    continue;
+                }
+            }
+            misses.push(path.clone());
+        }
+
+        let has_lib_db = lib_db.is_some();
+        type ScanMissResult = (PathBuf, Result<(Vec<Track>, Option<Vec<CoverArt>>), String>);
+        let results: Vec<ScanMissResult> = misses
+            .par_iter()
+            .map(|path| {
+                let alloc = || next_id.fetch_add(1, Ordering::Relaxed);
+                let cache_this = has_lib_db
+                    && LibraryDb::should_cache_path(path, &options.library_include_dirs);
+                match read_tracks_with_chapters(path, &alloc, options) {
+                    Ok(ts) => {
+                        let covs = if cache_this
+                            && ts.len() == 1
+                            && ts[0].subsong_index.is_none()
+                            && ts[0].original_cover_count > 0
+                        {
+                            read_covers_from_disk(path).ok()
+                        } else {
+                            None
+                        };
+                        (path.clone(), Ok((ts, covs)))
+                    }
+                    Err(e) => (path.clone(), Err(e)),
+                }
+            })
+            .collect();
+
+        let mut batch_errors = Vec::new();
+        let mut to_cache: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
+        for (path, res) in results {
+            scanned += 1;
+            match res {
+                Ok((ts, covs)) => {
+                    if lib_db.is_some()
+                        && ts.len() == 1
+                        && ts[0].subsong_index.is_none()
+                        && LibraryDb::should_cache_path(&path, &options.library_include_dirs)
+                    {
+                        to_cache.push((ts[0].clone(), covs));
+                    }
+                    tracks.extend(ts);
+                }
+                Err(err) => {
+                    errors += 1;
+                    batch_errors.push((path, err));
+                }
+            }
+        }
+
+        if let Some(ref mut db) = lib_db
+            && !to_cache.is_empty()
+        {
+            let batch_refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache
+                .iter()
+                .map(|(t, c)| (t, c.as_deref()))
+                .collect();
+            let _ = db.upsert_batch(&batch_refs);
+        }
+
+        emit(WorkerEvent::ScanBatch {
+            tracks,
+            scanned,
+            total,
+            errors: batch_errors,
+        });
+    }
+
+    if let Some(ref db) = lib_db
+        && let Some(ref db_path) = options.library_db_path
+    {
+        emit(WorkerEvent::LibraryStatsUpdated {
+            stats: db.stats(db_path),
+            message: None,
+        });
+    }
+
+    emit(WorkerEvent::ScanFinished {
+        total: scanned,
+        errors,
+        cancelled: false,
+    });
+}
+
+pub(super) fn handle_save(tracks: Vec<Track>, options: SaveOptions, emit: &impl Fn(WorkerEvent)) {
+    let total = tracks.len();
+    let mut saved = 0usize;
+    let mut failed = 0usize;
+    let mut lib_db = options
+        .library_db_path
+        .as_deref()
+        .and_then(|p| LibraryDb::open(p).ok());
+
+    for (idx, chunk) in tracks.chunks(32).enumerate() {
+        let results: Vec<(usize, Result<(), String>)> = chunk
+            .par_iter()
+            .enumerate()
+            .map(|(i, t)| (i, save_track_with_options(t, options.clone())))
+            .collect();
+
+        let mut cache_items: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
+        for (i, res) in results {
+            let tr = &chunk[i];
+            match res {
+                Ok(()) => {
+                    saved += 1;
+                    if lib_db.is_some() {
+                        let covs = match &tr.cover_edit {
+                            CoverEdit::Modified(list) => Some(list.clone()),
+                            CoverEdit::Unchanged { cover_count: 0 } => Some(Vec::new()),
+                            CoverEdit::Unchanged { .. } => None,
+                        };
+                        cache_items.push((tr.clone(), covs));
+                    }
+                    emit(WorkerEvent::TrackSaved { track_id: tr.id });
+                }
+                Err(error) => {
+                    failed += 1;
+                    emit(WorkerEvent::TrackSaveError {
+                        track_id: tr.id,
+                        error,
+                    });
+                }
+            }
+        }
+        if let Some(ref mut db) = lib_db
+            && !cache_items.is_empty()
+        {
+            let refs: Vec<(&Track, Option<&[CoverArt]>)> = cache_items
+                .iter()
+                .map(|(t, c)| (t, c.as_deref()))
+                .collect();
+            let _ = db.upsert_batch(&refs);
+        }
+
+        let done = ((idx + 1) * 32).min(total);
+        emit(WorkerEvent::SaveProgress { done, total });
+    }
+
+    emit(WorkerEvent::SaveFinished { saved, failed });
+}
+

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use crate::core::model::CoverArt;
-use crate::core::musicbrainz::{
+use crate::core::online_types::{
     MbReleaseDetail, MbReleaseSummary, MbTrackEntry, build_agent, encode_query_component,
 };
 

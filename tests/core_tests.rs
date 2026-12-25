@@ -14,25 +14,32 @@ use krate::core::websources::{
     builtin_web_sources, parse_websource_release_json, parse_websource_search_json,
 };
 use krate::core::actions::{
-    BatchAction, CaseMode, CoverBatchAction, FieldTarget, NumberingOptions, apply_action_group,
-    apply_batch_action, apply_track_numbering, collect_directory_renames,
+    BatchAction, CaseMode, CoverBatchAction, FieldTarget, apply_action_group,
+    apply_batch_action, collect_directory_renames,
     collect_filename_renames, convert_codepage_str, default_action_groups, format_mta_ini,
-    parse_mta_ini, preview_batch_action, preview_track_numbering, resolve_directory_target,
+    parse_mta_ini, preview_batch_action, resolve_directory_target,
     to_sentence_case, to_title_case, to_title_case_with_delimiters, trim_spaces,
 };
+use krate::core::cue::{parse_cue_sheet, parse_playlist_or_cue_paths};
 use krate::core::export::{
     ExportEncoding, ExportFormat, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
-    generate_playlists_per_folder, parse_cue_sheet, parse_playlist_or_cue_paths,
+    generate_playlists_per_folder,
     render_export_script, render_metadata_export, render_playlist, render_playlist_bytes,
+};
+use krate::core::numbering::{
+    NumberingOptions, apply_track_numbering, preview_track_numbering,
 };
 use krate::core::filter::{
     CompiledFilter, SortColumnSpec, SortSpec, compare_tracks, compare_tracks_multi, matches_filter,
 };
 use krate::core::i18n::Locale;
+use krate::core::cover_ops::{
+    CoverTargetFormat, adjust_cover_image, adjust_cover_image_fmt,
+};
+use krate::core::fs_ops::rename_track_file;
 use krate::core::io::{
-    CoverTargetFormat, ReadOptions, SaveOptions, adjust_cover_image, adjust_cover_image_fmt,
-    is_supported_audio, read_covers_from_disk, read_track, read_track_with_options,
-    rename_track_file, save_track, save_track_with_options, strip_all_tags_from_path,
+    ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk, read_track,
+    read_track_with_options, save_track, save_track_with_options, strip_all_tags_from_path,
 };
 use krate::core::model::{
     AudioProperties, CoverArt, CoverEdit, CoverKind, FieldKey, HistoryEntry, HistoryPayload,
@@ -1909,18 +1916,20 @@ fn mp3tag_full_parity_phases1_to_7() {
     use krate::core::asf::{read_asf_tags_with_mappings, save_asf_tags_with_mappings};
     use krate::core::export::{ExportRenderContext, render_export_script_with_context};
     use krate::core::filter::compare_tracks_multi_with_options;
-    use krate::core::io::{
-        ID3V1_GENRES, id3v1_truncation_warnings, move_companion_files_between_dirs,
-        optimize_flac_file,
-    };
+    use krate::core::fs_ops::{move_companion_files_between_dirs, optimize_flac_file};
+    use krate::core::io::{ID3V1_GENRES, id3v1_truncation_warnings};
     use krate::core::matroska::{read_matroska_tags_with_mappings, save_matroska_tags_with_mappings};
-    use krate::core::musicbrainz::{MbTrackEntry, auto_align_by_title};
-    use krate::core::pattern::{
-        TemplateContext, compute_tag_size_breakdown, decode_text_bytes_lossy, eval_template_ctx,
-        format_unix_date, levenshtein_distance, preview_filename_to_filename_with_rules,
-        preview_tag_to_filename_with_rules, sanitize_segment_with_rules,
+    use krate::core::online_types::MbTrackEntry;
+    use krate::core::musicbrainz::auto_align_by_title;
+    use krate::core::file_inspect::{
+        compute_tag_size_breakdown, format_unix_date, levenshtein_distance,
     };
-    use krate::core::settings::parse_cli_args;
+    use krate::core::pattern::{
+        TemplateContext, decode_text_bytes_lossy, eval_template_ctx,
+        preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
+        sanitize_segment_with_rules,
+    };
+    use krate::core::platform::parse_cli_args;
     use krate::core::src_script::execute_src_script_with_debug;
     use krate::core::zip_io::{read_zip_entries, write_zip_stored};
 
@@ -2411,7 +2420,7 @@ fn quick_actions_full_parity_tests() {
         PlaylistFormat, PlaylistOptions, export_metadata_with_options,
         generate_playlists_with_options,
     };
-    use krate::core::io::{
+    use krate::core::cover_ops::{
         CoverTargetFormat, adjust_cover_image_with_budget, resolve_cover_import_path,
     };
     use krate::core::model::{CoverArt, CoverEdit, CoverKind, FieldKey};
@@ -2723,7 +2732,7 @@ fn tag_sources_full_parity_tests() {
     use krate::core::src_script::{
         load_src_scripts, parse_src_album_output_with_settings, parse_src_file_with_dir,
     };
-    use krate::core::websources::{
+    use krate::core::itunes::{
         ITUNES_COUNTRIES, ItunesSearchOptions, build_itunes_search_url, parse_itunes_release_json,
     };
 
@@ -2896,9 +2905,10 @@ fn tag_sources_full_parity_tests() {
 #[test]
 fn three_features_parity_tests() {
     use krate::core::actions::{
-        ActionGroup, BatchAction, CaseMode, FieldTarget, NumberingOptions, apply_action_group,
-        preview_action_group, preview_track_numbering,
+        ActionGroup, BatchAction, CaseMode, FieldTarget, apply_action_group,
+        preview_action_group,
     };
+    use krate::core::numbering::{NumberingOptions, preview_track_numbering};
     use krate::core::model::{CoverArt, CoverEdit, CoverKind, FieldKey, HistoryEntry, HistoryPayload, TrackSnapshot, UndoHistory};
     use krate::core::settings::AppSettings;
 
@@ -2982,6 +2992,145 @@ fn three_features_parity_tests() {
         coalesce_tag: None,
     });
     assert!(hist.can_undo());
+}
+
+#[test]
+fn extracted_core_helpers_cue_online_and_cover_modify() {
+    use std::collections::HashMap;
+    use krate::core::cover_ops::{CoverModifyOp, apply_cover_modify_to_list};
+    use krate::core::cue::{CueSheet, CueTrackInfo, apply_cue_sheet_to_tracks};
+    use krate::core::online_types::{
+        MbReleaseDetail, MbTrackEntry, OnlineImportFields, apply_online_release_to_tracks,
+    };
+
+    // 1. CUE sheet application by path + positional fallback
+    let mut t1 = make_track(1, "01.flac", "", "", "");
+    let mut t2 = make_track(2, "02.flac", "", "", "");
+    let mut tracks = vec![t1.clone(), t2.clone()];
+    let idx_map: HashMap<u64, usize> = [(1, 0), (2, 1)].into_iter().collect();
+    let sheet = CueSheet {
+        album_title: "CUE Album".to_string(),
+        album_performer: "Album Performer".to_string(),
+        genre: "Electronic".to_string(),
+        year: "2024".to_string(),
+        tracks: vec![
+            CueTrackInfo {
+                track_number: 1,
+                title: "Intro".to_string(),
+                performer: String::new(),
+                file_path: Some(t1.path.clone()),
+                index01: "00:00:00".to_string(),
+            },
+            CueTrackInfo {
+                track_number: 2,
+                title: "Main".to_string(),
+                performer: "Guest".to_string(),
+                file_path: None,
+                index01: "03:15:00".to_string(),
+            },
+        ],
+    };
+    let applied = apply_cue_sheet_to_tracks(&mut tracks, &idx_map, &[1, 2], &sheet);
+    assert_eq!(applied, 2);
+    assert_eq!(tracks[0].current_tags.title, "Intro");
+    assert_eq!(tracks[0].current_tags.artist, "Album Performer");
+    assert_eq!(tracks[0].current_tags.track, "01");
+    assert_eq!(tracks[0].current_tags.track_total, "02");
+    assert_eq!(tracks[1].current_tags.artist, "Guest");
+
+    // 2. Online release application with gap slot, offset, and cover_only_mode
+    t1.current_tags.title = "KeepTitle".to_string();
+    t2.current_tags.title = "OldTitle".to_string();
+    let mut online_tracks = vec![t1, t2];
+    let detail = MbReleaseDetail {
+        id: "rel-1".to_string(),
+        title: "Online Album".to_string(),
+        artist: "Online Album Artist".to_string(),
+        year: "2025".to_string(),
+        genre: "Ambient".to_string(),
+        label: "TestLabel".to_string(),
+        catalog_no: "CAT-01".to_string(),
+        country: "DE".to_string(),
+        barcode: "123456".to_string(),
+        release_type: "Album".to_string(),
+        mb_album_id: "mb-alb".to_string(),
+        mb_artist_id: "mb-art".to_string(),
+        release_group_id: "mb-rg".to_string(),
+        disc_total: 1,
+        credits: vec![("PRODUCER".to_string(), "Prod".to_string())],
+        tracks: vec![
+            MbTrackEntry {
+                disc: 1,
+                position: 1,
+                total_in_disc: 2,
+                title: "Skipped".to_string(),
+                artist: "A".to_string(),
+                length_ms: None,
+                recording_id: String::new(),
+                track_mbid: String::new(),
+                isrc: String::new(),
+            },
+            MbTrackEntry {
+                disc: 1,
+                position: 2,
+                total_in_disc: 2,
+                title: "Matched".to_string(),
+                artist: "Track Artist".to_string(),
+                length_ms: None,
+                recording_id: String::new(),
+                track_mbid: "mb-trk-2".to_string(),
+                isrc: "ISRC2".to_string(),
+            },
+        ],
+    };
+    let cov = CoverArt::from_bytes("image/png", vec![1, 2, 3]);
+    let fields = OnlineImportFields::default();
+    let updated = apply_online_release_to_tracks(
+        &mut online_tracks,
+        &idx_map,
+        &[None, Some(2)],
+        &detail,
+        std::slice::from_ref(&cov),
+        0,
+        &fields,
+        true,
+        false,
+    );
+    assert_eq!(updated, 1);
+    assert_eq!(online_tracks[0].current_tags.title, "KeepTitle");
+    assert_eq!(online_tracks[1].current_tags.title, "Matched");
+    assert_eq!(online_tracks[1].current_tags.album, "Online Album");
+    assert_eq!(online_tracks[1].current_tags.get_any("ISRC"), "ISRC2");
+    assert_eq!(online_tracks[1].cover_edit, CoverEdit::Modified(vec![cov.clone()]));
+
+    // Verify track_offset + cover_only_mode keeps tags intact
+    let updated_offset = apply_online_release_to_tracks(
+        &mut online_tracks,
+        &idx_map,
+        &[Some(1)],
+        &detail,
+        std::slice::from_ref(&cov),
+        1,
+        &fields,
+        false,
+        true,
+    );
+    assert_eq!(updated_offset, 1);
+    assert_eq!(online_tracks[0].current_tags.title, "KeepTitle");
+    assert_eq!(online_tracks[0].cover_edit, CoverEdit::Modified(vec![cov.clone()]));
+
+    // 3. CoverModifyOp list helper
+    let mut list = vec![cov];
+    assert!(apply_cover_modify_to_list(
+        &mut list,
+        &CoverModifyOp::SetKind {
+            cover_idx: 0,
+            kind: CoverKind::Back,
+        }
+    ));
+    assert_eq!(list[0].pic_type, CoverKind::Back);
+    assert!(apply_cover_modify_to_list(&mut list, &CoverModifyOp::RemoveAt(0)));
+    assert!(list.is_empty());
 }
 
 

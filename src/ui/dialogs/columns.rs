@@ -4,6 +4,15 @@ use crate::core::settings::ColumnDef;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 
+#[derive(Default)]
+pub struct ColumnsDialogState {
+    pub new_name: String,
+    pub new_value: String,
+    pub new_edit: String,
+    pub new_sort: String,
+    pub new_numeric: bool,
+}
+
 pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
     let mut open = true;
@@ -111,49 +120,49 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             ui.strong("Add Custom Scripted Column:");
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.dialogs.col_new_name)
+                    egui::TextEdit::singleline(&mut app.dialogs.columns.new_name)
                         .desired_width(95.0)
                         .hint_text("Title (e.g. BPM)"),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.dialogs.col_new_value)
+                    egui::TextEdit::singleline(&mut app.dialogs.columns.new_value)
                         .desired_width(135.0)
                         .hint_text("Value (e.g. %bpm%)"),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.dialogs.col_new_edit)
+                    egui::TextEdit::singleline(&mut app.dialogs.columns.new_edit)
                         .desired_width(80.0)
                         .hint_text("Field (e.g. BPM)"),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.dialogs.col_new_sort)
+                    egui::TextEdit::singleline(&mut app.dialogs.columns.new_sort)
                         .desired_width(95.0)
                         .hint_text("Sort by"),
                 );
-                ui.checkbox(&mut app.dialogs.col_new_numeric, "Num");
-                let can_add = !app.dialogs.col_new_name.trim().is_empty()
-                    && !app.dialogs.col_new_value.trim().is_empty();
+                ui.checkbox(&mut app.dialogs.columns.new_numeric, "Num");
+                let can_add = !app.dialogs.columns.new_name.trim().is_empty()
+                    && !app.dialogs.columns.new_value.trim().is_empty();
                 if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-                    let name = app.dialogs.col_new_name.trim().to_string();
-                    let value_pattern = app.dialogs.col_new_value.trim().to_string();
-                    let ef = app.dialogs.col_new_edit.trim().to_ascii_uppercase();
-                    let sort_pat = app.dialogs.col_new_sort.trim().to_string();
+                    let name = app.dialogs.columns.new_name.trim().to_string();
+                    let value_pattern = app.dialogs.columns.new_value.trim().to_string();
+                    let ef = app.dialogs.columns.new_edit.trim().to_ascii_uppercase();
+                    let sort_pat = app.dialogs.columns.new_sort.trim().to_string();
                     app.settings.column_defs.push(ColumnDef {
                         id: format!("custom:{}:{}", name.to_ascii_lowercase(), app.settings.column_defs.len()),
                         name,
                         value_pattern,
                         edit_field: (!ef.is_empty()).then_some(ef),
                         sort_pattern: (!sort_pat.is_empty()).then_some(sort_pat),
-                        numeric_sort: app.dialogs.col_new_numeric,
+                        numeric_sort: app.dialogs.columns.new_numeric,
                         visible: true,
                         width: 100.0,
                         builtin_id: None,
                     });
-                    app.dialogs.col_new_name.clear();
-                    app.dialogs.col_new_value.clear();
-                    app.dialogs.col_new_edit.clear();
-                    app.dialogs.col_new_sort.clear();
-                    app.dialogs.col_new_numeric = false;
+                    app.dialogs.columns.new_name.clear();
+                    app.dialogs.columns.new_value.clear();
+                    app.dialogs.columns.new_edit.clear();
+                    app.dialogs.columns.new_sort.clear();
+                    app.dialogs.columns.new_numeric = false;
                 }
             });
 

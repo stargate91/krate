@@ -1,0 +1,102 @@
+mod panel_mappings_tab;
+mod tags_tab;
+mod tools_library_tab;
+
+use eframe::egui;
+
+use crate::core::settings::{FieldSize, TagFamily, TagInputKind, default_library_db_path};
+use crate::ui::{ActiveDialog, KrateApp};
+use crate::worker::WorkerCommand;
+
+use panel_mappings_tab::{show_genres_tab, show_mappings_tab, show_tag_panel_tab};
+use tags_tab::show_tags_tab;
+use tools_library_tab::{show_library_tab, show_tools_backup_tab};
+
+pub struct OptionsDialogState {
+    pub tab: usize,
+    pub mapping_family: TagFamily,
+    pub mapping_source: String,
+    pub mapping_target: String,
+    pub tp_new_label: String,
+    pub tp_new_field: String,
+    pub tp_new_default: String,
+    pub tp_new_kind: TagInputKind,
+    pub tp_new_size: FieldSize,
+    pub genre_new_input: String,
+    pub tool_new_name: String,
+    pub tool_new_exe: String,
+    pub tool_new_args: String,
+    pub tool_new_all: bool,
+    pub library_stats: Option<crate::core::library_db::LibraryStats>,
+}
+
+impl Default for OptionsDialogState {
+    fn default() -> Self {
+        Self {
+            tab: 0,
+            mapping_family: TagFamily::Id3v2,
+            mapping_source: String::new(),
+            mapping_target: String::new(),
+            tp_new_label: String::new(),
+            tp_new_field: String::new(),
+            tp_new_default: String::new(),
+            tp_new_kind: TagInputKind::Text,
+            tp_new_size: FieldSize::Full,
+            genre_new_input: String::new(),
+            tool_new_name: String::new(),
+            tool_new_exe: String::new(),
+            tool_new_args: "\"%_path%\"".to_string(),
+            tool_new_all: false,
+            library_stats: None,
+        }
+    }
+}
+
+pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let mut open = true;
+
+    egui::Window::new("Options")
+        .open(&mut open)
+        .default_width(640.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut app.dialogs.options.tab, 0, "Tags (MPEG / Encoding)");
+                ui.selectable_value(&mut app.dialogs.options.tab, 1, "Field Mappings");
+                ui.selectable_value(&mut app.dialogs.options.tab, 2, "Tag Panel");
+                ui.selectable_value(&mut app.dialogs.options.tab, 3, "Genres");
+                ui.selectable_value(&mut app.dialogs.options.tab, 4, "Tools / Backup");
+                if ui
+                    .selectable_value(&mut app.dialogs.options.tab, 5, "Library")
+                    .clicked()
+                {
+                    app.worker.send(WorkerCommand::LibraryRefreshStats {
+                        db_path: default_library_db_path(),
+                    });
+                }
+            });
+            ui.separator();
+
+            match app.dialogs.options.tab {
+                0 => show_tags_tab(app, ui),
+                1 => show_mappings_tab(app, ui),
+                2 => show_tag_panel_tab(app, ui),
+                3 => show_genres_tab(app, ui),
+                4 => show_tools_backup_tab(app, ui),
+                _ => show_library_tab(app, ui),
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+            });
+        });
+
+    if !open {
+        app.dialogs.active = ActiveDialog::None;
+    }
+}
+

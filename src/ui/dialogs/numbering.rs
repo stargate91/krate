@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
-use crate::core::actions::{NumberingOptions, apply_track_numbering, preview_track_numbering};
+use crate::core::numbering::{NumberingOptions, apply_track_numbering, preview_track_numbering};
 use crate::ui::dialogs::format_string_field;
 use crate::ui::{ActiveDialog, KrateApp};
 

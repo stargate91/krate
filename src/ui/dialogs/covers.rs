@@ -1,9 +1,17 @@
 use eframe::egui;
 
-use crate::core::io::{load_cover_from_image_file_typed, paste_cover_from_clipboard};
+use crate::core::cover_ops::{load_cover_from_image_file_typed, paste_cover_from_clipboard};
 use crate::core::model::{CoverArt, CoverEdit, CoverKind};
 use crate::ui::icons::{IconKind, small_icon_button};
+use std::collections::HashMap;
 use crate::ui::{ActiveDialog, KrateApp};
+
+#[derive(Default)]
+pub struct ManageCoversDialogState {
+    pub list: Vec<CoverArt>,
+    pub merge: bool,
+    pub textures: HashMap<String, egui::TextureHandle>,
+}
 
 pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
@@ -25,19 +33,19 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     .color(ui.visuals().weak_text_color()),
                 );
                 ui.radio_value(
-                    &mut app.dialogs.manage_covers_merge,
+                    &mut app.dialogs.covers.merge,
                     false,
                     "Replace all covers on selected",
                 );
                 ui.radio_value(
-                    &mut app.dialogs.manage_covers_merge,
+                    &mut app.dialogs.covers.merge,
                     true,
                     "Append / Merge onto each track",
                 );
             });
             ui.separator();
 
-            let len = app.dialogs.manage_covers_list.len();
+            let len = app.dialogs.covers.list.len();
             let mut swap_pair: Option<(usize, usize)> = None;
             let mut remove_idx: Option<usize> = None;
             let mut export_idx: Option<usize> = None;
@@ -50,14 +58,14 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         ui.label("No covers in list.");
                     }
                     for idx in 0..len {
-                        let art = &mut app.dialogs.manage_covers_list[idx];
+                        let art = &mut app.dialogs.covers.list[idx];
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 // Thumbnail texture cached per index+len
                                 let tex_key = format!("mc_{idx}_{}", art.data.len());
                                 let tex_id = app
                                     .dialogs
-                                    .manage_covers_textures
+                                    .covers.textures
                                     .entry(tex_key.clone())
                                     .or_insert_with(|| {
                                         let img = image::load_from_memory(&art.data)
@@ -149,15 +157,15 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 });
 
             if let Some((a, b)) = swap_pair {
-                app.dialogs.manage_covers_list.swap(a, b);
-                app.dialogs.manage_covers_textures.clear();
+                app.dialogs.covers.list.swap(a, b);
+                app.dialogs.covers.textures.clear();
             }
             if let Some(idx) = remove_idx {
-                app.dialogs.manage_covers_list.remove(idx);
-                app.dialogs.manage_covers_textures.clear();
+                app.dialogs.covers.list.remove(idx);
+                app.dialogs.covers.textures.clear();
             }
             if let Some(idx) = export_idx
-                && let Some(art) = app.dialogs.manage_covers_list.get(idx)
+                && let Some(art) = app.dialogs.covers.list.get(idx)
             {
                 let ext = match art.mime_type.as_str() {
                     "image/png" => "png",
@@ -181,8 +189,8 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 {
                     match load_cover_from_image_file_typed(&path, CoverKind::Front) {
                         Ok(art) => {
-                            app.dialogs.manage_covers_list.push(art);
-                            app.dialogs.manage_covers_textures.clear();
+                            app.dialogs.covers.list.push(art);
+                            app.dialogs.covers.textures.clear();
                         }
                         Err(e) => app.status_message = e,
                     }
@@ -190,8 +198,8 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 if ui.button("Paste from Clipboard").clicked() {
                     match paste_cover_from_clipboard(CoverKind::Front) {
                         Ok(art) => {
-                            app.dialogs.manage_covers_list.push(art);
-                            app.dialogs.manage_covers_textures.clear();
+                            app.dialogs.covers.list.push(art);
+                            app.dialogs.covers.textures.clear();
                         }
                         Err(e) => app.status_message = e,
                     }
@@ -210,8 +218,8 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_apply {
-        let covers: Vec<CoverArt> = std::mem::take(&mut app.dialogs.manage_covers_list);
-        let merge_mode = app.dialogs.manage_covers_merge;
+        let covers: Vec<CoverArt> = std::mem::take(&mut app.dialogs.covers.list);
+        let merge_mode = app.dialogs.covers.merge;
         let ids: Vec<u64> = app.selected_ids.iter().copied().collect();
         let before = app.capture_snapshots(&ids);
         for &id in &ids {
@@ -238,14 +246,31 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         app.push_tag_history("Manage covers", before, None);
         app.selected_cover_idx = 0;
         app.cover_texture = None;
-        app.dialogs.manage_covers_textures.clear();
+        app.dialogs.covers.textures.clear();
         app.editor_sync_needed = true;
         app.view_dirty = true;
         app.maybe_auto_save();
         app.dialogs.active = ActiveDialog::None;
     } else if !open {
-        app.dialogs.manage_covers_textures.clear();
+        app.dialogs.covers.textures.clear();
         app.dialogs.active = ActiveDialog::None;
+    }
+}
+
+impl KrateApp {
+    pub fn open_manage_covers_dialog(&mut self) {
+        let Some(&first_id) = self.selected_ids.iter().next() else {
+            return;
+        };
+        let list = self.track_effective_covers(first_id).unwrap_or_else(|| {
+            self.track_index_by_id
+                .get(&first_id)
+                .and_then(|&i| crate::core::io::read_covers_from_disk(&self.tracks[i].path).ok())
+                .unwrap_or_default()
+        });
+        self.dialogs.covers.list = list;
+        self.dialogs.covers.textures.clear();
+        self.dialogs.active = ActiveDialog::ManageCovers;
     }
 }
 

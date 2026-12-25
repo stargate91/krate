@@ -3,10 +3,18 @@ mod columns;
 mod covers;
 mod export;
 mod extended;
-mod musicbrainz;
 mod numbering;
+mod online_search;
 mod options;
 mod patterns;
+
+pub use batch::{BatchDialogState, BatchTab};
+pub use columns::ColumnsDialogState;
+pub use covers::ManageCoversDialogState;
+pub use export::ExportDialogState;
+pub use extended::ExtendedTagsDialogState;
+pub use online_search::OnlineSearchDialogState;
+pub use options::OptionsDialogState;
 
 use eframe::egui;
 
@@ -148,7 +156,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::BatchActions => batch::show_batch_actions(app, ctx),
         ActiveDialog::ExtendedTags => extended::show_extended_tags(app, ctx),
         ActiveDialog::Export => export::show_export_dialog(app, ctx),
-        ActiveDialog::MusicBrainz => musicbrainz::show_musicbrainz_dialog(app, ctx),
+        ActiveDialog::MusicBrainz => online_search::show_online_search_dialog(app, ctx),
         ActiveDialog::Columns => columns::show_columns_dialog(app, ctx),
         ActiveDialog::Options => options::show_options_dialog(app, ctx),
         ActiveDialog::ScanErrors => columns::show_scan_errors_dialog(app, ctx),

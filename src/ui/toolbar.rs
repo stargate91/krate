@@ -317,7 +317,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.dialogs.batch_error = None;
+                    app.dialogs.batch.error = None;
                     app.dialogs.active = ActiveDialog::BatchActions;
                 }
                 if ui
@@ -325,9 +325,9 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.dialogs.batch_error = None;
-                    if app.dialogs.batch_tab == crate::ui::BatchTab::Groups {
-                        app.dialogs.batch_tab = crate::ui::BatchTab::Case;
+                    app.dialogs.batch.error = None;
+                    if app.dialogs.batch.tab == crate::ui::dialogs::BatchTab::Groups {
+                        app.dialogs.batch.tab = crate::ui::dialogs::BatchTab::Case;
                     }
                     app.dialogs.active = ActiveDialog::QuickAction;
                 }
@@ -336,8 +336,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.dialogs.batch_error = None;
-                    app.dialogs.batch_tab = crate::ui::BatchTab::Groups;
+                    app.dialogs.batch.error = None;
+                    app.dialogs.batch.tab = crate::ui::dialogs::BatchTab::Groups;
                     app.dialogs.active = ActiveDialog::BatchActions;
                 }
                 ui.menu_button("Run Action Group", |ui| {
@@ -397,7 +397,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
             ui.menu_button(s.menu_online, |ui| {
                 use crate::core::discogs::DiscogsSearchMode;
-                use crate::core::musicbrainz::OnlineProvider;
+                use crate::core::online_types::OnlineProvider;
 
                 if ui
                     .add_enabled(has_tracks, egui::Button::new("MusicBrainz..."))
@@ -481,7 +481,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui.separator();
                 let last_lbl = format!(
                     "Repeat last ({})  Ctrl+I",
-                    app.dialogs.mb_last_provider.label()
+                    app.dialogs.online.last_provider.label()
                 );
                 if ui
                     .add_enabled(has_tracks, egui::Button::new(last_lbl))
@@ -632,7 +632,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.dialogs.active = ActiveDialog::TrackNumbering;
             }
             if icon_button(ui, IconKind::Bolt, s.btn_batch, has_tracks, false).clicked() {
-                app.dialogs.batch_error = None;
+                app.dialogs.batch.error = None;
                 app.dialogs.active = ActiveDialog::BatchActions;
             }
             if ui

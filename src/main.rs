@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use eframe::egui;
-use krate::core::settings::parse_cli_args;
+use krate::core::platform::parse_cli_args;
 use krate::ui::KrateApp;
 
 fn build_app_icon() -> egui::IconData {
