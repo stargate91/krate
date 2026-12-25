@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -7,16 +8,29 @@ use crate::core::model::FieldKey;
 use crate::core::settings::{ColumnId, ThemeMode};
 
 const EN_JSON: &str = include_str!("../../locales/en.json");
-static EN_RAW: OnceLock<RawStrings> = OnceLock::new();
+const HU_JSON: &str = include_str!("../../locales/hu.json");
+static EN_RAW: OnceLock<Box<RawStrings>> = OnceLock::new();
 static EN_STRINGS: OnceLock<Strings> = OnceLock::new();
+static HU_RAW: OnceLock<Box<RawStrings>> = OnceLock::new();
+static HU_STRINGS: OnceLock<Strings> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Locale {
     #[default]
     En,
+    Hu,
 }
 
 impl Locale {
+    pub const ALL: [Locale; 2] = [Locale::En, Locale::Hu];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Locale::En => "English",
+            Locale::Hu => "Magyar",
+        }
+    }
+
     pub fn strings(self) -> &'static Strings {
         match self {
             Locale::En => EN_STRINGS.get_or_init(|| {
@@ -25,20 +39,68 @@ impl Locale {
                 });
                 Strings::from_raw(raw)
             }),
+            Locale::Hu => HU_STRINGS.get_or_init(|| {
+                let raw = HU_RAW.get_or_init(|| {
+                    Self::validate_json(HU_JSON).expect("embedded locales/hu.json must be valid")
+                });
+                Strings::from_raw(raw)
+            }),
         }
     }
 
-    pub fn validate_json(json: &str) -> Result<RawStrings, serde_json::Error> {
-        serde_json::from_str(json)
+    pub fn validate_json(json: &str) -> Result<Box<RawStrings>, serde_json::Error> {
+        let mut map: HashMap<String, String> = serde_json::from_str(json)?;
+        RawStrings::from_map(&mut map)
+    }
+}
+
+#[inline(never)]
+fn validate_map_keys(
+    map: &HashMap<String, String>,
+    expected: &[&str],
+) -> Result<(), serde_json::Error> {
+    for &key in expected {
+        if !map.contains_key(key) {
+            return Err(<serde_json::Error as serde::de::Error>::custom(format!(
+                "missing i18n key: {key}"
+            )));
+        }
+    }
+    for key in map.keys() {
+        if !expected.contains(&key.as_str()) {
+            return Err(<serde_json::Error as serde::de::Error>::custom(format!(
+                "unknown i18n key: {key}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn fill_key(dst: &mut String, map: &mut HashMap<String, String>, key: &str) {
+    if let Some(v) = map.remove(key) {
+        *dst = v;
     }
 }
 
 macro_rules! define_strings {
     ($($field:ident),* $(,)?) => {
-        #[derive(Debug, Deserialize)]
-        #[serde(deny_unknown_fields)]
+        #[derive(Debug)]
         pub struct RawStrings {
             $(pub $field: String,)*
+        }
+
+        const EXPECTED_KEYS: &[&str] = &[$(stringify!($field),)*];
+
+        impl RawStrings {
+            fn from_map(map: &mut HashMap<String, String>) -> Result<Box<Self>, serde_json::Error> {
+                validate_map_keys(map, EXPECTED_KEYS)?;
+                let mut raw = Box::new(Self {
+                    $($field: String::new(),)*
+                });
+                $(fill_key(&mut raw.$field, map, stringify!($field));)*
+                Ok(raw)
+            }
         }
 
         pub struct Strings {
@@ -98,6 +160,13 @@ define_strings!(
     hist_action_group_prefix,
     hist_musicbrainz,
     hist_rename,
+    hist_extended_tags,
+    hist_t2t,
+    hist_text_to_tag,
+    hist_strip_tags,
+    hist_online_tag,
+    hist_cut_tags,
+    hist_paste_tags,
 
     // Menus & Toolbar
     menu_file,
@@ -107,6 +176,9 @@ define_strings!(
     menu_add_files,
     menu_save_all,
     menu_save_selected,
+    menu_export,
+    menu_refresh,
+    menu_options,
     menu_id3v23,
     menu_strip_legacy,
     menu_preview_internal,
@@ -116,16 +188,24 @@ define_strings!(
     menu_edit,
     menu_undo,
     menu_redo,
+    menu_copy_tags,
+    menu_cut_tags,
+    menu_paste_tags,
     menu_select_all,
     menu_clear_selection,
     menu_revert_selected,
     menu_revert_all,
+    menu_extended_tags,
 
     menu_tools,
     menu_t2f,
     menu_f2t,
+    menu_f2f,
+    menu_text_to_tag,
+    menu_t2t,
     menu_numbering,
     menu_batch,
+    menu_strip_all_tags,
 
     menu_online,
     menu_musicbrainz,
@@ -148,6 +228,9 @@ define_strings!(
     btn_numbering,
     btn_batch,
     btn_musicbrainz,
+    btn_extended_tags,
+    btn_export,
+    btn_refresh,
     btn_preview,
     tip_preview,
     tip_theme,
@@ -181,9 +264,14 @@ define_strings!(
     editor_cover_unknown_dims,
     editor_cover_dirty,
     editor_cover_replace,
+    editor_cover_add,
     editor_cover_remove,
     editor_cover_export,
     editor_cover_revert,
+    editor_cover_copy,
+    editor_cover_paste,
+    editor_cover_kind,
+    editor_extended_btn,
 
     // Table panel
     table_filter_label,
@@ -200,8 +288,16 @@ define_strings!(
     table_ctx_external,
     table_ctx_open_folder,
     table_ctx_edit_inline,
+    table_ctx_extended,
     table_ctx_save_track,
     table_ctx_revert_track,
+    table_ctx_copy_to,
+    table_ctx_move_to,
+    table_ctx_strip_tags,
+    table_ctx_delete_file,
+    table_ctx_copy_tags,
+    table_ctx_cut_tags,
+    table_ctx_paste_tags,
     table_diff_modified_hdr,
     table_diff_generic,
     table_diff_cover,
@@ -214,16 +310,20 @@ define_strings!(
     col_old,
     col_new,
 
-    // Confirm close dialog
+    // Confirm close & delete dialogs
     dlg_confirm_close_title,
     dlg_confirm_close_body_suffix,
     dlg_save_and_quit,
     dlg_discard_and_quit,
+    dlg_confirm_delete_title,
+    dlg_confirm_delete_body,
+    dlg_delete_confirm_btn,
 
-    // Pattern dialogs
+    // Pattern & converter dialogs
     dlg_t2f_title,
     dlg_t2f_pattern_help,
     dlg_t2f_pad_track,
+    dlg_t2f_prune_dirs,
     dlg_presets,
     dlg_t2f_old_name,
     dlg_t2f_new_name,
@@ -234,6 +334,41 @@ define_strings!(
     dlg_f2t_extracted,
     dlg_f2t_no_match,
     dlg_f2t_apply_btn,
+    dlg_f2f_title,
+    dlg_f2f_from_lbl,
+    dlg_f2f_to_lbl,
+    dlg_text2tag_title,
+    dlg_text2tag_load_btn,
+    dlg_text2tag_paste_hint,
+    dlg_text2tag_pattern_lbl,
+    dlg_t2t_title,
+    dlg_t2t_target_lbl,
+    dlg_t2t_pattern_lbl,
+
+    // Extended tags dialog
+    dlg_ext_title,
+    dlg_ext_fields_tab,
+    dlg_ext_lyrics_tab,
+    dlg_ext_add_field,
+    dlg_ext_field_name,
+    dlg_ext_field_value,
+    dlg_ext_multi_hint,
+    dlg_ext_remove_field,
+    dlg_ext_btn_add,
+
+    // Export & Playlist dialog
+    dlg_export_title,
+    tab_playlist,
+    tab_metadata_export,
+    lbl_playlist_format,
+    lbl_relative_paths,
+    lbl_title_template,
+    lbl_export_format,
+    lbl_custom_header,
+    lbl_custom_row,
+    lbl_custom_footer,
+    btn_save_file,
+    lbl_preview_output,
 
     // Track numbering dialog
     dlg_num_title,
@@ -247,16 +382,36 @@ define_strings!(
     dlg_batch_title,
     tab_case,
     tab_trim,
+    tab_replace,
     tab_regex,
     tab_format,
+    tab_guess,
+    tab_cleanup,
+    tab_cover_actions,
     tab_groups,
     lbl_target_field,
     lbl_collapse_spaces,
+    lbl_find,
+    lbl_replace_with,
+    lbl_case_sensitive,
+    lbl_whole_words,
     lbl_regex_pattern,
     lbl_regex_hint,
     lbl_regex_replacement,
     lbl_regex_ci,
     lbl_format_pattern,
+    lbl_guess_source,
+    lbl_guess_pattern,
+    lbl_cleanup_op,
+    lbl_separator,
+    lbl_fields_csv,
+    btn_strip_all_tags,
+    lbl_cover_op,
+    lbl_cover_file_pattern,
+    lbl_cover_max_dim,
+    lbl_cover_to_jpeg,
+    lbl_cover_quality,
+    btn_run_cover_action,
     lbl_examples,
     col_file,
     col_field,
@@ -272,8 +427,10 @@ define_strings!(
     grp_new_name_hint,
     grp_save_btn,
 
-    // MusicBrainz dialog
+    // Online tag sources dialog
     dlg_mb_title,
+    lbl_provider,
+    lbl_discogs_token,
     lbl_artist,
     lbl_album_barcode,
     hint_album_barcode,
@@ -289,6 +446,7 @@ define_strings!(
     tip_mb_auto_align,
     lbl_mb_unmatched_track,
     lbl_mb_select_release,
+    lbl_import_fields,
 
     // Columns & Scan Errors dialogs
     dlg_cols_title,
@@ -327,6 +485,7 @@ define_strings!(
     column_duration,
     column_bitrate,
     column_format,
+    column_tag_types,
 
     // Theme & Case & Target labels
     theme_dark,
@@ -340,8 +499,15 @@ define_strings!(
     action_case_prefix,
     action_trim_collapse,
     action_trim_edges,
+    action_replace_prefix,
     action_regex_prefix,
     action_format_prefix,
+    action_guess_prefix,
+    action_split_prefix,
+    action_merge_prefix,
+    action_dedupe_prefix,
+    action_remove_fields_prefix,
+    action_keep_fields_prefix,
 );
 
 impl Strings {
@@ -377,6 +543,7 @@ impl Strings {
             ColumnId::Duration => self.column_duration,
             ColumnId::Bitrate => self.column_bitrate,
             ColumnId::Format => self.column_format,
+            ColumnId::TagTypes => self.column_tag_types,
         }
     }
 
@@ -397,10 +564,13 @@ impl Strings {
         }
     }
 
-    pub fn field_target_label(&self, target: FieldTarget) -> &'static str {
+    pub fn field_target_label(&self, target: &FieldTarget) -> String {
         match target {
-            FieldTarget::AllTextFields => self.target_all_text_fields,
-            FieldTarget::Single(k) => self.field_label(k),
+            FieldTarget::AllTextFields => format!("_TAG ({})", self.target_all_text_fields),
+            FieldTarget::AllWithFilename => "_ALL (Tags + Filename)".to_string(),
+            FieldTarget::Filename => "_FILENAME".to_string(),
+            FieldTarget::Single(k) => self.field_label(*k).to_string(),
+            FieldTarget::Custom(name) => name.clone(),
         }
     }
 
@@ -410,9 +580,31 @@ impl Strings {
                 format!(
                     "{} ({}): {}",
                     self.action_case_prefix,
-                    self.field_target_label(*target),
+                    self.field_target_label(target),
                     self.case_mode_label(*mode)
                 )
+            }
+            BatchAction::ChangeCaseCustom {
+                target,
+                mode,
+                word_delimiters,
+                ..
+            } => {
+                if word_delimiters.is_empty() {
+                    format!(
+                        "{} ({}): {}",
+                        self.action_case_prefix,
+                        self.field_target_label(target),
+                        self.case_mode_label(*mode)
+                    )
+                } else {
+                    format!(
+                        "{} ({}): {} [{word_delimiters}]",
+                        self.action_case_prefix,
+                        self.field_target_label(target),
+                        self.case_mode_label(*mode)
+                    )
+                }
             }
             BatchAction::TrimWhitespace {
                 target,
@@ -422,13 +614,13 @@ impl Strings {
                     format!(
                         "{} ({})",
                         self.action_trim_collapse,
-                        self.field_target_label(*target)
+                        self.field_target_label(target)
                     )
                 } else {
                     format!(
                         "{} ({})",
                         self.action_trim_edges,
-                        self.field_target_label(*target)
+                        self.field_target_label(target)
                     )
                 }
             }
@@ -440,7 +632,7 @@ impl Strings {
             } => format!(
                 "{} ({}): /{pattern}/ -> \"{replacement}\"",
                 self.action_regex_prefix,
-                self.field_target_label(*target)
+                self.field_target_label(target)
             ),
             BatchAction::FormatField {
                 target, template, ..
@@ -448,6 +640,73 @@ impl Strings {
                 "{} ({}): {template}",
                 self.action_format_prefix,
                 self.field_label(*target)
+            ),
+            BatchAction::FormatAnyField {
+                field_name,
+                template,
+                ..
+            } => format!("{} ({field_name}): {template}", self.action_format_prefix),
+            BatchAction::SimpleReplace {
+                target,
+                find,
+                replace,
+                ..
+            } => format!(
+                "{} ({}): \"{find}\" -> \"{replace}\"",
+                self.action_replace_prefix,
+                self.field_target_label(target)
+            ),
+            BatchAction::GuessValues {
+                source_template,
+                target_pattern,
+            } => format!(
+                "{}: {source_template} -> {target_pattern}",
+                self.action_guess_prefix
+            ),
+            BatchAction::ConvertCodepage { target, codepage } => format!(
+                "Codepage ({}): {codepage}",
+                self.field_target_label(target)
+            ),
+            BatchAction::ImportTextFile {
+                target_field,
+                file_pattern,
+            } => format!("Import Text ({target_field}): {file_pattern}"),
+            BatchAction::GeneratePlaylistStep { template_path, .. } => {
+                format!("Playlist Step: {template_path}")
+            }
+            BatchAction::ExportStep { output_path_pattern, .. } => {
+                format!("Export Step: {output_path_pattern}")
+            }
+            BatchAction::Cover(c) => BatchAction::Cover(c.clone()).describe(),
+            BatchAction::SplitFieldBySeparator {
+                field_name,
+                separator,
+            } => format!(
+                "{} ({field_name}): \"{separator}\"",
+                self.action_split_prefix
+            ),
+            BatchAction::MergeDuplicateFields {
+                field_name,
+                separator,
+                ..
+            } => format!(
+                "{} ({field_name}): \"{separator}\"",
+                self.action_merge_prefix
+            ),
+            BatchAction::RemoveDuplicateFields { field_name } => format!(
+                "{} ({})",
+                self.action_dedupe_prefix,
+                field_name.as_deref().unwrap_or("*")
+            ),
+            BatchAction::RemoveFields { fields } => format!(
+                "{}: {}",
+                self.action_remove_fields_prefix,
+                fields.join(", ")
+            ),
+            BatchAction::RemoveFieldsExcept { keep_fields } => format!(
+                "{}: {}",
+                self.action_keep_fields_prefix,
+                keep_fields.join(", ")
             ),
         }
     }

@@ -3,23 +3,10 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::core::i18n::Strings;
 use crate::core::model::{FieldKey, Track};
-use crate::core::settings::ColumnId;
+use crate::core::pattern::format_track_template;
+use crate::core::settings::{ColumnDef, ColumnId};
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, draw_inline_icon, icon_button, small_icon_button};
-
-fn column_to_editable_field(col: ColumnId) -> Option<FieldKey> {
-    match col {
-        ColumnId::Title => Some(FieldKey::Title),
-        ColumnId::Artist => Some(FieldKey::Artist),
-        ColumnId::Album => Some(FieldKey::Album),
-        ColumnId::AlbumArtist => Some(FieldKey::AlbumArtist),
-        ColumnId::Composer => Some(FieldKey::Composer),
-        ColumnId::Year => Some(FieldKey::Year),
-        ColumnId::Track => Some(FieldKey::Track),
-        ColumnId::Genre => Some(FieldKey::Genre),
-        _ => None,
-    }
-}
 
 pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
     let s = app.strings();
@@ -27,53 +14,88 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut inline_cancel = false;
 
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            draw_inline_icon(ui, IconKind::Search, 14.0, ui.visuals().weak_text_color());
-            ui.label(s.table_filter_label);
-            let edit = egui::TextEdit::singleline(&mut app.filter_query)
-                .desired_width(280.0)
-                .hint_text(s.table_filter_hint);
-            let resp = ui.add(edit);
-            if app.filter_focus_requested {
-                resp.request_focus();
-                app.filter_focus_requested = false;
-            }
-            if resp.changed() {
-                app.view_dirty = true;
-            }
-            resp.on_hover_text(s.table_filter_tooltip);
+        if app.settings.show_filter_bar {
+            ui.horizontal(|ui| {
+                draw_inline_icon(ui, IconKind::Search, 14.0, ui.visuals().weak_text_color());
+                ui.label(s.table_filter_label);
+                let edit = egui::TextEdit::singleline(&mut app.filter_query)
+                    .desired_width(250.0)
+                    .hint_text(s.table_filter_hint);
+                let resp = ui.add(edit);
+                if app.filter_focus_requested {
+                    resp.request_focus();
+                    app.filter_focus_requested = false;
+                }
+                if resp.changed() && app.settings.filter_auto_apply {
+                    app.view_dirty = true;
+                }
+                if resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+                    app.settings.record_filter_history(&app.filter_query);
+                    app.view_dirty = true;
+                }
+                resp.on_hover_text(s.table_filter_tooltip);
 
-            if !app.filter_query.is_empty()
-                && small_icon_button(ui, IconKind::Clear, true)
-                    .on_hover_text(s.table_clear_filter)
-                    .clicked()
-            {
-                app.filter_query.clear();
-                app.view_dirty = true;
-            }
+                if !app.settings.filter_history.is_empty() {
+                    let mut picked_hist: Option<String> = None;
+                    ui.menu_button("v", |ui| {
+                        let hist = app.settings.filter_history.clone();
+                        for h in hist {
+                            if ui.button(&h).clicked() {
+                                picked_hist = Some(h);
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Filter history");
+                    if let Some(h) = picked_hist {
+                        app.filter_query = h;
+                        app.view_dirty = true;
+                    }
+                }
+
+                if !app.filter_query.is_empty()
+                    && small_icon_button(ui, IconKind::Clear, true)
+                        .on_hover_text(s.table_clear_filter)
+                        .clicked()
+                {
+                    app.filter_query.clear();
+                    app.view_dirty = true;
+                }
+
+                if ui
+                    .checkbox(&mut app.settings.filter_auto_apply, "Auto")
+                    .on_hover_text("Apply filter as you type (uncheck to apply on Enter)")
+                    .changed()
+                    && app.settings.filter_auto_apply
+                {
+                    app.view_dirty = true;
+                }
+
+                ui.separator();
+                if ui
+                    .checkbox(&mut app.settings.show_only_dirty, s.table_modified_only)
+                    .changed()
+                {
+                    app.view_dirty = true;
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} {}{}",
+                            app.visible_indices.len(),
+                            s.table_matches_word,
+                            if app.manual_order_mode { " [Manual]" } else { "" }
+                        ))
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                    );
+                });
+            });
 
             ui.separator();
-            if ui
-                .checkbox(&mut app.settings.show_only_dirty, s.table_modified_only)
-                .changed()
-            {
-                app.view_dirty = true;
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} {}",
-                        app.visible_indices.len(),
-                        s.table_matches_word
-                    ))
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-                );
-            });
-        });
-
-        ui.separator();
+        }
 
         if app.tracks.is_empty() && !app.worker_status.scanning {
             ui.centered_and_justified(|ui| {
@@ -92,12 +114,12 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             return;
         }
 
-        let visible_cols: Vec<(ColumnId, f32)> = app
+        let visible_cols: Vec<ColumnDef> = app
             .settings
-            .columns
+            .column_defs
             .iter()
             .filter(|c| c.visible)
-            .map(|c| (c.id, c.width))
+            .cloned()
             .collect();
 
         if visible_cols.is_empty() {
@@ -106,10 +128,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
 
         let row_count = app.visible_indices.len();
-        let mut clicked_row: Option<(usize, u64, bool, bool, Option<FieldKey>)> = None;
+        let mut clicked_row: Option<(usize, u64, bool, bool, Option<String>)> = None;
         let mut double_clicked_id: Option<u64> = None;
         let mut context_action: Option<RowContextAction> = None;
-        let mut new_sort_col: Option<ColumnId> = None;
+        let mut new_sort_col: Option<ColumnDef> = None;
 
         let wants_kb = ui.ctx().egui_wants_keyboard_input();
         let (ctrl_held, shift_held, arrow_move) = ui.ctx().input(|i| {
@@ -130,6 +152,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         if let Some((delta, shift_arrow)) = arrow_move
             && row_count > 0
         {
+            let prev_sel = app.selected_ids.clone();
             let cur = app.selection_anchor_vis_idx.unwrap_or(0) as isize;
             let next = (cur + delta).clamp(0, (row_count - 1) as isize) as usize;
             let id = app.tracks[app.visible_indices[next]].id;
@@ -141,6 +164,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.selected_ids.insert(id);
                 app.selection_anchor_vis_idx = Some(next);
             }
+            app.on_selection_changed(&prev_sel);
             app.scroll_to_vis_idx = Some(next);
             app.cover_texture = None;
             app.editor_sync_needed = true;
@@ -148,7 +172,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         let mut table = TableBuilder::new(ui)
             .id_salt("tracks_table")
-            .striped(true)
+            .striped(app.settings.show_grid_lines)
             .resizable(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
@@ -157,14 +181,14 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             table = table.scroll_to_row(scroll_row, None);
         }
 
-        for (idx, (col_id, width)) in visible_cols.iter().enumerate() {
+        for (idx, col_def) in visible_cols.iter().enumerate() {
             let is_last = idx + 1 == visible_cols.len();
-            let col = if *col_id == ColumnId::Dirty {
-                Column::exact(*width).clip(true)
+            let col = if col_def.builtin_id == Some(ColumnId::Dirty) {
+                Column::exact(col_def.width).clip(true)
             } else if is_last {
                 Column::remainder().at_least(60.0).clip(true)
             } else {
-                Column::initial(*width).at_least(40.0).clip(true)
+                Column::initial(col_def.width).at_least(40.0).clip(true)
             };
             table = table.column(col);
         }
@@ -173,27 +197,54 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let error_color = egui::Color32::from_rgb(225, 80, 80);
 
         let mut inline_edit = app.inline_edit.take();
+        let mut resized_widths: Vec<(String, f32)> = Vec::new();
+        let col_count = visible_cols.len();
 
         table
             .header(24.0, |mut header| {
-                for (col_id, _) in &visible_cols {
-                    header.col(|ui| {
-                        let arrow = if app.sort_spec.column == *col_id {
-                            if app.sort_spec.ascending { " [v]" } else { " [^]" }
+                for (c_idx, col_def) in visible_cols.iter().enumerate() {
+                    let (col_rect, _) = header.col(|ui| {
+                        let arrow = if !app.manual_order_mode {
+                            if let Some((pos, spec)) = app
+                                .sort_stack
+                                .iter()
+                                .enumerate()
+                                .find(|(_, sp)| sp.column_id == col_def.id)
+                            {
+                                let dir = if spec.ascending { "v" } else { "^" };
+                                if app.sort_stack.len() > 1 {
+                                    format!(" [{}{}]", pos + 1, dir)
+                                } else {
+                                    format!(" [{dir}]")
+                                }
+                            } else {
+                                String::new()
+                            }
                         } else {
-                            ""
+                            String::new()
                         };
-                        let label = format!("{}{}", s.column_label(*col_id), arrow);
+                        let col_title = col_def
+                            .builtin_id
+                            .map(|id| s.column_label(id).to_string())
+                            .unwrap_or_else(|| col_def.name.clone());
+                        let label = format!("{col_title}{arrow}");
                         if ui
                             .add(
                                 egui::Button::new(egui::RichText::new(label).strong())
                                     .frame(false),
                             )
+                            .on_hover_text("Click to sort, Shift+Click to add secondary sort level")
                             .clicked()
                         {
-                            new_sort_col = Some(*col_id);
+                            new_sort_col = Some(col_def.clone());
                         }
                     });
+                    if c_idx + 1 < col_count
+                        && col_def.builtin_id != Some(ColumnId::Dirty)
+                        && (col_rect.width() - col_def.width).abs() > 1.5
+                    {
+                        resized_widths.push((col_def.id.clone(), col_rect.width().max(40.0)));
+                    }
                 }
             })
             .body(|body| {
@@ -205,13 +256,18 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     let is_selected = app.selected_ids.contains(&track_id);
                     row.set_selected(is_selected);
 
-                    let mut clicked_col_field: Option<FieldKey> = None;
+                    let mut clicked_col_field: Option<String> = None;
 
-                    for (col_id, _) in &visible_cols {
+                    for col_def in &visible_cols {
+                        let edit_field_upper = col_def
+                            .edit_field
+                            .as_deref()
+                            .map(|f| f.trim().to_ascii_uppercase())
+                            .filter(|f| !f.is_empty());
                         let col_resp = row.col(|ui| {
                             if let Some(edit) = inline_edit.as_mut()
                                 && edit.track_id == track_id
-                                && column_to_editable_field(*col_id) == Some(edit.field)
+                                && edit_field_upper.as_deref() == Some(edit.field_name.as_str())
                             {
                                 let te = ui.add(
                                     egui::TextEdit::singleline(&mut edit.buffer)
@@ -230,13 +286,22 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                     inline_cancel = true;
                                 }
                             } else {
-                                render_cell(ui, s, track, *col_id, dirty_color, error_color);
+                                render_dynamic_cell(
+                                    ui,
+                                    s,
+                                    track,
+                                    vis_idx,
+                                    row_count,
+                                    col_def,
+                                    dirty_color,
+                                    error_color,
+                                );
                             }
                         });
                         if col_resp.1.hovered()
-                            && let Some(fk) = column_to_editable_field(*col_id)
+                            && let Some(ef) = edit_field_upper
                         {
-                            clicked_col_field = Some(fk);
+                            clicked_col_field = Some(ef);
                         }
                     }
 
@@ -266,7 +331,21 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                             context_action = Some(RowContextAction::OpenFolder(track_id));
                             ui.close();
                         }
+                        if !app.settings.external_tools.is_empty() {
+                            ui.menu_button("Tools", |ui| {
+                                for (t_idx, tool) in app.settings.external_tools.iter().enumerate() {
+                                    if ui.button(&tool.name).clicked() {
+                                        context_action = Some(RowContextAction::LaunchTool(track_id, t_idx));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                         ui.separator();
+                        if ui.button(s.table_ctx_extended).clicked() {
+                            context_action = Some(RowContextAction::ExtendedTags(track_id));
+                            ui.close();
+                        }
                         ui.menu_button(s.table_ctx_edit_inline, |ui| {
                             for field in [
                                 FieldKey::Title,
@@ -278,12 +357,52 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                 FieldKey::Genre,
                             ] {
                                 if ui.button(s.field_label(field)).clicked() {
-                                    context_action =
-                                        Some(RowContextAction::EditCell(track_id, field));
+                                    context_action = Some(RowContextAction::EditCell(
+                                        track_id,
+                                        field.label().to_ascii_uppercase(),
+                                    ));
                                     ui.close();
                                 }
                             }
+                            for col_def in &visible_cols {
+                                if let Some(ef) = col_def.edit_field.as_deref()
+                                    && FieldKey::from_name(ef).is_none()
+                                {
+                                    let upper = ef.trim().to_ascii_uppercase();
+                                    if !upper.is_empty() && ui.button(&col_def.name).clicked() {
+                                        context_action =
+                                            Some(RowContextAction::EditCell(track_id, upper));
+                                        ui.close();
+                                    }
+                                }
+                            }
                         });
+                        ui.separator();
+                        if ui.button("Move Up (Alt+Up)").clicked() {
+                            context_action = Some(RowContextAction::MoveUp(track_id));
+                            ui.close();
+                        }
+                        if ui.button("Move Down (Alt+Down)").clicked() {
+                            context_action = Some(RowContextAction::MoveDown(track_id));
+                            ui.close();
+                        }
+                        if ui.button("Remove from List (Del)").clicked() {
+                            context_action = Some(RowContextAction::RemoveFromList(track_id));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button(s.table_ctx_copy_tags).clicked() {
+                            context_action = Some(RowContextAction::CopyTags(track_id));
+                            ui.close();
+                        }
+                        if ui.button(s.table_ctx_cut_tags).clicked() {
+                            context_action = Some(RowContextAction::CutTags(track_id));
+                            ui.close();
+                        }
+                        if ui.button(s.table_ctx_paste_tags).clicked() {
+                            context_action = Some(RowContextAction::PasteTags(track_id));
+                            ui.close();
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(track.is_dirty(), egui::Button::new(s.table_ctx_save_track))
@@ -302,11 +421,40 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                             context_action = Some(RowContextAction::RevertOne(track_id));
                             ui.close();
                         }
+                        ui.separator();
+                        if ui.button(s.table_ctx_copy_to).clicked() {
+                            context_action = Some(RowContextAction::CopyTo(track_id));
+                            ui.close();
+                        }
+                        if ui.button(s.table_ctx_move_to).clicked() {
+                            context_action = Some(RowContextAction::MoveTo(track_id));
+                            ui.close();
+                        }
+                        if ui.button(s.table_ctx_strip_tags).clicked() {
+                            context_action = Some(RowContextAction::StripTags(track_id));
+                            ui.close();
+                        }
+                        ui.menu_button("Utils", |ui| {
+                            if ui.button("Optimize FLAC (4 KB padding)").clicked() {
+                                context_action = Some(RowContextAction::OptimizeFlac(track_id));
+                                ui.close();
+                            }
+                        });
+                        if ui.button(s.table_ctx_delete_file).clicked() {
+                            context_action = Some(RowContextAction::DeleteFile(track_id));
+                            ui.close();
+                        }
                     });
                 });
             });
 
         app.inline_edit = inline_edit;
+
+        for (cid, new_w) in resized_widths {
+            if let Some(def) = app.settings.column_defs.iter_mut().find(|c| c.id == cid) {
+                def.width = new_w;
+            }
+        }
 
         if inline_commit {
             app.commit_inline_edit();
@@ -314,20 +462,13 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.inline_edit = None;
         }
 
-        if let Some(col_id) = new_sort_col {
-            if app.sort_spec.column == col_id {
-                app.sort_spec.ascending = !app.sort_spec.ascending;
-            } else {
-                app.sort_spec.column = col_id;
-                app.sort_spec.ascending = true;
-            }
-            app.view_dirty = true;
-            app.sort_needed = true;
+        if let Some(col_def) = new_sort_col {
+            app.push_sort_column(&col_def, shift_held);
         }
 
         if let Some((vis_idx, track_id, ctrl, shift, col_field)) = clicked_row {
             if let Some(fk) = col_field {
-                app.last_clicked_editable_field = fk;
+                app.last_clicked_edit_field = fk;
             }
             handle_row_selection(app, vis_idx, track_id, ctrl, shift);
         }
@@ -360,12 +501,74 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         let _ = open::that(parent);
                     }
                 }
-                RowContextAction::EditCell(id, field) => {
+                RowContextAction::LaunchTool(id, tool_idx) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                    }
+                    app.launch_external_tool(tool_idx);
+                }
+                RowContextAction::EditCell(id, field_name) => {
                     app.selected_ids.clear();
                     app.selected_ids.insert(id);
-                    app.last_clicked_editable_field = field;
+                    app.last_clicked_edit_field = field_name.clone();
                     app.editor_sync_needed = true;
-                    app.start_inline_edit(id, field);
+                    app.start_inline_edit(id, &field_name);
+                }
+                RowContextAction::MoveUp(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.move_selected_rows(-1);
+                }
+                RowContextAction::MoveDown(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.move_selected_rows(1);
+                }
+                RowContextAction::RemoveFromList(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                    }
+                    app.remove_selected_from_list();
+                }
+                RowContextAction::ExtendedTags(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.open_extended_tags_dialog();
+                }
+                RowContextAction::CopyTags(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.copy_tags_selected();
+                }
+                RowContextAction::CutTags(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.cut_tags_selected();
+                }
+                RowContextAction::PasteTags(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.paste_tags_selected();
                 }
                 RowContextAction::SaveOne(id) => {
                     app.selected_ids.clear();
@@ -382,6 +585,46 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.view_dirty = true;
                     app.sort_needed = true;
                 }
+                RowContextAction::CopyTo(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.copy_or_move_selected(true);
+                }
+                RowContextAction::MoveTo(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.copy_or_move_selected(false);
+                }
+                RowContextAction::StripTags(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.strip_all_tags_selected();
+                }
+                RowContextAction::OptimizeFlac(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.optimize_flac_selected();
+                }
+                RowContextAction::DeleteFile(id) => {
+                    if !app.selected_ids.contains(&id) {
+                        app.selected_ids.clear();
+                        app.selected_ids.insert(id);
+                        app.editor_sync_needed = true;
+                    }
+                    app.request_delete_selected();
+                }
             }
         }
     });
@@ -391,9 +634,22 @@ enum RowContextAction {
     PreviewInternal(u64),
     PlayExternal(u64),
     OpenFolder(u64),
-    EditCell(u64, FieldKey),
+    LaunchTool(u64, usize),
+    EditCell(u64, String),
+    MoveUp(u64),
+    MoveDown(u64),
+    RemoveFromList(u64),
+    ExtendedTags(u64),
+    CopyTags(u64),
+    CutTags(u64),
+    PasteTags(u64),
     SaveOne(u64),
     RevertOne(u64),
+    CopyTo(u64),
+    MoveTo(u64),
+    StripTags(u64),
+    OptimizeFlac(u64),
+    DeleteFile(u64),
 }
 
 fn handle_row_selection(
@@ -403,6 +659,7 @@ fn handle_row_selection(
     ctrl: bool,
     shift: bool,
 ) {
+    let prev_sel = app.selected_ids.clone();
     if shift {
         let anchor = app.selection_anchor_vis_idx.unwrap_or(vis_idx);
         let start = anchor.min(vis_idx);
@@ -425,8 +682,48 @@ fn handle_row_selection(
         app.selected_ids.insert(track_id);
         app.selection_anchor_vis_idx = Some(vis_idx);
     }
+    app.on_selection_changed(&prev_sel);
     app.cover_texture = None;
     app.editor_sync_needed = true;
+}
+
+fn render_dynamic_cell(
+    ui: &mut egui::Ui,
+    s: &Strings,
+    track: &Track,
+    vis_idx: usize,
+    row_count: usize,
+    col_def: &ColumnDef,
+    dirty_color: egui::Color32,
+    error_color: egui::Color32,
+) {
+    if let Some(builtin_id) = col_def.builtin_id {
+        let def_pat = ColumnDef::from_builtin(builtin_id, true, col_def.width).value_pattern;
+        if col_def.value_pattern == def_pat {
+            render_cell(ui, s, track, builtin_id, dirty_color, error_color);
+            return;
+        }
+    }
+
+    let text = format_track_template(track, vis_idx + 1, row_count, &col_def.value_pattern, false);
+    let dirty = col_def.edit_field.as_deref().is_some_and(|ef| {
+        !ef.trim().is_empty() && track.current_tags.get_any(ef) != track.original_tags.get_any(ef)
+    });
+    let mut rt = egui::RichText::new(text);
+    if col_def.numeric_sort {
+        rt = rt.monospace();
+    }
+    if dirty {
+        if let Some(ef) = col_def.edit_field.as_deref() {
+            let orig = track.original_tags.get_any(ef);
+            ui.label(rt.color(dirty_color))
+                .on_hover_text(format!("{} \"{orig}\"", s.table_diff_original));
+        } else {
+            ui.label(rt.color(dirty_color));
+        }
+    } else {
+        ui.label(rt);
+    }
 }
 
 fn render_cell(
@@ -454,6 +751,9 @@ fn render_cell(
                         )
                     })
                     .collect();
+                for (name, old_val, new_val) in track.extra_diffs() {
+                    lines.push(format!("{name}: \"{old_val}\" -> \"{new_val}\""));
+                }
                 if track.cover_edit.is_dirty() {
                     lines.push(s.table_diff_cover.to_string());
                 }
@@ -498,6 +798,9 @@ fn render_cell(
         }
         ColumnId::Format => {
             ui.label(&track.properties.format_name);
+        }
+        ColumnId::TagTypes => {
+            ui.label(egui::RichText::new(&track.tag_summary).small());
         }
     }
 }

@@ -1,10 +1,20 @@
+pub mod acoustid;
 pub mod actions;
+pub mod ape_ext;
+pub mod asf;
+pub mod discogs;
+pub mod export;
 pub mod filter;
 pub mod i18n;
 pub mod io;
+pub mod library_db;
+pub mod matroska;
 pub mod model;
 pub mod musicbrainz;
 pub mod pattern;
 pub mod player;
 pub mod settings;
+pub mod src_script;
+pub mod websources;
+pub mod zip_io;
 

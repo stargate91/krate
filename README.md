@@ -10,20 +10,23 @@ A fast, cross-platform desktop audio tag editor written in Rust. Built with `efr
 - **Memory-conscious cover art**: Embedded cover buffers are lazy-loaded only for selected tracks instead of retaining 50,000 album covers in RAM during initial scan.
 - **Drag and drop**: Drop folders or audio files directly onto the window (`Shift` + drop appends to the current list).
 
-### Tagging & Cover Art
-- **Wide format support**: MP3 (ID3v2.3 or ID3v2.4), FLAC, Ogg Vorbis, Opus, M4A/MP4, AAC, WAV, AIFF, WavPack, MPC, and APE.
+### Tagging, Extended Fields & Cover Art
+- **Wide format support**: MP3 (ID3v2.3 or ID3v2.4), FLAC, Ogg Vorbis, Opus, M4A/M4B/M4P/MP4, AAC, WAV, AIFF, WavPack, MPC, and APE.
 - **Multi-select `<keep>` editing**: Select multiple tracks to edit shared fields in one pass while preserving differing fields automatically.
-- **Embedded cover art tools**: Preview, replace from disk, remove, or export front covers while keeping non-front artwork intact.
+- **Extended Tags (`Alt+T`) & multi-value (`\\`) fields**: View, add, edit, or remove non-standard metadata frames (`ISRC`, `PUBLISHER`, `CATALOGNUMBER`, `MOOD`, `REPLAYGAIN_*`, custom Vorbis/APEv2/ID3 tags), multi-value fields separated by `\\`, and embedded `UNSYNCEDLYRICS`.
+- **Multi-picture cover art & clipboard**: Browse multiple embedded covers per track, switch `CoverKind` types (`Front`, `Back`, `Media`, `Leaflet`, etc.), Copy/Paste covers via the OS clipboard, drop image files directly onto the cover frame, or run batch cover import/export/resize actions.
 - **Visual diff & multi-step Undo/Redo**: Unsaved changes are highlighted per cell and per field with original-vs-new hover tooltips, full `Ctrl+Z` / `Ctrl+Y` history, and per-field or per-track revert.
-- **Inline table editing**: Press `F2` or use the row context menu to edit cells directly inside the table.
+- **Inline table editing & file operations**: Press `F2` or use the row context menu to edit cells inline, copy/move audio files, strip all tags, or delete files from disk.
 
-### Pattern Engine, Batch Actions & Automation
-- **Tag -> Filename & Filename -> Tag**: Live preview before renaming files or extracting tags, with automatic path sanitization and collision/overwrite detection (`%artist%`, `%title%`, `%album%`, `%albumartist%`, `%track%`, `%tracktotal%`, `%disc%`, `%disctotal%`, `%year%`, `%genre%`, `%comment%`, `%dummy%`).
-- **Track Numbering Wizard**: Auto-number tracks (e.g. `01/12`) with configurable zero-padding and per-folder or per-disc counter resets.
-- **Batch Actions & Saved Action Groups**: Title Case, UPPERCASE, lowercase, Sentence case, whitespace trimming/collapsing, regex find-and-replace, field formatting/copying, and reusable multi-step Action Groups persisted in settings.
+### Scripting, Converters & Automation
+- **Full Mp3tag-style scripting engine**: Use string, math, logic, and info functions (`$if`, `$if2`, `$replace`, `$regexp`, `$caps`, `$caps2`, `$caps3`, `$trim`, `$left`, `$right`, `$mid`, `$len`, `$strstr`, `$pad`, `$num`, `$add`, `$sub`, `$eql`, `$grtr`, `$meta`, `$meta_sep`, `%_filename%`, `%_directory%`, `%_extension%`, `%_bitrate%`, `%_covers%`, `%_tag%`).
+- **5 Converters**: `Tag -> Filename` (`Alt+1`, with empty parent folder cleanup), `Filename -> Tag` (`Alt+2`), `Filename -> Filename` (`Alt+3`), `Text file -> Tag` (`Alt+4`), and `Tag -> Tag` (`Alt+5`).
+- **Track Numbering Wizard (`Ctrl+K`)**: Auto-number tracks (e.g. `01/12`) with configurable zero-padding and per-folder or per-disc counter resets.
+- **Batch Actions & Saved Action Groups**: Title/Upper/Lower/Sentence case, space trimming/collapsing, plain Replace, Regex replace, Format Value, Guess Values, Split/Merge/Deduplicate/Remove Fields cleanup, Cover Batch Actions, and reusable Action Groups.
+- **Playlists & Metadata Export (`Ctrl+E`)**: Generate `.m3u8`, `.m3u`, and `.pls` playlists (relative or absolute paths), or export metadata to CSV, JSON, HTML, TXT, XML, or custom scripting templates.
 
-### Online Lookup & Audio Preview
-- **MusicBrainz & Cover Art Archive**: Search releases, download front cover art, manually align or offset local tracks against the release tracklist, and apply metadata in one batch (with built-in 1 req/s API rate limiting).
+### Online Tag Sources & Audio Preview
+- **MusicBrainz & Discogs (`Ctrl+I`)**: Search releases across MusicBrainz (with Cover Art Archive) and Discogs (with optional personal token), align local tracks by duration, and choose individual fields to import via per-field checkboxes.
 - **Built-in quick preview**: Play, pause, seek, and adjust volume directly from the status bar via `rodio` (or open files in the OS default media player).
 
 ## Architecture
@@ -57,24 +60,27 @@ src/
 ## Filter Syntax & Shortcuts
 
 ### Filter Examples
-Combine plain keywords with scoped field filters:
+Combine plain keywords with boolean operators (`AND`, `OR`, `NOT`, `(...)`) and field predicates:
 
 | Query | Matches |
 | --- | --- |
-| `artist:queen` | Tracks where Artist contains `queen` |
-| `album:wall year:1979` | Tracks matching both Album and Year |
-| `ext:flac cover:no` | FLAC files without embedded cover art |
+| `artist HAS queen` | Tracks where Artist contains `queen` |
+| `(ext IS flac OR ext IS mp3) AND year>1980` | FLAC or MP3 tracks after 1980 |
+| `title MATCHES ^0\d AND %_covers% PRESENT` | Regex title match on tracks with embedded cover art |
 | `modified:true` | Tracks with unsaved tag or cover changes |
 
 ### Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+O` | Open folder |
+| `Ctrl+O` / `F5` | Open folder / Refresh workspace |
 | `Ctrl+S` | Save all modified tracks |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo edit history |
 | `Ctrl+F` | Focus filter input |
 | `Ctrl+A` | Select all visible rows |
+| `Alt+T` | Extended Tags & Lyrics editor |
+| `Alt+1` .. `Alt+5` | Converters (`Tag -> File`, `File -> Tag`, `File -> File`, `Text -> Tag`, `Tag -> Tag`) |
+| `Ctrl+K` / `Ctrl+E` / `Ctrl+I` | Track Numbering / Export & Playlist / Online Tag Sources |
 | `F2` | Inline edit selected track cell |
 
 ## Building & Packaging

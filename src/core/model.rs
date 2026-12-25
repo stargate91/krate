@@ -1,7 +1,10 @@
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use lofty::picture::PictureType;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FieldKey {
@@ -34,6 +37,58 @@ impl FieldKey {
         FieldKey::Genre,
         FieldKey::Comment,
     ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().trim_matches('%').to_ascii_uppercase().as_str() {
+            "TITLE" => Some(FieldKey::Title),
+            "ARTIST" => Some(FieldKey::Artist),
+            "ALBUM" => Some(FieldKey::Album),
+            "ALBUMARTIST" | "ALBUM_ARTIST" | "ALBUM ARTIST" => Some(FieldKey::AlbumArtist),
+            "COMPOSER" => Some(FieldKey::Composer),
+            "YEAR" | "DATE" => Some(FieldKey::Year),
+            "TRACK" | "TRACKNUMBER" => Some(FieldKey::Track),
+            "TRACKTOTAL" | "TOTALTRACKS" => Some(FieldKey::TrackTotal),
+            "DISC" | "DISCNUMBER" => Some(FieldKey::Disc),
+            "DISCTOTAL" | "TOTALDISCS" => Some(FieldKey::DiscTotal),
+            "GENRE" => Some(FieldKey::Genre),
+            "COMMENT" => Some(FieldKey::Comment),
+            _ => None,
+        }
+    }
+
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            FieldKey::Title => "TITLE",
+            FieldKey::Artist => "ARTIST",
+            FieldKey::Album => "ALBUM",
+            FieldKey::AlbumArtist => "ALBUMARTIST",
+            FieldKey::Composer => "COMPOSER",
+            FieldKey::Year => "YEAR",
+            FieldKey::Track => "TRACK",
+            FieldKey::TrackTotal => "TRACKTOTAL",
+            FieldKey::Disc => "DISC",
+            FieldKey::DiscTotal => "DISCTOTAL",
+            FieldKey::Genre => "GENRE",
+            FieldKey::Comment => "COMMENT",
+        }
+    }
+
+    pub fn upper_name(self) -> &'static str {
+        match self {
+            FieldKey::Title => "TITLE",
+            FieldKey::Artist => "ARTIST",
+            FieldKey::Album => "ALBUM",
+            FieldKey::AlbumArtist => "ALBUMARTIST",
+            FieldKey::Composer => "COMPOSER",
+            FieldKey::Year => "YEAR",
+            FieldKey::Track => "TRACK",
+            FieldKey::TrackTotal => "TRACKTOTAL",
+            FieldKey::Disc => "DISC",
+            FieldKey::DiscTotal => "DISCTOTAL",
+            FieldKey::Genre => "GENRE",
+            FieldKey::Comment => "COMMENT",
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -70,9 +125,104 @@ impl FieldKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum CoverKind {
+    #[default]
+    Front,
+    Back,
+    Leaflet,
+    Media,
+    LeadArtist,
+    Artist,
+    Conductor,
+    Band,
+    Composer,
+    Lyricist,
+    Illustration,
+    Other,
+}
+
+impl CoverKind {
+    pub const ALL: [CoverKind; 12] = [
+        CoverKind::Front,
+        CoverKind::Back,
+        CoverKind::Media,
+        CoverKind::Leaflet,
+        CoverKind::Artist,
+        CoverKind::LeadArtist,
+        CoverKind::Band,
+        CoverKind::Conductor,
+        CoverKind::Composer,
+        CoverKind::Lyricist,
+        CoverKind::Illustration,
+        CoverKind::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverKind::Front => "Front Cover",
+            CoverKind::Back => "Back Cover",
+            CoverKind::Leaflet => "Leaflet",
+            CoverKind::Media => "Media / Disc",
+            CoverKind::LeadArtist => "Lead Artist",
+            CoverKind::Artist => "Artist",
+            CoverKind::Conductor => "Conductor",
+            CoverKind::Band => "Band / Orchestra",
+            CoverKind::Composer => "Composer",
+            CoverKind::Lyricist => "Lyricist",
+            CoverKind::Illustration => "Illustration",
+            CoverKind::Other => "Other",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|k| k.label().eq_ignore_ascii_case(label.trim()))
+            .unwrap_or(CoverKind::Other)
+    }
+
+    pub fn to_lofty(self) -> PictureType {
+        match self {
+            CoverKind::Front => PictureType::CoverFront,
+            CoverKind::Back => PictureType::CoverBack,
+            CoverKind::Leaflet => PictureType::Leaflet,
+            CoverKind::Media => PictureType::Media,
+            CoverKind::LeadArtist => PictureType::LeadArtist,
+            CoverKind::Artist => PictureType::Artist,
+            CoverKind::Conductor => PictureType::Conductor,
+            CoverKind::Band => PictureType::Band,
+            CoverKind::Composer => PictureType::Composer,
+            CoverKind::Lyricist => PictureType::Lyricist,
+            CoverKind::Illustration => PictureType::Illustration,
+            CoverKind::Other => PictureType::Other,
+        }
+    }
+
+    pub fn from_lofty(pt: PictureType) -> Self {
+        match pt {
+            PictureType::CoverFront => CoverKind::Front,
+            PictureType::CoverBack => CoverKind::Back,
+            PictureType::Leaflet => CoverKind::Leaflet,
+            PictureType::Media => CoverKind::Media,
+            PictureType::LeadArtist => CoverKind::LeadArtist,
+            PictureType::Artist => CoverKind::Artist,
+            PictureType::Conductor => CoverKind::Conductor,
+            PictureType::Band => CoverKind::Band,
+            PictureType::Composer => CoverKind::Composer,
+            PictureType::Lyricist => CoverKind::Lyricist,
+            PictureType::Illustration => CoverKind::Illustration,
+            _ => CoverKind::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoverArt {
+    pub pic_type: CoverKind,
     pub mime_type: String,
+    pub description: String,
     pub data: Arc<Vec<u8>>,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -80,11 +230,30 @@ pub struct CoverArt {
 
 impl CoverArt {
     pub fn from_bytes(mime_type: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self::from_bytes_typed(CoverKind::Front, mime_type, bytes)
+    }
+
+    pub fn from_bytes_typed(
+        pic_type: CoverKind,
+        mime_type: impl Into<String>,
+        bytes: Vec<u8>,
+    ) -> Self {
+        Self::from_bytes_full(pic_type, mime_type, String::new(), bytes)
+    }
+
+    pub fn from_bytes_full(
+        pic_type: CoverKind,
+        mime_type: impl Into<String>,
+        description: impl Into<String>,
+        bytes: Vec<u8>,
+    ) -> Self {
         let dims = image::load_from_memory(&bytes)
             .ok()
             .map(|img| (img.width(), img.height()));
         Self {
+            pic_type,
             mime_type: mime_type.into(),
+            description: description.into(),
             data: Arc::new(bytes),
             width: dims.map(|d| d.0),
             height: dims.map(|d| d.1),
@@ -99,26 +268,36 @@ impl CoverArt {
 /// Memory-efficient cover state so scanning 50,000 tracks does not retain 50,000 cover buffers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoverEdit {
-    /// Cover on disk is untouched; `has_cover` indicates whether any picture exists.
-    Unchanged { has_cover: bool },
-    /// Cover was explicitly replaced or removed and awaits save.
-    Modified(Option<CoverArt>),
+    /// Covers on disk are untouched.
+    Unchanged { cover_count: usize },
+    /// Covers were explicitly replaced, added, or removed and await save.
+    Modified(Vec<CoverArt>),
 }
 
 impl CoverEdit {
+    pub fn unchanged(has_cover: bool) -> Self {
+        Self::Unchanged {
+            cover_count: usize::from(has_cover),
+        }
+    }
+
     pub fn is_dirty(&self) -> bool {
         matches!(self, CoverEdit::Modified(_))
     }
 
     pub fn has_cover(&self) -> bool {
+        self.cover_count() > 0
+    }
+
+    pub fn cover_count(&self) -> usize {
         match self {
-            CoverEdit::Unchanged { has_cover } => *has_cover,
-            CoverEdit::Modified(opt) => opt.is_some(),
+            CoverEdit::Unchanged { cover_count } => *cover_count,
+            CoverEdit::Modified(list) => list.len(),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagData {
     pub title: String,
     pub artist: String,
@@ -132,6 +311,8 @@ pub struct TagData {
     pub disc_total: String,
     pub genre: String,
     pub comment: String,
+    /// Extended / multi-value metadata fields keyed by canonical uppercase name (e.g. "BPM", "ISRC", "LYRICS").
+    pub extra: BTreeMap<String, Vec<String>>,
 }
 
 impl TagData {
@@ -169,6 +350,87 @@ impl TagData {
         }
     }
 
+    pub fn get_extra(&self, name: &str) -> &[String] {
+        let key = name.trim().to_ascii_uppercase();
+        self.extra.get(&key).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn get_extra_joined(&self, name: &str) -> String {
+        self.get_extra(name).join(r"\\")
+    }
+
+    pub fn set_extra_values(&mut self, name: &str, values: Vec<String>) {
+        let key = name.trim().to_ascii_uppercase();
+        if key.is_empty() {
+            return;
+        }
+        let cleaned: Vec<String> = values
+            .into_iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            self.extra.remove(&key);
+        } else {
+            self.extra.insert(key, cleaned);
+        }
+    }
+
+    pub fn set_extra_joined(&mut self, name: &str, joined: &str) {
+        let parts: Vec<String> = joined.split(r"\\").map(|s| s.to_string()).collect();
+        self.set_extra_values(name, parts);
+    }
+
+    pub fn get_any(&self, name: &str) -> String {
+        if let Some(fk) = FieldKey::from_name(name) {
+            self.get(fk).to_string()
+        } else {
+            self.get_extra_joined(name)
+        }
+    }
+
+    pub fn get_any_values(&self, name: &str) -> Vec<String> {
+        if let Some(fk) = FieldKey::from_name(name) {
+            let v = self.get(fk);
+            if v.is_empty() {
+                Vec::new()
+            } else {
+                v.split(r"\\").map(|s| s.to_string()).collect()
+            }
+        } else {
+            self.get_extra(name).to_vec()
+        }
+    }
+
+    pub fn set_any(&mut self, name: &str, value: String) {
+        if let Some(fk) = FieldKey::from_name(name) {
+            self.set(fk, value);
+        } else {
+            self.set_extra_joined(name, &value);
+        }
+    }
+
+    pub fn clear_all(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Returns all non-empty standard and extended fields for the Extended Tags (`Alt+T`) dialog.
+    pub fn all_entries(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for fk in FieldKey::ALL {
+            let val = self.get(fk);
+            if !val.is_empty() {
+                out.push((fk.canonical_name().to_string(), val.to_string()));
+            }
+        }
+        for (k, vals) in &self.extra {
+            if !vals.is_empty() {
+                out.push((k.clone(), vals.join(r"\\")));
+            }
+        }
+        out
+    }
+
     /// Formats track as `track/track_total` or just `track` for table display.
     pub fn formatted_track(&self) -> String {
         match (self.track.trim(), self.track_total.trim()) {
@@ -179,12 +441,16 @@ impl TagData {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AudioProperties {
     pub duration_secs: u64,
     pub bitrate_kbps: Option<u32>,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
+    pub bit_depth: Option<u8>,
+    pub is_vbr: Option<bool>,
+    #[serde(default)]
+    pub channel_mode: Option<String>,
     pub format_name: String,
 }
 
@@ -218,9 +484,16 @@ pub struct Track {
     pub original_tags: TagData,
     pub current_tags: TagData,
     pub original_has_cover: bool,
+    pub original_cover_count: usize,
     pub cover_edit: CoverEdit,
     pub properties: AudioProperties,
+    pub tag_summary: String,
+    pub tag_read: String,
     pub file_size_bytes: u64,
+    pub file_mod_date: String,
+    pub file_create_date: String,
+    pub subsong_index: Option<u32>,
+    pub subsong_count: Option<u32>,
     pub last_error: Option<String>,
 }
 
@@ -249,6 +522,21 @@ impl Track {
         diffs
     }
 
+    pub fn extra_diffs(&self) -> Vec<(String, String, String)> {
+        let mut diffs = Vec::new();
+        let mut keys: std::collections::BTreeSet<&String> =
+            self.original_tags.extra.keys().collect();
+        keys.extend(self.current_tags.extra.keys());
+        for k in keys {
+            let old_v = self.original_tags.get_extra_joined(k);
+            let new_v = self.current_tags.get_extra_joined(k);
+            if old_v != new_v {
+                diffs.push((k.clone(), old_v, new_v));
+            }
+        }
+        diffs
+    }
+
     pub fn revert_field(&mut self, key: FieldKey) {
         let orig = self.original_tags.get(key).to_string();
         self.current_tags.set(key, orig);
@@ -257,16 +545,17 @@ impl Track {
     pub fn revert_all(&mut self) {
         self.current_tags = self.original_tags.clone();
         self.cover_edit = CoverEdit::Unchanged {
-            has_cover: self.original_has_cover,
+            cover_count: self.original_cover_count,
         };
         self.last_error = None;
     }
 
     pub fn mark_saved(&mut self) {
         self.original_tags = self.current_tags.clone();
-        let has_cover = self.cover_edit.has_cover();
-        self.original_has_cover = has_cover;
-        self.cover_edit = CoverEdit::Unchanged { has_cover };
+        let count = self.cover_edit.cover_count();
+        self.original_has_cover = count > 0;
+        self.original_cover_count = count;
+        self.cover_edit = CoverEdit::Unchanged { cover_count: count };
         self.last_error = None;
     }
 
@@ -318,7 +607,7 @@ pub fn aggregate_field<'a>(tracks: impl Iterator<Item = &'a Track>, key: FieldKe
 pub enum MultiCoverSummary {
     Empty,
     None,
-    SingleLoaded(CoverArt),
+    SingleLoaded(Vec<CoverArt>),
     SingleOnDisk,
     Mixed,
 }
@@ -379,7 +668,9 @@ impl UndoHistory {
         self.redo_stack.clear();
 
         if let Some(tag) = entry.coalesce_tag
-            && let HistoryPayload::Tags { after: new_after, .. } = &entry.payload
+            && let HistoryPayload::Tags {
+                after: new_after, ..
+            } = &entry.payload
             && let Some(last) = self.undo_stack.last_mut()
             && last.coalesce_tag == Some(tag)
             && let HistoryPayload::Tags { after, .. } = &mut last.payload
@@ -428,4 +719,3 @@ impl UndoHistory {
         self.redo_stack.clear();
     }
 }
-

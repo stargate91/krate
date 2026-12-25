@@ -20,6 +20,27 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     ui.close();
                     app.open_folder_dialog(false);
                 }
+                if ui.button("Change Directory...  Ctrl+N").clicked() {
+                    ui.close();
+                    app.open_folder_dialog(false);
+                }
+                if !app.settings.recent_folders.is_empty() {
+                    ui.menu_button("Recent Folders", |ui| {
+                        let recents = app.settings.recent_folders.clone();
+                        for dir_str in recents {
+                            if ui.button(&dir_str).clicked() {
+                                ui.close();
+                                let p = std::path::PathBuf::from(&dir_str);
+                                if p.exists() {
+                                    app.settings.last_folder = Some(dir_str);
+                                    app.scan_paths(vec![p], false);
+                                } else {
+                                    app.status_message = "Folder no longer exists.".to_string();
+                                }
+                            }
+                        }
+                    });
+                }
                 if ui.button(s.menu_add_folder).clicked() {
                     ui.close();
                     app.open_folder_dialog(true);
@@ -31,6 +52,21 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if ui.button(s.menu_add_files).clicked() {
                     ui.close();
                     app.open_files_dialog(true);
+                }
+                if ui.button("Load Playlist / CUE...").clicked() {
+                    ui.close();
+                    app.open_playlist_dialog(false);
+                }
+                if ui.button("Add Playlist / CUE...").clicked() {
+                    ui.close();
+                    app.open_playlist_dialog(true);
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Import Tags from CUE..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.import_cue_tags_dialog();
                 }
                 ui.separator();
                 if ui
@@ -53,9 +89,57 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     ui.close();
                     app.save_dirty_tracks(true);
                 }
+                if ui
+                    .add_enabled(
+                        has_tracks && !app.worker_status.saving,
+                        egui::Button::new("Force Rewrite Selected Tags  Ctrl+Shift+S"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    app.force_rewrite_selected_tracks();
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_export))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::Export;
+                }
+                if ui
+                    .add_enabled(
+                        has_tracks,
+                        egui::Button::new("Batch Generate Playlists (Ctrl+Shift+P)"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    app.batch_generate_playlists_selected();
+                }
+                if ui
+                    .add_enabled(!app.last_scan_paths.is_empty(), egui::Button::new(s.menu_refresh))
+                    .clicked()
+                {
+                    ui.close();
+                    app.refresh_workspace();
+                }
                 ui.separator();
-                ui.checkbox(&mut app.settings.use_id3v23, s.menu_id3v23);
-                ui.checkbox(&mut app.settings.remove_legacy_tags, s.menu_strip_legacy);
+                if ui
+                    .checkbox(&mut app.settings.use_id3v23, s.menu_id3v23)
+                    .changed()
+                {
+                    app.settings.sync_tag_config_from_legacy_flags();
+                }
+                if ui
+                    .checkbox(&mut app.settings.remove_legacy_tags, s.menu_strip_legacy)
+                    .changed()
+                {
+                    app.settings.sync_tag_config_from_legacy_flags();
+                }
+                if ui.button(s.menu_options).clicked() {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::Options;
+                }
                 ui.separator();
                 if ui
                     .add_enabled(has_selection, egui::Button::new(s.menu_preview_internal))
@@ -96,6 +180,28 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 if ui
+                    .add_enabled(has_selection, egui::Button::new(s.menu_copy_tags))
+                    .clicked()
+                {
+                    ui.close();
+                    app.copy_tags_selected();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new(s.menu_cut_tags))
+                    .clicked()
+                {
+                    ui.close();
+                    app.cut_tags_selected();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new(s.menu_paste_tags))
+                    .clicked()
+                {
+                    ui.close();
+                    app.paste_tags_selected();
+                }
+                ui.separator();
+                if ui
                     .add_enabled(has_tracks, egui::Button::new(s.menu_select_all))
                     .clicked()
                 {
@@ -111,8 +217,31 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     ui.close();
-                    app.selected_ids.clear();
-                    app.editor_sync_needed = true;
+                    app.unselect_all();
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Invert Selection (Ctrl+Shift+A)"))
+                    .clicked()
+                {
+                    ui.close();
+                    app.invert_selection();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Remove from List (Del)"))
+                    .clicked()
+                {
+                    ui.close();
+                    app.remove_selected_from_list();
+                }
+                if ui
+                    .add_enabled(
+                        !app.removed_undo_stack.is_empty(),
+                        egui::Button::new("Undo Remove from List"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    app.undo_remove_from_list();
                 }
                 ui.separator();
                 if ui
@@ -128,6 +257,14 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 {
                     ui.close();
                     app.revert_all_dirty();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_extended_tags))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_extended_tags_dialog();
                 }
             });
 
@@ -147,6 +284,28 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.dialogs.active = ActiveDialog::FilenameToTag;
                 }
                 if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_f2f))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::FilenameToFilename;
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_text_to_tag))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::TextToTag;
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_t2t))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.active = ActiveDialog::TagToTag;
+                }
+                ui.separator();
+                if ui
                     .add_enabled(has_tracks, egui::Button::new(s.menu_numbering))
                     .clicked()
                 {
@@ -161,6 +320,52 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.dialogs.batch_error = None;
                     app.dialogs.active = ActiveDialog::BatchActions;
                 }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Quick Action...  Alt+Shift+6"))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.batch_error = None;
+                    if app.dialogs.batch_tab == crate::ui::BatchTab::Groups {
+                        app.dialogs.batch_tab = crate::ui::BatchTab::Case;
+                    }
+                    app.dialogs.active = ActiveDialog::QuickAction;
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Action Groups...  Alt+6"))
+                    .clicked()
+                {
+                    ui.close();
+                    app.dialogs.batch_error = None;
+                    app.dialogs.batch_tab = crate::ui::BatchTab::Groups;
+                    app.dialogs.active = ActiveDialog::BatchActions;
+                }
+                ui.menu_button("Run Action Group", |ui| {
+                    let groups = app.settings.action_groups.clone();
+                    for grp in groups {
+                        if ui.add_enabled(has_tracks, egui::Button::new(&grp.name)).clicked() {
+                            ui.close();
+                            if let Err(e) = app.execute_action_groups(&[grp]) {
+                                app.status_message = e;
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Optimize FLAC (4 KB padding)"))
+                    .clicked()
+                {
+                    ui.close();
+                    app.optimize_flac_selected();
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(s.menu_strip_all_tags))
+                    .clicked()
+                {
+                    ui.close();
+                    app.strip_all_tags_selected();
+                }
             });
 
             ui.menu_button(s.menu_online, |ui| {
@@ -174,6 +379,28 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             });
 
             ui.menu_button(s.menu_view, |ui| {
+                if ui
+                    .checkbox(&mut app.settings.show_tag_panel, "Tag Panel  Ctrl+Q")
+                    .changed()
+                {
+                    ui.close();
+                }
+                if ui
+                    .checkbox(&mut app.settings.show_filter_bar, "Filter Bar (F3)")
+                    .changed()
+                {
+                    app.view_dirty = true;
+                    ui.close();
+                }
+                if ui
+                    .checkbox(&mut app.settings.natural_sorting, "Natural Sorting")
+                    .changed()
+                {
+                    app.view_dirty = true;
+                    app.sort_needed = true;
+                    ui.close();
+                }
+                ui.checkbox(&mut app.settings.show_grid_lines, "Grid Lines");
                 if ui.button(s.menu_columns).clicked() {
                     ui.close();
                     app.dialogs.active = ActiveDialog::Columns;
@@ -294,6 +521,18 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.dialogs.batch_error = None;
                 app.dialogs.active = ActiveDialog::BatchActions;
             }
+            if ui
+                .add_enabled(has_tracks, egui::Button::new(s.btn_extended_tags))
+                .clicked()
+            {
+                app.open_extended_tags_dialog();
+            }
+            if ui
+                .add_enabled(has_tracks, egui::Button::new(s.btn_export))
+                .clicked()
+            {
+                app.dialogs.active = ActiveDialog::Export;
+            }
 
             ui.separator();
 
@@ -305,6 +544,12 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .clicked()
             {
                 app.preview_selected_internally();
+            }
+            if ui
+                .add_enabled(!app.last_scan_paths.is_empty(), egui::Button::new(s.btn_refresh))
+                .clicked()
+            {
+                app.refresh_workspace();
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

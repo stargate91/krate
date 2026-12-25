@@ -12,26 +12,58 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
 
     egui::Window::new(s.dlg_num_title)
         .open(&mut open)
-        .default_width(560.0)
+        .default_width(640.0)
         .resizable(true)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(s.dlg_num_start);
-                ui.add(egui::DragValue::new(&mut app.dialogs.numbering.start_at).range(1..=999));
-                ui.separator();
-                ui.label(s.dlg_num_pad);
-                ui.add(egui::DragValue::new(&mut app.dialogs.numbering.zero_pad).range(1..=4));
-            });
+            ui.columns(2, |cols| {
+                cols[0].checkbox(&mut app.dialogs.numbering.enable_track, "Number Tracks");
+                cols[0].add_enabled_ui(app.dialogs.numbering.enable_track, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(s.dlg_num_start);
+                        ui.add(egui::DragValue::new(&mut app.dialogs.numbering.start_at).range(1..=9999));
+                        ui.label(s.dlg_num_pad);
+                        ui.add(egui::DragValue::new(&mut app.dialogs.numbering.zero_pad).range(1..=4));
+                    });
+                    ui.checkbox(&mut app.dialogs.numbering.save_total, s.dlg_num_save_total);
+                    ui.checkbox(&mut app.dialogs.numbering.reset_per_folder, s.dlg_num_reset_folder);
+                    ui.checkbox(&mut app.dialogs.numbering.reset_per_disc, s.dlg_num_reset_disc);
+                    ui.checkbox(
+                        &mut app.dialogs.numbering.reset_track_on_next_disc,
+                        "Reset track counter on next disc",
+                    );
+                });
 
-            ui.checkbox(&mut app.dialogs.numbering.save_total, s.dlg_num_save_total);
-            ui.checkbox(
-                &mut app.dialogs.numbering.reset_per_folder,
-                s.dlg_num_reset_folder,
-            );
-            ui.checkbox(
-                &mut app.dialogs.numbering.reset_per_disc,
-                s.dlg_num_reset_disc,
-            );
+                cols[1].checkbox(&mut app.dialogs.numbering.enable_disc, "Number Discs");
+                cols[1].add_enabled_ui(app.dialogs.numbering.enable_disc, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Start disc at:");
+                        ui.add(egui::DragValue::new(&mut app.dialogs.numbering.disc_start_at).range(1..=999));
+                        ui.label("Pad:");
+                        ui.add(egui::DragValue::new(&mut app.dialogs.numbering.disc_zero_pad).range(1..=3));
+                    });
+                    ui.checkbox(&mut app.dialogs.numbering.save_disc_total, "Save disc total");
+                    ui.checkbox(
+                        &mut app.dialogs.numbering.next_disc_on_folder,
+                        "Next disc on change of folder",
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("Next disc on field:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.dialogs.numbering.next_disc_on_field)
+                                .desired_width(110.0)
+                                .hint_text("%album%"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Reset disc on field:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.dialogs.numbering.reset_disc_on_field)
+                                .desired_width(110.0)
+                                .hint_text("%albumartist%"),
+                        );
+                    });
+                });
+            });
 
             ui.separator();
             let targets = app.target_tracks_for_tool();
@@ -41,11 +73,13 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                 egui::Grid::new("numbering_preview_grid")
                     .striped(true)
-                    .num_columns(3)
+                    .num_columns(5)
                     .show(ui, |ui| {
                         ui.strong(s.col_filename);
-                        ui.strong(s.col_old);
-                        ui.strong(s.col_new);
+                        ui.strong("Old Track");
+                        ui.strong("New Track");
+                        ui.strong("Old Disc");
+                        ui.strong("New Disc");
                         ui.end_row();
                         for row in previews.iter().take(200) {
                             ui.label(&row.file_name);
@@ -54,16 +88,32 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
                             } else {
                                 format!("{}/{}", row.old_track, row.old_total)
                             };
-                            let new_fmt = if app.dialogs.numbering.save_total {
+                            let new_fmt = if app.dialogs.numbering.enable_track && app.dialogs.numbering.save_total {
                                 format!("{}/{}", row.new_track, row.new_total)
                             } else {
                                 row.new_track.clone()
+                            };
+                            let old_d = if row.old_disc_total.is_empty() {
+                                row.old_disc.clone()
+                            } else {
+                                format!("{}/{}", row.old_disc, row.old_disc_total)
+                            };
+                            let new_d = if app.dialogs.numbering.enable_disc && app.dialogs.numbering.save_disc_total {
+                                format!("{}/{}", row.new_disc, row.new_disc_total)
+                            } else {
+                                row.new_disc.clone()
                             };
                             ui.label(old_fmt);
                             ui.label(
                                 egui::RichText::new(new_fmt)
                                     .monospace()
                                     .color(egui::Color32::from_rgb(100, 200, 130)),
+                            );
+                            ui.label(old_d);
+                            ui.label(
+                                egui::RichText::new(new_d)
+                                    .monospace()
+                                    .color(egui::Color32::from_rgb(100, 180, 235)),
                             );
                             ui.end_row();
                         }
@@ -72,8 +122,10 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
 
             ui.separator();
             ui.horizontal(|ui| {
+                let can_apply = !previews.is_empty()
+                    && (app.dialogs.numbering.enable_track || app.dialogs.numbering.enable_disc);
                 if ui
-                    .add_enabled(!previews.is_empty(), egui::Button::new(s.btn_apply))
+                    .add_enabled(can_apply, egui::Button::new(s.btn_apply))
                     .clicked()
                 {
                     should_apply = true;
@@ -110,6 +162,7 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
         app.view_dirty = true;
         app.sort_needed = true;
         app.status_message = format!("Numbered {count} track(s) (Ctrl+S to save).");
+        app.maybe_auto_save();
         app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;
