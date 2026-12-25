@@ -31,8 +31,10 @@ fn read_u64_le(b: &[u8]) -> u64 {
 
 fn decode_utf16_le(bytes: &[u8]) -> String {
     let u16s: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     let s = String::from_utf16_lossy(&u16s);
     s.trim_end_matches('\0').to_string()
@@ -130,10 +132,26 @@ fn read_asf_tags_internal(
     parse_covers: bool,
 ) -> Result<(TagData, usize, Vec<CoverArt>, AudioProperties), String> {
     use std::io::Read;
-    let mut f = fs::File::open(path).map_err(|e| format!("Failed to read ASF/WMA: {e}"))?;
-    let file_len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let mut f = fs::File::open(path).map_err(|e| {
+        tracing::warn!(path = %path.display(), error = %e, "Failed to open ASF/WMA file");
+        format!("Failed to read ASF/WMA: {e}")
+    })?;
+    let file_len = f
+        .metadata()
+        .map_err(|e| {
+            tracing::warn!(path = %path.display(), error = %e, "Failed to stat ASF/WMA file");
+            format!("Failed to stat ASF/WMA: {e}")
+        })?
+        .len() as usize;
     let mut prefix = [0u8; 30];
-    if file_len < 30 || f.read_exact(&mut prefix).is_err() || prefix[0..16] != GUID_HEADER {
+    if file_len < 30 {
+        return Err("Not a valid ASF/WMA header (file too small).".to_string());
+    }
+    f.read_exact(&mut prefix).map_err(|e| {
+        tracing::warn!(path = %path.display(), error = %e, "Failed to read ASF/WMA header prefix");
+        format!("Failed to read ASF/WMA header: {e}")
+    })?;
+    if prefix[0..16] != GUID_HEADER {
         return Err("Not a valid ASF/WMA header.".to_string());
     }
     let header_size = (read_u64_le(&prefix[16..24]) as usize).min(file_len);
@@ -152,13 +170,15 @@ fn read_asf_tags_internal(
     };
 
     let mut pos = 0usize;
-    for _ in 0..num_objs {
+    for obj_idx in 0..num_objs {
         if pos + 24 > header_body.len() {
+            tracing::warn!(path = %path.display(), obj_idx, pos, len = header_body.len(), "Truncated ASF header object list");
             break;
         }
         let guid = &header_body[pos..pos + 16];
         let obj_size = read_u64_le(&header_body[pos + 16..pos + 24]) as usize;
         if obj_size < 24 || pos + obj_size > header_body.len() {
+            tracing::warn!(path = %path.display(), obj_idx, pos, obj_size, len = header_body.len(), "Corrupt ASF header object bounds");
             break;
         }
         let body = &header_body[pos + 24..pos + obj_size];
@@ -208,13 +228,15 @@ fn read_asf_tags_internal(
         } else if guid == GUID_EXT_CONTENT_DESC && body.len() >= 2 {
             let count = read_u16_le(&body[0..2]) as usize;
             let mut off = 2usize;
-            for _ in 0..count {
+            for attr_idx in 0..count {
                 if off + 2 > body.len() {
+                    tracing::warn!(path = %path.display(), attr_idx, off, len = body.len(), "Truncated ASF extended content descriptor");
                     break;
                 }
                 let name_len = read_u16_le(&body[off..off + 2]) as usize;
                 off += 2;
                 if off + name_len + 4 > body.len() {
+                    tracing::warn!(path = %path.display(), attr_idx, off, name_len, len = body.len(), "Truncated ASF attribute name/header");
                     break;
                 }
                 let name = decode_utf16_le(&body[off..off + name_len]);
@@ -223,6 +245,7 @@ fn read_asf_tags_internal(
                 let vlen = read_u16_le(&body[off + 2..off + 4]) as usize;
                 off += 4;
                 if off + vlen > body.len() {
+                    tracing::warn!(path = %path.display(), attr = %name, vlen, len = body.len(), "Truncated ASF attribute payload");
                     break;
                 }
                 let vbytes = &body[off..off + vlen];
@@ -233,6 +256,8 @@ fn read_asf_tags_internal(
                         if let Some(art) = parse_wm_picture(vbytes) {
                             cover_count += 1;
                             covers.push(art);
+                        } else {
+                            tracing::warn!(path = %path.display(), bytes = vbytes.len(), "Skipping malformed ASF WM/Picture attribute");
                         }
                     } else if vbytes.len() >= 6 {
                         cover_count += 1;
@@ -244,7 +269,10 @@ fn read_asf_tags_internal(
                     0 => decode_utf16_le(vbytes),
                     3 if vbytes.len() >= 4 => read_u32_le(vbytes).to_string(),
                     2 if vbytes.len() >= 4 => (read_u32_le(vbytes) != 0).to_string(),
-                    _ => continue,
+                    _ => {
+                        tracing::debug!(path = %path.display(), attr = %name, dtype, "Skipping non-text ASF attribute");
+                        continue;
+                    }
                 };
                 if val.is_empty() {
                     continue;
@@ -266,6 +294,7 @@ fn read_asf_tags_internal(
                             if let Ok(n) = val.parse::<u32>() {
                                 tags.track = (n + 1).to_string();
                             } else {
+                                tracing::warn!(path = %path.display(), raw = %val, "Invalid numeric WM/Track value in ASF");
                                 tags.track = val;
                             }
                         }
@@ -419,20 +448,26 @@ pub fn save_asf_tags_with_mappings(
     let covers = match cover_edit {
         CoverEdit::Modified(list) => list.clone(),
         CoverEdit::Unchanged { cover_count: 0 } => Vec::new(),
-        CoverEdit::Unchanged { .. } => read_asf_tags(path).map(|(_, c, _)| c).unwrap_or_default(),
+        CoverEdit::Unchanged { .. } => read_asf_tags(path).map(|(_, c, _)| c)?,
     };
 
     let mut kept_children = Vec::new();
     let mut kept_count = 0u32;
     let mut pos = 30usize;
-    for _ in 0..old_num_objs {
+    for obj_idx in 0..old_num_objs {
         if pos + 24 > old_header_size {
-            break;
+            return Err(format!(
+                "Corrupt ASF header while saving ({}): object {obj_idx} header out of bounds",
+                path.display()
+            ));
         }
         let guid = &bytes[pos..pos + 16];
         let obj_size = read_u64_le(&bytes[pos + 16..pos + 24]) as usize;
         if obj_size < 24 || pos + obj_size > old_header_size {
-            break;
+            return Err(format!(
+                "Corrupt ASF header while saving ({}): object {obj_idx} size {obj_size} out of bounds",
+                path.display()
+            ));
         }
         if guid != GUID_CONTENT_DESC && guid != GUID_EXT_CONTENT_DESC {
             kept_children.extend_from_slice(&bytes[pos..pos + obj_size]);
@@ -455,6 +490,22 @@ pub fn save_asf_tags_with_mappings(
     out.extend_from_slice(&ecdesc);
     out.extend_from_slice(&bytes[old_header_size..]);
 
-    fs::write(path, out).map_err(|e| format!("Failed to save ASF/WMA: {e}"))
+    let tmp_path = path.with_extension("krate_tmp");
+    fs::write(&tmp_path, out).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp ASF file");
+        }
+        format!("Failed to write temp ASF/WMA ({}): {e}", tmp_path.display())
+    })?;
+    fs::rename(&tmp_path, path).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp ASF file after rename failure");
+        }
+        format!("Failed to save ASF/WMA ({}): {e}", path.display())
+    })
 }
 

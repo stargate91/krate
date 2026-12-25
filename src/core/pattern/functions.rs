@@ -20,9 +20,15 @@ fn eval_cached_regexp(pattern: &str, ci: bool, val: &str, repl: &str) -> String 
             map.clear();
         }
         let key = (pattern.to_string(), ci);
-        let entry = map
-            .entry(key)
-            .or_insert_with(|| RegexBuilder::new(pattern).case_insensitive(ci).build().ok());
+        let entry = map.entry(key).or_insert_with(|| {
+            match RegexBuilder::new(pattern).case_insensitive(ci).build() {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    tracing::warn!(pattern = %pattern, error = %e, "Invalid $regexp pattern in template");
+                    None
+                }
+            }
+        });
         match entry {
             Some(re) => re.replace_all(val, repl).into_owned(),
             None => val.to_string(),
@@ -106,8 +112,41 @@ fn cmp_values(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+fn eval_int_arg<A: TemplateArg>(
+    ctx: TemplateContext<'_>,
+    args: &[A],
+    idx: usize,
+    fallback: i64,
+    fn_name: &str,
+    state: &mut EvalState,
+) -> i64 {
+    args.get(idx)
+        .map(|x| {
+            let raw = eval_arg(ctx, x, false, state);
+            let trimmed = raw.trim();
+            match trimmed.parse::<i64>() {
+                Ok(v) => v,
+                Err(e) if !trimmed.is_empty() => {
+                    tracing::warn!(func = %fn_name, arg = %trimmed, error = %e, "Invalid integer operand");
+                    fallback
+                }
+                Err(_) => fallback,
+            }
+        })
+        .unwrap_or(fallback)
+}
+
 fn format_duration_value(raw_val: &str, unit: &str, show_hours: bool, show_ms: bool) -> String {
-    let num: f64 = raw_val.trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+    let trimmed = raw_val.trim();
+    let num: f64 = match trimmed.parse::<f64>() {
+        Ok(v) => v.max(0.0),
+        Err(e) => {
+            if !trimmed.is_empty() {
+                tracing::warn!(raw = %trimmed, error = %e, "Invalid numeric duration in $fmtduration");
+            }
+            0.0
+        }
+    };
     let total_ms = match unit {
         "m" => (num * 60_000.0).round() as u64,
         "ms" => num.round() as u64,
@@ -888,63 +927,57 @@ pub(super) fn eval_function_args<A: TemplateArg>(
             }
         }
         "add" => {
-            let sum: i64 = args
-                .iter()
-                .filter_map(|a| eval_arg(ctx, a, false, state).trim().parse::<i64>().ok())
-                .sum();
+            let mut sum = 0i64;
+            for a in args {
+                let raw = eval_arg(ctx, a, false, state);
+                let trimmed = raw.trim();
+                match trimmed.parse::<i64>() {
+                    Ok(v) => sum = sum.saturating_add(v),
+                    Err(e) if !trimmed.is_empty() => {
+                        tracing::warn!(arg = %trimmed, error = %e, "Invalid integer operand in $add");
+                    }
+                    Err(_) => {}
+                }
+            }
             sum.to_string()
         }
         "sub" => {
-            let mut acc = args
-                .first()
-                .and_then(|x| eval_arg(ctx, x, false, state).trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            for a in args.iter().skip(1) {
-                let v = eval_arg(ctx, a, false, state)
-                    .trim()
-                    .parse::<i64>()
-                    .unwrap_or(0);
-                acc = acc.saturating_sub(v);
+            let mut acc = eval_int_arg(ctx, args, 0, 0, "sub", state);
+            for idx in 1..args.len() {
+                acc = acc.saturating_sub(eval_int_arg(ctx, args, idx, 0, "sub", state));
             }
             acc.to_string()
         }
         "mul" => {
-            let prod: i64 = args
-                .iter()
-                .map(|a| {
-                    eval_arg(ctx, a, false, state)
-                        .trim()
-                        .parse::<i64>()
-                        .unwrap_or(1)
-                })
-                .product();
+            let mut prod = 1i64;
+            for a in args {
+                let raw = eval_arg(ctx, a, false, state);
+                let trimmed = raw.trim();
+                match trimmed.parse::<i64>() {
+                    Ok(v) => prod = prod.saturating_mul(v),
+                    Err(e) if !trimmed.is_empty() => {
+                        tracing::warn!(arg = %trimmed, error = %e, "Invalid integer operand in $mul");
+                    }
+                    Err(_) => {}
+                }
+            }
             prod.to_string()
         }
         "div" => {
-            let a = args
-                .first()
-                .and_then(|x| eval_arg(ctx, x, false, state).trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            let b = args
-                .get(1)
-                .and_then(|x| eval_arg(ctx, x, false, state).trim().parse::<i64>().ok())
-                .unwrap_or(1);
+            let a = eval_int_arg(ctx, args, 0, 0, "div", state);
+            let b = eval_int_arg(ctx, args, 1, 1, "div", state);
             if b == 0 {
+                tracing::warn!(dividend = a, "Division by zero in $div");
                 "0".to_string()
             } else {
                 (a / b).to_string()
             }
         }
         "mod" => {
-            let a = args
-                .first()
-                .and_then(|x| eval_arg(ctx, x, false, state).trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            let b = args
-                .get(1)
-                .and_then(|x| eval_arg(ctx, x, false, state).trim().parse::<i64>().ok())
-                .unwrap_or(1);
+            let a = eval_int_arg(ctx, args, 0, 0, "mod", state);
+            let b = eval_int_arg(ctx, args, 1, 1, "mod", state);
             if b == 0 {
+                tracing::warn!(dividend = a, "Modulo by zero in $mod");
                 "0".to_string()
             } else {
                 (a % b).to_string()
@@ -1017,7 +1050,10 @@ pub(super) fn eval_function_args<A: TemplateArg>(
             }
             out
         }
-        _ => format!("${orig_name}({raw_args})"),
+        _ => {
+            tracing::debug!(func = %orig_name, "Unknown template function; emitting verbatim");
+            format!("${orig_name}({raw_args})")
+        }
     }
 }
 

@@ -40,6 +40,7 @@ pub(super) fn handle_rename(
                 });
             }
             Err(error) => {
+                tracing::warn!(track_id, path = %old_path.display(), error = %error, "Track rename failed");
                 failed += 1;
                 emit(WorkerEvent::TrackRenameError { track_id, error });
             }
@@ -47,7 +48,8 @@ pub(super) fn handle_rename(
     }
 
     if move_companion_files && !dir_moves.is_empty() {
-        move_companion_files_between_dirs(&dir_moves);
+        let moved_comp = move_companion_files_between_dirs(&dir_moves);
+        tracing::debug!(moved_comp, dirs = dir_moves.len(), "Moved companion files");
     }
 
     if prune_empty_dirs && !old_parents.is_empty() {
@@ -77,26 +79,77 @@ pub(super) fn handle_rename_directories(
             .to_string_lossy()
             .eq_ignore_ascii_case(&new_dir.to_string_lossy());
         if new_dir.exists() && !case_only {
+            tracing::warn!(
+                old = %old_dir.display(),
+                new = %new_dir.display(),
+                "Directory rename skipped: destination already exists"
+            );
             failed += 1;
             continue;
         }
         if let Some(parent) = new_dir.parent()
             && !parent.exists()
-            && std::fs::create_dir_all(parent).is_err()
+            && let Err(e) = std::fs::create_dir_all(parent)
         {
+            tracing::warn!(
+                parent = %parent.display(),
+                error = %e,
+                "Directory rename failed: could not create parent directory"
+            );
             failed += 1;
             continue;
         }
         let ok = if case_only {
             if let Some(parent) = old_dir.parent() {
                 let tmp = parent.join(format!(".__krate_dir_tmp_{}", std::process::id()));
-                std::fs::rename(&old_dir, &tmp).is_ok()
-                    && std::fs::rename(&tmp, &new_dir).is_ok()
+                match std::fs::rename(&old_dir, &tmp) {
+                    Ok(()) => match std::fs::rename(&tmp, &new_dir) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            tracing::warn!(
+                                tmp = %tmp.display(),
+                                new = %new_dir.display(),
+                                error = %e,
+                                "Case-only directory rename second step failed"
+                            );
+                            if let Err(rb_err) = std::fs::rename(&tmp, &old_dir) {
+                                tracing::error!(
+                                    tmp = %tmp.display(),
+                                    old = %old_dir.display(),
+                                    error = %rb_err,
+                                    "Failed to roll back temporary directory rename"
+                                );
+                            }
+                            false
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!(
+                            old = %old_dir.display(),
+                            tmp = %tmp.display(),
+                            error = %e,
+                            "Case-only directory rename temp step failed"
+                        );
+                        false
+                    }
+                }
             } else {
+                tracing::warn!(old = %old_dir.display(), "Directory rename failed: missing parent");
                 false
             }
         } else {
-            std::fs::rename(&old_dir, &new_dir).is_ok()
+            match std::fs::rename(&old_dir, &new_dir) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(
+                        old = %old_dir.display(),
+                        new = %new_dir.display(),
+                        error = %e,
+                        "Directory rename failed"
+                    );
+                    false
+                }
+            }
         };
         if ok {
             renamed += 1;
@@ -127,6 +180,7 @@ pub(super) fn handle_move_exact(
                 });
             }
             Err(error) => {
+                tracing::warn!(track_id, path = %old_path.display(), error = %error, "Exact track move failed");
                 failed += 1;
                 emit(WorkerEvent::TrackRenameError { track_id, error });
             }
@@ -160,6 +214,7 @@ pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Worker
                 });
             }
             Err(error) => {
+                tracing::warn!(track_id, error = %error, "Tag strip failed");
                 failed += 1;
                 emit(WorkerEvent::TrackSaveError { track_id, error });
             }
@@ -170,18 +225,21 @@ pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Worker
 
 pub(super) fn handle_optimize_flac(paths: Vec<PathBuf>, emit: &impl Fn(WorkerEvent)) {
     use rayon::prelude::*;
-    let results: Vec<Result<bool, String>> = paths
+    let results: Vec<(&PathBuf, Result<bool, String>)> = paths
         .par_iter()
-        .map(|p| optimize_flac_file(p, 4096))
+        .map(|p| (p, optimize_flac_file(p, 4096)))
         .collect();
     let mut optimized = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
-    for r in results {
+    for (p, r) in results {
         match r {
             Ok(true) => optimized += 1,
             Ok(false) => skipped += 1,
-            Err(_) => failed += 1,
+            Err(err) => {
+                tracing::warn!(path = %p.display(), error = %err, "FLAC optimization failed");
+                failed += 1;
+            }
         }
     }
     emit(WorkerEvent::FlacOptimized {
@@ -198,6 +256,7 @@ pub(super) fn handle_delete_tracks(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Wor
         match delete_track_file(&path) {
             Ok(()) => deleted_ids.push(id),
             Err(error) => {
+                tracing::warn!(track_id = id, path = %path.display(), error = %error, "Track deletion failed");
                 failed += 1;
                 emit(WorkerEvent::TrackSaveError {
                     track_id: id,
@@ -225,6 +284,7 @@ pub(super) fn handle_copy_or_move(
             match copy_track_to_dir(&path, &dest_dir) {
                 Ok(_) => copied += 1,
                 Err(error) => {
+                    tracing::warn!(track_id = id, path = %path.display(), error = %error, "Track copy failed");
                     failed += 1;
                     emit(WorkerEvent::TrackRenameError {
                         track_id: id,
@@ -254,6 +314,7 @@ pub(super) fn handle_copy_or_move(
                     });
                 }
                 Err(error) => {
+                    tracing::warn!(track_id = id, path = %old_path.display(), error = %error, "Track move failed");
                     failed += 1;
                     emit(WorkerEvent::TrackRenameError {
                         track_id: id,

@@ -39,7 +39,12 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         .settings
                         .last_folder
                         .as_deref()
-                        .and_then(|p| std::path::Path::new(p).file_name().and_then(|n| n.to_str()))
+                        .map(|p| {
+                            std::path::Path::new(p)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(p)
+                        })
                         .unwrap_or("(No folder)");
                     ui.label(
                         egui::RichText::new(format!("Dir: {dir_display}"))

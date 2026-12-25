@@ -10,15 +10,14 @@ pub use krate::core::gnudb::{
 };
 pub use krate::core::discogs::{parse_discogs_position, parse_discogs_release_json};
 pub use krate::core::musicbrainz::parse_mb_release_json;
-pub use krate::core::src_script::{parse_src_album_output, parse_src_file, parse_src_index_output};
 pub use krate::core::websources::{
     builtin_web_sources, parse_websource_release_json, parse_websource_search_json,
 };
 pub use krate::core::actions::{
     BatchAction, CaseMode, CoverBatchAction, FieldTarget, apply_action_group,
     apply_batch_action, collect_directory_renames,
-    collect_filename_renames, convert_codepage_str, default_action_groups, format_mta_ini,
-    parse_mta_ini, preview_batch_action, resolve_directory_target,
+    collect_filename_renames, convert_codepage_str, default_action_groups,
+    preview_batch_action, resolve_directory_target,
     to_sentence_case, to_title_case, to_title_case_with_delimiters, trim_spaces,
 };
 pub use krate::core::cue::parse_cue_sheet;
@@ -33,9 +32,7 @@ pub use krate::core::numbering::{
 pub use krate::core::filter::{CompiledFilter, matches_filter};
 pub use krate::core::sort::{SortColumnSpec, SortSpec, compare_tracks, compare_tracks_multi};
 pub use krate::core::i18n::Locale;
-pub use krate::core::cover_ops::{
-    CoverTargetFormat, adjust_cover_image, adjust_cover_image_fmt,
-};
+pub use krate::core::cover_ops::{CoverTargetFormat, adjust_cover_image_fmt};
 pub use krate::core::fs_ops::rename_track_file;
 pub use krate::core::io::{
     ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk, read_track,
@@ -46,9 +43,9 @@ pub use krate::core::model::{
     MultiFieldValue, TagData, Track, TrackSnapshot, UndoHistory, aggregate_field,
 };
 pub use krate::core::pattern::{
-    FilenameParser, format_filename, format_tag_template, format_track_template,
-    preview_filename_to_filename, preview_filename_to_tag, preview_filename_to_tag_any,
-    preview_tag_to_filename, preview_text_file_to_tag,
+    EvalState, FilenameParser, TemplateContext, eval_template_ctx, format_filename,
+    format_track_template, preview_filename_to_filename, preview_filename_to_tag,
+    preview_filename_to_tag_any, preview_tag_to_filename, preview_text_file_to_tag,
 };
 pub use krate::core::settings::{
     AppSettings, ColumnDef, ColumnId, ExternalToolDef, FieldMappingRule, Id3v2Encoding, TagConfig,

@@ -20,6 +20,9 @@ pub fn search_websource(
     if joined.is_empty() {
         return Err("Enter an artist or album query.".to_string());
     }
+    if def.base_search_url.trim().is_empty() {
+        return Err(format!("Web source '{}' has empty base_search_url.", def.name));
+    }
     let url = def
         .base_search_url
         .replace("{artist}", &encode_query_component(artist.trim()))
@@ -45,6 +48,12 @@ pub fn fetch_websource_release(
     id: &str,
     fetch_cover: bool,
 ) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
+    if def.base_release_url.trim().is_empty() {
+        return (
+            Err(format!("Web source '{}' has empty base_release_url.", def.name)),
+            None,
+        );
+    }
     let url = def
         .base_release_url
         .replace("{id}", &encode_query_component(id.trim()));

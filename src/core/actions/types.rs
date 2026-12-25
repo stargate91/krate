@@ -87,17 +87,11 @@ impl FieldTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchAction {
-    ChangeCase {
-        target: FieldTarget,
-        mode: CaseMode,
-    },
     ChangeCaseCustom {
         target: FieldTarget,
         mode: CaseMode,
         word_delimiters: String,
-        #[serde(default)]
         preserve_uppercase: bool,
-        #[serde(default)]
         sentence_first_only: bool,
     },
     TrimWhitespace {
@@ -109,7 +103,6 @@ pub enum BatchAction {
         pattern: String,
         replacement: String,
         case_insensitive: bool,
-        #[serde(default)]
         whole_words: bool,
     },
     SimpleReplace {
@@ -118,11 +111,6 @@ pub enum BatchAction {
         replace: String,
         case_sensitive: bool,
         whole_words: bool,
-    },
-    FormatField {
-        target: FieldKey,
-        template: String,
-        pad_track: bool,
     },
     FormatAnyField {
         field_name: String,
@@ -148,7 +136,6 @@ pub enum BatchAction {
     MergeDuplicateFields {
         field_name: String,
         separator: String,
-        #[serde(default)]
         remove_duplicates: bool,
     },
     RemoveDuplicateFields {
@@ -162,34 +149,19 @@ pub enum BatchAction {
     },
     GeneratePlaylistStep {
         template_path: String,
-        #[serde(default)]
         format: PlaylistFormat,
-        #[serde(default = "default_true")]
         relative_paths: bool,
-        #[serde(default = "default_playlist_title_tpl")]
         title_template: String,
-        #[serde(default)]
         sort_pattern: String,
-        #[serde(default)]
         no_create_dirs: bool,
     },
     ExportStep {
         script: String,
         output_path_pattern: String,
-        #[serde(default)]
         append: bool,
-        #[serde(default)]
         one_file_per_dir: bool,
     },
     Cover(CoverBatchAction),
-}
-
-fn default_playlist_title_tpl() -> String {
-    "%artist% - %title%".to_string()
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,34 +187,26 @@ pub enum CoverBatchAction {
     ImportFromFile {
         pattern: String,
         pic_type: CoverKind,
-        #[serde(default)]
         delete_existing: bool,
     },
     ExportToFile {
         pattern: String,
         filter_kind: Option<CoverKind>,
         export_all: bool,
-        #[serde(default)]
         overwrite_mode: CoverExportOverwrite,
-        #[serde(default)]
         skip_duplicates: bool,
     },
     AdjustCover {
         max_dim: Option<u32>,
         target_format: CoverTargetFormat,
         quality: u8,
-        #[serde(default)]
         max_size_kb: Option<u32>,
-        #[serde(default)]
         filter_kind: Option<CoverKind>,
     },
     SetCoverProperties {
         pic_type: CoverKind,
-        #[serde(default)]
         description: Option<String>,
-        #[serde(default = "default_true")]
         update_type: bool,
-        #[serde(default)]
         filter_kind: Option<CoverKind>,
     },
 }
@@ -260,18 +224,13 @@ pub struct BatchPreviewChange {
 pub struct ActionGroup {
     pub name: String,
     pub actions: Vec<BatchAction>,
-    #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default)]
     pub disabled_steps: Vec<usize>,
 }
 
 impl BatchAction {
     pub fn describe(&self) -> String {
         match self {
-            BatchAction::ChangeCase { target, mode } => {
-                format!("Case ({}): {}", target.label(), mode.label())
-            }
             BatchAction::ChangeCaseCustom {
                 target,
                 mode,
@@ -312,9 +271,6 @@ impl BatchAction {
                 replace,
                 ..
             } => format!("Replace ({}): \"{find}\" -> \"{replace}\"", target.label()),
-            BatchAction::FormatField {
-                target, template, ..
-            } => format!("Format ({}): {template}", target.label()),
             BatchAction::FormatAnyField {
                 field_name,
                 template,
@@ -408,12 +364,15 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
                     target: FieldTarget::AllTextFields,
                     collapse_inner: true,
                 },
-                BatchAction::ChangeCase {
+                BatchAction::ChangeCaseCustom {
                     target: FieldTarget::Single(FieldKey::Title),
                     mode: CaseMode::TitleCase,
+                    word_delimiters: String::new(),
+                    preserve_uppercase: false,
+                    sentence_first_only: false,
                 },
-                BatchAction::FormatField {
-                    target: FieldKey::AlbumArtist,
+                BatchAction::FormatAnyField {
+                    field_name: "ALBUMARTIST".to_string(),
                     template: "%artist%".to_string(),
                     pad_track: true,
                 },

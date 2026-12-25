@@ -96,7 +96,10 @@ pub(super) fn resolve_codepage_encoding(codepage: &str) -> Result<&'static Encod
             Some(1257) => encoding_rs::WINDOWS_1257,
             Some(1258) => encoding_rs::WINDOWS_1258,
             Some(65001) => encoding_rs::UTF_8,
-            _ => encoding_rs::WINDOWS_1252,
+            other => {
+                tracing::warn!(codepage = ?other, "Unmapped or unavailable system ANSI code page; falling back to WINDOWS_1252");
+                encoding_rs::WINDOWS_1252
+            }
         };
         return Ok(enc);
     }
@@ -119,11 +122,15 @@ pub fn convert_codepage_str(input: &str, codepage: &str) -> Result<String, Strin
             if !had_unmapped {
                 raw_bytes.extend_from_slice(&cp_bytes);
             } else {
+                tracing::warn!(char = %ch, codepage = %codepage, "Unmapped non-CP1252 character in codepage conversion; passing UTF-8 bytes");
                 raw_bytes.extend_from_slice(ch_str.as_bytes());
             }
         }
     }
-    let (decoded, _, _) = enc.decode(&raw_bytes);
+    let (decoded, _, had_errors) = enc.decode(&raw_bytes);
+    if had_errors {
+        tracing::warn!(codepage = %codepage, "Codepage decode encountered malformed byte sequences");
+    }
     Ok(decoded.into_owned())
 }
 

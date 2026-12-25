@@ -40,22 +40,34 @@ fn with_preserved_mtime(
     write_op: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let orig_mtime = if preserve_mtime {
-        fs::metadata(path).and_then(|m| m.modified()).ok()
+        match fs::metadata(path).and_then(|m| m.modified()) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to read original mtime before save");
+                None
+            }
+        }
     } else {
         None
     };
     write_op()?;
-    if let Some(mtime) = orig_mtime
-        && let Ok(f) = OpenOptions::new().write(true).open(path)
-    {
-        let _ = f.set_modified(mtime);
+    if let Some(mtime) = orig_mtime {
+        match OpenOptions::new().write(true).open(path) {
+            Ok(f) => {
+                if let Err(e) = f.set_modified(mtime) {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed to restore preserved mtime after save");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to reopen file to restore mtime");
+            }
+        }
     }
     Ok(())
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct SaveOptions {
-    pub use_id3v23: bool,
     pub remove_others: bool,
     pub tag_config: TagConfig,
     pub preserve_mtime: bool,
@@ -64,13 +76,7 @@ pub struct SaveOptions {
 
 impl SaveOptions {
     pub fn effective_id3v2_encoding(&self) -> Id3v2Encoding {
-        if self.tag_config.id3v2_encoding != Id3v2Encoding::V24Utf8 {
-            self.tag_config.id3v2_encoding
-        } else if self.use_id3v23 {
-            Id3v2Encoding::V23Utf16
-        } else {
-            Id3v2Encoding::V24Utf8
-        }
+        self.tag_config.id3v2_encoding
     }
 
     pub fn effective_text_encoding(&self) -> TextEncoding {
@@ -189,14 +195,17 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                     if !art.description.is_empty() {
                         builder = builder.description(art.description.clone());
                     }
-                    let _ = flac.insert_picture(builder.build(), None);
+                    flac.insert_picture(builder.build(), None)
+                        .map_err(|e| format!("Failed to insert FLAC cover picture: {e}"))?;
                 }
             }
 
             flac.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save FLAC ({}): {e}", track.path.display()))?;
             if opts.tag_config.remove.id3v2 || opts.remove_others {
-                let _ = TagType::Id3v2.remove_from_path(&track.path, write_opts);
+                TagType::Id3v2
+                    .remove_from_path(&track.path, write_opts)
+                    .map_err(|e| format!("Failed removing ID3v2 from FLAC ({}): {e}", track.path.display()))?;
             }
         }
         Some(FileType::Vorbis) => {
@@ -284,7 +293,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
 
             if opts.tag_config.remove.ape {
                 wv.remove_ape();
-            } else {
+            } else if opts.tag_config.write.ape || !opts.tag_config.write.id3v1 {
                 let existing = wv.ape().cloned();
                 let updated = build_updated_ape(existing, track, opts)?;
                 wv.set_ape(updated);
@@ -308,7 +317,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
 
             if opts.tag_config.remove.ape {
                 mpc.remove_ape();
-            } else {
+            } else if opts.tag_config.write.ape || !opts.tag_config.write.id3v1 {
                 let existing = mpc.ape().cloned();
                 let updated = build_updated_ape(existing, track, opts)?;
                 mpc.set_ape(updated);
@@ -345,13 +354,18 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                     .cloned()
                     .map(Tag::from)
                     .unwrap_or_else(|| Tag::new(TagType::RiffInfo));
-                let _ = populate_generic_tag(
+                let unmapped = populate_generic_tag(
                     &mut riff_tag,
                     track,
                     Some(TagFamily::Riff),
                     &opts.field_mappings,
                     false,
                 )?;
+                for (k, vals) in unmapped {
+                    if vals.iter().any(|v| !v.trim().is_empty()) {
+                        tracing::warn!(path = %track.path.display(), field = %k, "Skipping unsupported custom field in WAV RIFF INFO");
+                    }
+                }
                 wav.set_riff_info(RiffInfoList::from(riff_tag));
             }
             wav.save_to_path(&track.path, write_opts)
@@ -378,13 +392,18 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                     .cloned()
                     .map(Tag::from)
                     .unwrap_or_else(|| Tag::new(TagType::AiffText));
-                let _ = populate_generic_tag(
+                let unmapped = populate_generic_tag(
                     &mut text_tag,
                     track,
                     None,
                     &opts.field_mappings,
                     false,
                 )?;
+                for (k, vals) in unmapped {
+                    if vals.iter().any(|v| !v.trim().is_empty()) {
+                        tracing::warn!(path = %track.path.display(), field = %k, "Skipping unsupported custom field in AIFF text chunks");
+                    }
+                }
                 aiff.set_text_chunks(AiffTextChunks::from(text_tag));
             }
             aiff.save_to_path(&track.path, write_opts)
@@ -396,9 +415,13 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read DSF before save: {e}"))?;
             drop(r);
 
-            let existing = dsf.id3v2().cloned();
-            let updated = build_updated_id3v2(existing, track, opts)?;
-            dsf.set_id3v2(updated);
+            if opts.tag_config.remove.id3v2 {
+                dsf.remove_id3v2();
+            } else if opts.tag_config.write.id3v2 {
+                let existing = dsf.id3v2().cloned();
+                let updated = build_updated_id3v2(existing, track, opts)?;
+                dsf.set_id3v2(updated);
+            }
             dsf.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save DSF ({}): {e}", track.path.display()))?;
         }
@@ -408,9 +431,13 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read DFF before save: {e}"))?;
             drop(r);
 
-            let existing = dff.id3v2().cloned();
-            let updated = build_updated_id3v2(existing, track, opts)?;
-            dff.set_id3v2(updated);
+            if opts.tag_config.remove.id3v2 {
+                dff.remove_id3v2();
+            } else if opts.tag_config.write.id3v2 {
+                let existing = dff.id3v2().cloned();
+                let updated = build_updated_id3v2(existing, track, opts)?;
+                dff.set_id3v2(updated);
+            }
             dff.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save DFF ({}): {e}", track.path.display()))?;
         }
@@ -449,7 +476,12 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
             let tag = tagged_file
                 .tag_mut(primary_type)
                 .ok_or_else(|| "Failed to create tag for file.".to_string())?;
-            let _ = populate_generic_tag(tag, track, None, &opts.field_mappings, true)?;
+            let unmapped = populate_generic_tag(tag, track, None, &opts.field_mappings, true)?;
+            for (k, vals) in unmapped {
+                if vals.iter().any(|v| !v.trim().is_empty()) {
+                    tracing::warn!(path = %track.path.display(), field = %k, "Skipping unsupported custom field in generic tag");
+                }
+            }
             tagged_file
                 .save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save file ({}): {e}", track.path.display()))?;

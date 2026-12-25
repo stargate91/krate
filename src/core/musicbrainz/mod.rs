@@ -51,8 +51,13 @@ pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary
 }
 
 pub fn fetch_release_detail(mbid: &str) -> Result<MbReleaseDetail, String> {
+    let trimmed = mbid.trim();
+    if trimmed.is_empty() {
+        return Err("MusicBrainz release MBID cannot be empty.".to_string());
+    }
     let url = format!(
-        "https://musicbrainz.org/ws/2/release/{mbid}?inc=recordings+artist-credits+labels+release-groups+isrcs&fmt=json"
+        "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels+release-groups+isrcs&fmt=json",
+        encode_query_component(trimmed)
     );
     let agent = build_agent();
     MB_RATE_LIMITER.wait();

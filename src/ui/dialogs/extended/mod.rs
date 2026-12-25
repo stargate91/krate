@@ -290,7 +290,8 @@ fn render_edit_field_popup(ext: &mut ExtendedTagsDialogState, s: &Strings, ctx: 
                     .desired_rows(8),
             );
             ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
+                let valid_name = !ext.edit_popup_name.trim().is_empty();
+                if ui.add_enabled(valid_name, egui::Button::new("OK")).clicked() {
                     save_pop = true;
                 }
                 if ui.button(s.btn_close).clicked() {

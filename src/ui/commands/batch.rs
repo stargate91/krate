@@ -110,8 +110,8 @@ impl KrateApp {
             }
             _ => {
                 let refs = self.ws.target_tracks_for_tool();
-                let rename_jobs = collect_filename_renames(&refs, act).unwrap_or_default();
-                let dir_jobs = collect_directory_renames(&refs, act).unwrap_or_default();
+                let rename_jobs = collect_filename_renames(&refs, act)?;
+                let dir_jobs = collect_directory_renames(&refs, act)?;
                 let count = apply_batch_action(&mut self.ws.tracks, id_set, act)?;
                 if !rename_jobs.is_empty() {
                     self.worker_status.renaming = true;
@@ -144,7 +144,14 @@ impl KrateApp {
             .collect();
         let id_set: HashSet<u64> = target_ids.iter().copied().collect();
         let before = self.ws.capture_snapshots(&target_ids);
-        let count = self.apply_batch_step(&target_ids, &id_set, action)?;
+        let count = match self.apply_batch_step(&target_ids, &id_set, action) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "Batch action failed; rolling back in-memory snapshots");
+                self.ws.apply_snapshots(&before);
+                return Err(e);
+            }
+        };
         if count > 0 {
             self.ws.push_tag_history(history_label, before, None);
         }
@@ -171,7 +178,14 @@ impl KrateApp {
                 if group.disabled_steps.contains(&step_idx) {
                     continue;
                 }
-                total_count += self.apply_batch_step(&target_ids, &id_set, act)?;
+                match self.apply_batch_step(&target_ids, &id_set, act) {
+                    Ok(c) => total_count += c,
+                    Err(e) => {
+                        tracing::warn!(group = %group.name, step_idx, error = %e, "Action group step failed; rolling back snapshots");
+                        self.ws.apply_snapshots(&before);
+                        return Err(e);
+                    }
+                }
             }
         }
         let label = if groups.len() == 1 {

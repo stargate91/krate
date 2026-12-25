@@ -87,11 +87,19 @@ pub fn parse_cue_sheet_str(content: &str, base_dir: Option<&Path>) -> CueSheet {
             if let Some(prev) = current_track.take() {
                 sheet.tracks.push(prev);
             }
-            let num = l[6..]
-                .split_whitespace()
-                .next()
-                .and_then(|n| n.parse::<u32>().ok())
-                .unwrap_or((sheet.tracks.len() + 1) as u32);
+            let num = match l[6..].split_whitespace().next() {
+                Some(tok) => match tok.parse::<u32>() {
+                    Ok(n) => n,
+                    Err(e) => {
+                        tracing::warn!(token = %tok, error = %e, "Invalid CUE TRACK number; using sequential index");
+                        (sheet.tracks.len() + 1) as u32
+                    }
+                },
+                None => {
+                    tracing::warn!("CUE TRACK line missing track number; using sequential index");
+                    (sheet.tracks.len() + 1) as u32
+                }
+            };
             current_track = Some(CueTrackInfo {
                 track_number: num,
                 title: String::new(),
@@ -152,7 +160,19 @@ pub fn apply_cue_sheet_to_tracks(
                 .tracks
                 .iter()
                 .find(|ct| ct.file_path.as_ref() == Some(&tr_path))
-                .or_else(|| sheet.tracks.get(pos));
+                .or_else(|| {
+                    if let Some(fb) = sheet.tracks.get(pos) {
+                        tracing::warn!(
+                            track = %tr_path.display(),
+                            cue_file = ?fb.file_path,
+                            pos,
+                            "CUE FILE path did not match track path; falling back to positional match"
+                        );
+                        Some(fb)
+                    } else {
+                        None
+                    }
+                });
             if let Some(ct) = cue_tr {
                 let tags = &mut tracks[idx].current_tags;
                 if !ct.title.is_empty() {

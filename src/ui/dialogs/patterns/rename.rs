@@ -248,16 +248,22 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
 
     if should_rename {
         let targets = app.ws.target_tracks_for_tool();
-        if let Ok(previews) = preview_filename_to_filename_with_rules(
+        match preview_filename_to_filename_with_rules(
             &targets,
             &app.settings.f2f_from_pattern,
             &app.settings.f2f_to_pattern,
             &app.settings.filename_char_replacements,
         ) {
-            let to_pat = app.settings.f2f_to_pattern.clone();
-            dispatch_rename_jobs(app, previews, Some(to_pat), false);
+            Ok(previews) => {
+                let to_pat = app.settings.f2f_to_pattern.clone();
+                dispatch_rename_jobs(app, previews, Some(to_pat), false);
+                app.dialogs.active = ActiveDialog::None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Filename-to-Filename pattern error");
+                app.status_message = format!("Pattern error: {e}");
+            }
         }
-        app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;
     }

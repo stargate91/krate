@@ -161,8 +161,7 @@ pub fn extra_name_to_item_key(name: &str, tag_type: TagType) -> Option<ItemKey> 
         "WWWARTIST" => Some(ItemKey::TrackArtistUrl),
         "WWWPUBLISHER" => Some(ItemKey::PublisherUrl),
         "RATING" => Some(ItemKey::Popularimeter),
-        _ => ItemKey::from_key(tag_type, &norm)
-            .or_else(|| ItemKey::from_key(TagType::VorbisComments, &norm)),
+        _ => ItemKey::from_key(tag_type, &norm),
     }
 }
 

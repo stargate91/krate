@@ -11,8 +11,8 @@ use crate::core::numbering::NumberingOptions;
 
 pub use tag_config::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags};
 pub use ui_prefs::{
-    ColumnConfig, ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode,
-    ViewRefreshOpts, default_column_defs, default_tag_panel_fields,
+    ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode, ViewRefreshOpts,
+    default_column_defs, default_tag_panel_fields,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,15 +30,9 @@ pub fn default_filename_char_replacements() -> Vec<(String, String)> {
         .collect()
 }
 
-fn default_true_setting() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 pub struct AppSettings {
     pub theme: ThemeMode,
-    pub columns: Vec<ColumnConfig>,
     pub column_defs: Vec<ColumnDef>,
     pub tag_panel_fields: Vec<TagPanelFieldDef>,
     pub custom_genres: Vec<String>,
@@ -55,31 +49,22 @@ pub struct AppSettings {
     pub text_to_tag_pattern: String,
     pub pad_track_in_pattern: bool,
     pub prune_empty_dirs_on_move: bool,
-    #[serde(default)]
     pub move_companion_files_on_rename: bool,
-    #[serde(default = "default_filename_char_replacements")]
     pub filename_char_replacements: Vec<(String, String)>,
     pub last_folder: Option<String>,
     pub reload_last_folder_on_startup: bool,
     pub scan_subdirectories: bool,
     pub auto_save_on_batch: bool,
-    #[serde(default)]
     pub auto_save_on_selection_change: bool,
-    #[serde(default = "default_true_setting")]
     pub show_tag_panel: bool,
-    #[serde(default)]
     pub natural_sorting: bool,
-    #[serde(default = "default_true_setting")]
     pub show_grid_lines: bool,
-    #[serde(default)]
     pub recent_folders: Vec<String>,
     pub list_chapters_as_files: bool,
     pub library_enabled: bool,
     pub library_include_dirs: Vec<std::path::PathBuf>,
     pub editor_panel_width: f32,
     pub show_only_dirty: bool,
-    pub use_id3v23: bool,
-    pub remove_legacy_tags: bool,
     pub tag_config: TagConfig,
     pub preserve_mtime: bool,
     pub field_mappings: Vec<FieldMappingRule>,
@@ -92,24 +77,13 @@ pub struct AppSettings {
     pub playlist_batch_pattern: String,
     pub locale: Locale,
     pub action_groups: Vec<ActionGroup>,
-    #[serde(default)]
     pub numbering_options: NumberingOptions,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        let columns = ColumnId::DEFAULT_ORDER
-            .iter()
-            .map(|&id| ColumnConfig {
-                id,
-                visible: id.default_visible(),
-                width: id.default_width(),
-            })
-            .collect();
-
         Self {
             theme: ThemeMode::Dark,
-            columns,
             column_defs: default_column_defs(),
             tag_panel_fields: default_tag_panel_fields(),
             custom_genres: Vec::new(),
@@ -142,8 +116,6 @@ impl Default for AppSettings {
             library_include_dirs: Vec::new(),
             editor_panel_width: 310.0,
             show_only_dirty: false,
-            use_id3v23: false,
-            remove_legacy_tags: false,
             tag_config: TagConfig::default(),
             preserve_mtime: false,
             field_mappings: Vec::new(),
@@ -165,77 +137,20 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// Ensures any newly added ColumnId variants and default fields exist in persisted settings.
     /// Pure in-memory normalization (performs no filesystem I/O).
     pub fn normalize(&mut self) {
-        for &id in &ColumnId::DEFAULT_ORDER {
-            if !self.columns.iter().any(|c| c.id == id) {
-                self.columns.push(ColumnConfig {
-                    id,
-                    visible: id.default_visible(),
-                    width: id.default_width(),
-                });
-            }
-        }
         if self.editor_panel_width < 220.0 {
+            tracing::warn!(width = self.editor_panel_width, "Invalid editor_panel_width; resetting to 310.0");
             self.editor_panel_width = 310.0;
         }
-        if self.action_groups.is_empty() {
-            self.action_groups = default_action_groups();
-        }
         if self.column_defs.is_empty() {
-            self.column_defs = self
-                .columns
-                .iter()
-                .map(|c| ColumnDef::from_builtin(c.id, c.visible, c.width))
-                .collect();
-        }
-        for col in &mut self.column_defs {
-            if col.builtin_id == Some(ColumnId::FileName) && col.edit_field.is_none() {
-                col.edit_field = Some("_FILENAME".to_string());
-            }
+            tracing::warn!("Settings column_defs was empty; restoring defaults");
+            self.column_defs = default_column_defs();
         }
         if self.tag_panel_fields.is_empty() {
+            tracing::warn!("Settings tag_panel_fields was empty; restoring defaults");
             self.tag_panel_fields = default_tag_panel_fields();
         }
-        if self.filename_char_replacements.is_empty() {
-            self.filename_char_replacements = default_filename_char_replacements();
-        }
-        if self.use_id3v23 && !self.tag_config.id3v2_encoding.is_v23() {
-            self.tag_config.id3v2_encoding = Id3v2Encoding::V23Utf16;
-        }
-    }
-
-    pub fn merge_mta_action_groups_from_dir(&mut self, dir: &Path) {
-        for mta_grp in crate::core::actions::load_mta_action_groups_from_dir(dir) {
-            if !self
-                .action_groups
-                .iter()
-                .any(|g| g.name.eq_ignore_ascii_case(&mta_grp.name))
-            {
-                self.action_groups.push(mta_grp);
-            }
-        }
-    }
-
-    pub fn load_user_mta_actions(&mut self) {
-        let mta_dir = crate::core::actions::default_actions_dir();
-        self.merge_mta_action_groups_from_dir(&mta_dir);
-    }
-
-    pub fn sync_legacy_tag_flags_from_config(&mut self) {
-        self.use_id3v23 = self.tag_config.id3v2_encoding.is_v23();
-        self.remove_legacy_tags = self.tag_config.remove.id3v1 || self.tag_config.remove.ape;
-    }
-
-    pub fn sync_tag_config_from_legacy_flags(&mut self) {
-        if self.use_id3v23 && !self.tag_config.id3v2_encoding.is_v23() {
-            self.tag_config.id3v2_encoding = Id3v2Encoding::V23Utf16;
-        } else if !self.use_id3v23 && self.tag_config.id3v2_encoding.is_v23() {
-            self.tag_config.id3v2_encoding = Id3v2Encoding::V24Utf8;
-        }
-        self.tag_config.remove.id3v1 = self.remove_legacy_tags;
-        self.tag_config.remove.ape = self.remove_legacy_tags;
     }
 
     pub fn record_pattern_history(&mut self, pattern: &str) {
@@ -269,14 +184,6 @@ impl AppSettings {
     }
 
     pub fn reset_columns(&mut self) {
-        self.columns = ColumnId::DEFAULT_ORDER
-            .iter()
-            .map(|&id| ColumnConfig {
-                id,
-                visible: id.default_visible(),
-                width: id.default_width(),
-            })
-            .collect();
         self.column_defs = default_column_defs();
     }
 

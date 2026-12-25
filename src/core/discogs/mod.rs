@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::online_dispatch::OnlineReleaseFetchResult;
-use crate::core::online_http::{RateLimiter, build_agent, detect_image_mime, encode_query_component};
+use crate::core::online_http::{RateLimiter, build_agent, encode_query_component};
 use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary};
 
 pub use parse::{
@@ -58,10 +58,20 @@ pub fn clean_discogs_release_id(raw: &str) -> String {
         .trim_end_matches(']')
         .trim();
     if trimmed.chars().all(|c| c.is_ascii_digit()) {
-        trimmed.to_string()
-    } else {
-        raw.chars().filter(|c| c.is_ascii_digit()).collect()
+        return trimmed.to_string();
     }
+    if let Some(pos) = trimmed.find("/release/") {
+        let after = &trimmed[pos + "/release/".len()..];
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits;
+        }
+    }
+    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() {
+        return digits;
+    }
+    String::new()
 }
 
 pub fn build_discogs_search_url(
@@ -147,22 +157,41 @@ fn download_discogs_images(
 ) -> Result<Vec<CoverArt>, String> {
     let agent = build_agent();
     let mut covers = Vec::new();
+    let mut last_err: Option<String> = None;
     for (kind, img_url) in urls.into_iter().take(max_images.max(1)) {
         let mut img_req = agent.get(&img_url).header("User-Agent", USER_AGENT);
         if !token.trim().is_empty() {
             img_req = img_req.header("Authorization", &format!("Discogs token={}", token.trim()));
         }
-        if let Ok(resp) = img_req.call()
-            && let Ok(bytes) = resp.into_body().read_to_vec()
-        {
-            let mime = detect_image_mime(&bytes);
-            let mut art = CoverArt::from_bytes(mime, bytes);
-            art.pic_type = kind;
-            covers.push(art);
+        match img_req
+            .call()
+            .map_err(|e| format!("Discogs cover download failed: {e}"))
+            .and_then(|resp| {
+                resp.into_body()
+                    .read_to_vec()
+                    .map_err(|e| format!("Discogs cover read failed: {e}"))
+            }) {
+            Ok(bytes) => match crate::core::online_http::detect_image_mime(&bytes) {
+                Some(mime) => {
+                    let mut art = CoverArt::from_bytes(mime, bytes);
+                    art.pic_type = kind;
+                    covers.push(art);
+                }
+                None => {
+                    tracing::warn!(url = %img_url, len = bytes.len(), "Discogs cover response is not a valid image");
+                    last_err = Some("Discogs cover response was not a valid image.".to_string());
+                }
+            },
+            Err(e) => {
+                tracing::warn!(url = %img_url, error = %e, "Failed downloading Discogs cover image");
+                last_err = Some(e);
+            }
         }
     }
     if covers.is_empty() {
-        return Err("No cover image available on Discogs (token may be required).".to_string());
+        return Err(last_err.unwrap_or_else(|| {
+            "No cover image available on Discogs (token may be required).".to_string()
+        }));
     }
     Ok(covers)
 }
@@ -184,12 +213,7 @@ pub fn search_discogs_with_mode(
     let artist_t = artist.trim();
     let sec_t = secondary.trim();
 
-    if mode == DiscogsSearchMode::ReleaseId
-        || (mode == DiscogsSearchMode::ArtistAlbum
-            && artist_t.is_empty()
-            && sec_t.chars().all(|c| c.is_ascii_digit())
-            && sec_t.len() >= 4)
-    {
+    if mode == DiscogsSearchMode::ReleaseId {
         let id = clean_discogs_release_id(if sec_t.is_empty() { artist_t } else { sec_t });
         if id.is_empty() {
             return Err("Enter a numeric Discogs Release ID.".to_string());

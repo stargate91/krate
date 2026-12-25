@@ -131,7 +131,10 @@ pub fn sort_visible_indices(
                         .iter()
                         .find(|c| c.id == spec.column_id)
                         .map(|c| c.value_pattern.as_str())
-                        .unwrap_or("")
+                        .unwrap_or_else(|| {
+                            tracing::warn!(column_id = %spec.column_id, "Sort column definition not found");
+                            ""
+                        })
                 }))
             }
         })
@@ -209,7 +212,10 @@ pub fn compare_tracks_multi_with_options(
                     .iter()
                     .find(|c| c.id == spec.column_id)
                     .map(|c| c.value_pattern.as_str())
-                    .unwrap_or("")
+                    .unwrap_or_else(|| {
+                        tracing::warn!(column_id = %spec.column_id, "Sort column definition not found");
+                        ""
+                    })
             });
             let va = format_track_template(a, 1, 1, pat, false);
             let vb = format_track_template(b, 1, 1, pat, false);

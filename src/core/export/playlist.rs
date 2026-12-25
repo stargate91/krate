@@ -37,7 +37,6 @@ pub struct PlaylistOptions {
     pub format: PlaylistFormat,
     pub relative_paths: bool,
     pub title_template: String,
-    pub ansi_encoding_for_m3u: bool,
 }
 
 impl Default for PlaylistOptions {
@@ -46,7 +45,6 @@ impl Default for PlaylistOptions {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
             title_template: "%artist% - %title%".to_string(),
-            ansi_encoding_for_m3u: false,
         }
     }
 }
@@ -56,13 +54,7 @@ pub fn render_playlist_bytes(
     playlist_path: &Path,
     opts: &PlaylistOptions,
 ) -> Vec<u8> {
-    let text = render_playlist(tracks, playlist_path, opts);
-    if opts.format == PlaylistFormat::M3u && opts.ansi_encoding_for_m3u {
-        let (cow, _, _) = encoding_rs::WINDOWS_1252.encode(&text);
-        cow.into_owned()
-    } else {
-        text.into_bytes()
-    }
+    render_playlist(tracks, playlist_path, opts).into_bytes()
 }
 
 pub fn render_playlist(

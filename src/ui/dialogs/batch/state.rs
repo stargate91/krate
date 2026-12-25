@@ -3,7 +3,7 @@ use crate::core::actions::{
 };
 use crate::core::cover_ops::CoverTargetFormat;
 use crate::core::export::PlaylistFormat;
-use crate::core::model::{CoverKind, FieldKey};
+use crate::core::model::CoverKind;
 
 use super::group_draft::GroupDraftState;
 
@@ -147,7 +147,10 @@ impl BatchDialogState {
             BatchAction::RemoveDuplicateFields { .. } => CleanupOp::RemoveDuplicate,
             BatchAction::RemoveFields { .. } => CleanupOp::RemoveFields,
             BatchAction::RemoveFieldsExcept { .. } => CleanupOp::RemoveFieldsExcept,
-            _ => CleanupOp::SplitField,
+            other => {
+                tracing::error!(action = %other.describe(), "Unexpected BatchAction stored in BatchDialogState::cleanup");
+                CleanupOp::SplitField
+            }
         }
     }
 
@@ -227,63 +230,39 @@ impl BatchDialogState {
         };
     }
 
-    pub fn current_batch_action(&self) -> BatchAction {
+    pub fn current_batch_action(&self) -> Result<BatchAction, String> {
         match self.tab {
-            BatchTab::Case => match &self.case {
-                BatchAction::ChangeCaseCustom {
-                    target,
-                    mode,
-                    word_delimiters,
-                    preserve_uppercase,
-                    sentence_first_only,
-                } if word_delimiters.trim().is_empty()
-                    && !*preserve_uppercase
-                    && !*sentence_first_only =>
-                {
-                    BatchAction::ChangeCase {
-                        target: target.clone(),
-                        mode: *mode,
-                    }
-                }
-                other => other.clone(),
-            },
-            BatchTab::Trim => self.trim.clone(),
-            BatchTab::SimpleReplace => self.replace.clone(),
-            BatchTab::Regex => self.regex.clone(),
-            BatchTab::Guess => self.guess.clone(),
-            BatchTab::Codepage => self.codepage.clone(),
-            BatchTab::ImportText => self.import_text.clone(),
-            BatchTab::Cleanup => self.cleanup.clone(),
+            BatchTab::Case => Ok(self.case.clone()),
+            BatchTab::Trim => Ok(self.trim.clone()),
+            BatchTab::SimpleReplace => Ok(self.replace.clone()),
+            BatchTab::Regex => Ok(self.regex.clone()),
+            BatchTab::Guess => Ok(self.guess.clone()),
+            BatchTab::Codepage => Ok(self.codepage.clone()),
+            BatchTab::ImportText => Ok(self.import_text.clone()),
+            BatchTab::Cleanup => Ok(self.cleanup.clone()),
             BatchTab::ExportPlaylist => {
                 if self.export_is_playlist {
-                    self.playlist_step.clone()
+                    Ok(self.playlist_step.clone())
                 } else {
-                    self.export_step.clone()
+                    Ok(self.export_step.clone())
                 }
             }
-            BatchTab::Format | BatchTab::CoverActions | BatchTab::Groups => match &self.format {
+            BatchTab::Format => match &self.format {
                 BatchAction::FormatAnyField {
                     field_name,
                     template,
                     pad_track,
-                } => {
-                    let fnm = field_name.trim().to_ascii_uppercase();
-                    if let Some(fk) = FieldKey::from_name(&fnm) {
-                        BatchAction::FormatField {
-                            target: fk,
-                            template: template.clone(),
-                            pad_track: *pad_track,
-                        }
-                    } else {
-                        BatchAction::FormatAnyField {
-                            field_name: fnm,
-                            template: template.clone(),
-                            pad_track: *pad_track,
-                        }
-                    }
-                }
-                other => other.clone(),
+                } => Ok(BatchAction::FormatAnyField {
+                    field_name: field_name.trim().to_ascii_uppercase(),
+                    template: template.clone(),
+                    pad_track: *pad_track,
+                }),
+                other => Ok(other.clone()),
             },
+            BatchTab::CoverActions | BatchTab::Groups => {
+                tracing::error!(tab = ?self.tab, "current_batch_action called on non-single-action tab");
+                Err("Current tab does not represent a single batch action.".to_string())
+            }
         }
     }
 

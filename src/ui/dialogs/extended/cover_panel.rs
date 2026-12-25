@@ -102,13 +102,21 @@ pub(super) fn render_extended_cover_panel(
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Images", &["jpg", "jpeg", "png", "webp"])
                 .pick_file()
-            && let Ok(art) = load_cover_from_image_file_typed(&path, CoverKind::Front)
         {
-            state.covers.push(art);
-            state.cover_idx = state.covers.len() - 1;
-            state.covers_dirty = true;
-            state.covers_keep = false;
-            state.cover_textures.clear();
+            match load_cover_from_image_file_typed(&path, CoverKind::Front) {
+                Ok(art) => {
+                    state.covers.push(art);
+                    state.cover_idx = state.covers.len() - 1;
+                    state.covers_dirty = true;
+                    state.covers_keep = false;
+                    state.cover_textures.clear();
+                    state.error = None;
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed adding cover in Extended Tags");
+                    state.error = Some(e);
+                }
+            }
         }
         if ui
             .add_enabled(cov_len > 0, egui::Button::new("Replace...").small())
@@ -116,22 +124,37 @@ pub(super) fn render_extended_cover_panel(
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Images", &["jpg", "jpeg", "png", "webp"])
                 .pick_file()
-            && let Ok(art) = load_cover_from_image_file_typed(&path, CoverKind::Front)
         {
-            let idx = state.cover_idx;
-            state.covers[idx] = art;
-            state.covers_dirty = true;
-            state.covers_keep = false;
-            state.cover_textures.clear();
+            match load_cover_from_image_file_typed(&path, CoverKind::Front) {
+                Ok(art) => {
+                    let idx = state.cover_idx;
+                    state.covers[idx] = art;
+                    state.covers_dirty = true;
+                    state.covers_keep = false;
+                    state.cover_textures.clear();
+                    state.error = None;
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed replacing cover in Extended Tags");
+                    state.error = Some(e);
+                }
+            }
         }
-        if ui.small_button("Paste").clicked()
-            && let Ok(art) = paste_cover_from_clipboard(CoverKind::Front)
-        {
-            state.covers.push(art);
-            state.cover_idx = state.covers.len() - 1;
-            state.covers_dirty = true;
-            state.covers_keep = false;
-            state.cover_textures.clear();
+        if ui.small_button("Paste").clicked() {
+            match paste_cover_from_clipboard(CoverKind::Front) {
+                Ok(art) => {
+                    state.covers.push(art);
+                    state.cover_idx = state.covers.len() - 1;
+                    state.covers_dirty = true;
+                    state.covers_keep = false;
+                    state.cover_textures.clear();
+                    state.error = None;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed pasting cover in Extended Tags");
+                    state.error = Some(e);
+                }
+            }
         }
         if ui
             .add_enabled(cov_len > 0, egui::Button::new("Remove").small())
@@ -158,9 +181,20 @@ pub(super) fn render_extended_cover_panel(
                 .set_file_name(format!("cover.{ext}"))
                 .save_file()
             {
-                let _ = std::fs::write(dest, art.data.as_ref());
+                match std::fs::write(&dest, art.data.as_ref()) {
+                    Ok(()) => {
+                        state.error = None;
+                    }
+                    Err(e) => {
+                        tracing::warn!(path = %dest.display(), error = %e, "Failed exporting cover from Extended Tags");
+                        state.error = Some(format!("Failed saving cover: {e}"));
+                    }
+                }
             }
         }
     });
+    if let Some(err) = &state.error {
+        ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+    }
 }
 

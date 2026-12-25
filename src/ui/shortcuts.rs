@@ -15,7 +15,6 @@ impl KrateApp {
             ctrl_shift_s,
             ctrl_o,
             ctrl_shift_o,
-            ctrl_n,
             ctrl_q,
             ctrl_f,
             ctrl_a,
@@ -55,7 +54,6 @@ impl KrateApp {
             let ctrl_o = i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::O);
             let ctrl_shift_o =
                 i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::O);
-            let ctrl_n = i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::N);
             let ctrl_q = i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Q);
             let ctrl_f = i.modifiers.command && i.key_pressed(egui::Key::F);
             let ctrl_e = i.modifiers.command && i.key_pressed(egui::Key::E);
@@ -130,7 +128,6 @@ impl KrateApp {
                 ctrl_shift_s,
                 ctrl_o,
                 ctrl_shift_o,
-                ctrl_n,
                 ctrl_q,
                 ctrl_f,
                 ctrl_a,
@@ -172,7 +169,7 @@ impl KrateApp {
         if ctrl_shift_s {
             self.force_rewrite_selected_tracks();
         }
-        if ctrl_o || ctrl_n {
+        if ctrl_o {
             self.open_folder_dialog(false);
         }
         if ctrl_q {
@@ -299,9 +296,13 @@ impl KrateApp {
                             "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif"
                         )
                     });
-            if over_cover && is_single_image && !self.ws.selected_ids.is_empty() {
-                let append = ctx.input(|i| i.modifiers.shift);
-                self.apply_cover_from_image_path(&dropped[0], CoverKind::Front, append);
+            if over_cover && is_single_image {
+                if self.ws.selected_ids.is_empty() {
+                    self.status_message = "Select at least one track before dropping a cover image.".to_string();
+                } else {
+                    let append = ctx.input(|i| i.modifiers.shift);
+                    self.apply_cover_from_image_path(&dropped[0], CoverKind::Front, append);
+                }
             } else {
                 let append = ctx.input(|i| i.modifiers.shift);
                 self.scan_paths(dropped, append);

@@ -151,54 +151,29 @@ pub(super) fn render_provider_options(
                 );
             });
         }
-        OnlineProvider::WebSource(_) | OnlineProvider::SrcScript(_) => {
+        OnlineProvider::WebSource(_) => {
             ui.horizontal_wrapped(|ui| {
-                if let OnlineProvider::SrcScript(ref sname) = online.provider
-                    && let Some(def) = definitions.src_scripts.iter().find(|d| &d.name == sname)
-                {
-                    if !def.search_by.is_empty() {
-                        if online.src_search_by_idx >= def.search_by.len() {
-                            online.src_search_by_idx = 0;
-                        }
-                        let sel_lbl = def.search_by[online.src_search_by_idx].0.as_str();
-                        ui.label("Search by:");
-                        egui::ComboBox::from_id_salt("src_search_by_combo")
-                            .width(130.0)
-                            .selected_text(sel_lbl)
-                            .show_ui(ui, |ui| {
-                                for (idx, (lbl, _)) in def.search_by.iter().enumerate() {
-                                    ui.selectable_value(&mut online.src_search_by_idx, idx, lbl);
-                                }
-                            });
-                    }
-                    if !def.settings_defs.is_empty() {
-                        let defs = def.settings_defs.clone();
-                        for (k, _lbl, default_val) in defs {
-                            let entry = online
-                                .src_settings
-                                .entry(k.clone())
-                                .or_insert_with(|| default_val.clone());
-                            ui.label(format!("{k}:"));
-                            ui.add(egui::TextEdit::singleline(entry).desired_width(90.0));
-                        }
-                    }
-                }
                 if ui.small_button("Reload Web Sources").clicked() {
                     definitions.reload_web_sources();
                 }
                 if ui.small_button("Open Folder").clicked() {
                     let dir = default_websources_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = open::that(&dir);
+                    if let Err(e) = std::fs::create_dir_all(&dir) {
+                        tracing::warn!(dir = %dir.display(), error = %e, "Failed creating websources directory");
+                        online.error = Some(format!("Failed creating Web Sources folder: {e}"));
+                    } else if let Err(e) = open::that(&dir) {
+                        tracing::warn!(dir = %dir.display(), error = %e, "Failed opening websources directory");
+                        online.error = Some(format!("Failed opening Web Sources folder: {e}"));
+                    }
                 }
                 ui.label(
-                    egui::RichText::new("Drop .json or Mp3tag .src Web Source files in the folder.")
+                    egui::RichText::new("Drop .json Web Source files in the folder.")
                         .small()
                         .color(ui.visuals().weak_text_color()),
                 );
             });
         }
-        _ => {}
+        OnlineProvider::GnuDb => {}
     }
 }
 

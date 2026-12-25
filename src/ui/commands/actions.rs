@@ -1,46 +1,48 @@
-use crate::core::actions::{
-    ActionGroup, default_actions_dir, delete_action_group_mta, format_mta_ini, parse_mta_ini,
-    sync_action_group_mta,
-};
+use crate::core::actions::ActionGroup;
 use crate::ui::KrateApp;
 
 impl KrateApp {
     pub fn save_action_group_draft(&mut self) {
         let Some(grp) = self.dialogs.batch.draft.take_draft_group() else {
+            self.dialogs.batch.error = Some("Action group name and steps cannot be empty.".to_string());
             return;
         };
-        sync_action_group_mta(&default_actions_dir(), &grp);
-        if let Some(edit_idx) = self.dialogs.batch.draft.editing_group_idx.take()
-            && edit_idx < self.settings.action_groups.len()
-        {
-            let old_name = self.settings.action_groups[edit_idx].name.clone();
-            if !old_name.eq_ignore_ascii_case(&grp.name) {
-                delete_action_group_mta(&default_actions_dir(), &old_name);
+        if let Some(edit_idx) = self.dialogs.batch.draft.editing_group_idx.take() {
+            if edit_idx < self.settings.action_groups.len() {
+                self.settings.action_groups[edit_idx] = grp;
+                self.dialogs.batch.selected_group_idx = edit_idx;
+            } else {
+                tracing::warn!(edit_idx, len = self.settings.action_groups.len(), "Action group edit index out of bounds");
+                self.dialogs.batch.error = Some("Action group index no longer valid.".to_string());
+                return;
             }
-            self.settings.action_groups[edit_idx] = grp;
-            self.dialogs.batch.selected_group_idx = edit_idx;
         } else {
             self.settings.action_groups.push(grp);
             self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
         }
+        self.dialogs.batch.error = None;
     }
 
     pub fn duplicate_action_group(&mut self, idx: usize) {
         let Some(mut copy) = self.settings.action_groups.get(idx).cloned() else {
+            tracing::warn!(idx, len = self.settings.action_groups.len(), "Cannot duplicate out-of-bounds action group");
             return;
         };
         copy.name = format!("{} (Copy)", copy.name);
-        sync_action_group_mta(&default_actions_dir(), &copy);
         self.settings.action_groups.push(copy);
         self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
     }
 
     pub fn delete_action_group(&mut self, idx: usize) {
-        if self.settings.action_groups.len() <= 1 || idx >= self.settings.action_groups.len() {
+        if self.settings.action_groups.len() <= 1 {
+            self.dialogs.batch.error = Some("At least one action group must remain.".to_string());
             return;
         }
-        let removed = self.settings.action_groups.remove(idx);
-        delete_action_group_mta(&default_actions_dir(), &removed.name);
+        if idx >= self.settings.action_groups.len() {
+            tracing::warn!(idx, len = self.settings.action_groups.len(), "Cannot delete out-of-bounds action group");
+            return;
+        }
+        self.settings.action_groups.remove(idx);
         if self.dialogs.batch.draft.editing_group_idx == Some(idx) {
             self.dialogs.batch.draft.editing_group_idx = None;
             self.dialogs.batch.draft.editing_step_idx = None;
@@ -52,58 +54,57 @@ impl KrateApp {
         }
     }
 
-    pub fn export_action_group_dialog(&self) {
+    pub fn export_action_group_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_file_name("krate_actions.mta")
-            .add_filter("Mp3tag Action Group (.mta)", &["mta"])
+            .set_file_name("krate_actions.json")
             .add_filter("Krate Actions JSON", &["json"])
             .save_file()
         else {
             return;
         };
-        let is_mta = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("mta"));
-        if is_mta {
-            if let Some(grp) = self
-                .settings
-                .action_groups
-                .get(self.dialogs.batch.selected_group_idx)
-            {
-                let _ = std::fs::write(path, format_mta_ini(grp));
+        match serde_json::to_string_pretty(&self.settings.action_groups) {
+            Ok(json) => match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.dialogs.batch.error = None;
+                    self.status_message = format!("Exported action groups to {}.", path.display());
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed exporting actions JSON");
+                    self.dialogs.batch.error = Some(format!("Failed writing JSON file: {e}"));
+                }
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed serializing action groups JSON");
+                self.dialogs.batch.error = Some(format!("Failed serializing actions: {e}"));
             }
-        } else if let Ok(json) = serde_json::to_string_pretty(&self.settings.action_groups) {
-            let _ = std::fs::write(path, json);
         }
     }
 
     pub fn import_action_group_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Actions (.mta / .json)", &["mta", "json"])
+            .add_filter("Krate Actions JSON", &["json"])
             .pick_file()
         else {
             return;
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed reading action group file");
+                self.dialogs.batch.error = Some(format!("Failed reading action file: {e}"));
+                return;
+            }
         };
-        if let Ok(imported) = serde_json::from_str::<Vec<ActionGroup>>(&text) {
-            self.settings.action_groups.extend(imported);
-            self.dialogs.batch.error = None;
-        } else {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Imported MTA");
-            match parse_mta_ini(name, &text) {
-                Ok(grp) => {
-                    self.settings.action_groups.push(grp);
-                    self.dialogs.batch.error = None;
-                }
-                Err(e) => {
-                    self.dialogs.batch.error = Some(e);
-                }
+        match serde_json::from_str::<Vec<ActionGroup>>(&text) {
+            Ok(imported) => {
+                let count = imported.len();
+                self.settings.action_groups.extend(imported);
+                self.dialogs.batch.error = None;
+                self.status_message = format!("Imported {count} action group(s).");
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed parsing action groups JSON");
+                self.dialogs.batch.error = Some(format!("Invalid action groups JSON: {e}"));
             }
         }
     }

@@ -105,17 +105,21 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         let pat = app.settings.filename_to_tag_pattern.clone();
         app.settings.record_pattern_history(&pat);
         let targets = app.ws.target_tracks_for_tool();
-        if let Ok(previews) =
-            preview_filename_to_tag_any(&targets, &app.settings.filename_to_tag_pattern)
-        {
-            let rows: Vec<ExtractedTrackUpdates> = previews
-                .into_iter()
-                .filter(|p| p.matched)
-                .map(|p| (p.track_id, p.updates))
-                .collect();
-            apply_extracted_tag_updates(app, rows, s.hist_f2t, "Updated tags from filename on");
+        match preview_filename_to_tag_any(&targets, &app.settings.filename_to_tag_pattern) {
+            Ok(previews) => {
+                let rows: Vec<ExtractedTrackUpdates> = previews
+                    .into_iter()
+                    .filter(|p| p.matched)
+                    .map(|p| (p.track_id, p.updates))
+                    .collect();
+                apply_extracted_tag_updates(app, rows, s.hist_f2t, "Updated tags from filename on");
+                app.dialogs.active = ActiveDialog::None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Filename-to-Tag pattern error");
+                app.status_message = format!("Pattern error: {e}");
+            }
         }
-        app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;
     }
@@ -142,6 +146,7 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                             app.dialogs.text_to_tag_content = decode_text_bytes_lossy(&bytes);
                         }
                         Err(e) => {
+                            tracing::warn!(path = %path.display(), error = %e, "Failed reading Text-to-Tag file");
                             app.status_message = format!("Failed to read text file: {e}");
                         }
                     }
@@ -222,19 +227,30 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         let pat = app.settings.text_to_tag_pattern.clone();
         app.settings.record_pattern_history(&pat);
         let targets = app.ws.target_tracks_for_tool();
-        if let Ok(previews) = preview_text_file_to_tag(
+        match preview_text_file_to_tag(
             &targets,
             &app.dialogs.text_to_tag_content,
             &app.settings.text_to_tag_pattern,
         ) {
-            let rows: Vec<ExtractedTrackUpdates> = previews
-                .into_iter()
-                .filter(|p| p.matched)
-                .map(|p| (p.track_id, p.updates))
-                .collect();
-            apply_extracted_tag_updates(app, rows, s.hist_text_to_tag, "Applied text lines to");
+            Ok(previews) => {
+                let rows: Vec<ExtractedTrackUpdates> = previews
+                    .into_iter()
+                    .filter(|p| p.matched)
+                    .map(|p| (p.track_id, p.updates))
+                    .collect();
+                apply_extracted_tag_updates(
+                    app,
+                    rows,
+                    s.hist_text_to_tag,
+                    "Applied text lines to",
+                );
+                app.dialogs.active = ActiveDialog::None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Text-to-Tag pattern error");
+                app.status_message = format!("Pattern error: {e}");
+            }
         }
-        app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;
     }

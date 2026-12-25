@@ -17,7 +17,13 @@ pub fn build_app_icon() -> egui::IconData {
 
 /// Load the high-resolution application logo texture for in-app branding.
 pub fn load_app_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(APP_LOGO_PNG).ok()?;
+    let img = match image::load_from_memory(APP_LOGO_PNG) {
+        Ok(i) => i,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed decoding embedded krate.png logo");
+            return None;
+        }
+    };
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     let color_image =

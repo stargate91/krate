@@ -26,6 +26,7 @@ pub struct ExtendedTagsDialogState {
     pub cover_idx: usize,
     pub cover_textures: HashMap<String, egui::TextureHandle>,
     pub header_title: String,
+    pub error: Option<String>,
 }
 
 pub(super) fn apply_extended_changes(app: &mut KrateApp) {
@@ -96,7 +97,7 @@ impl KrateApp {
 
         let mut all_keys: Vec<String> = Vec::new();
         for key in FieldKey::ALL {
-            all_keys.push(key.upper_name().to_string());
+            all_keys.push(key.canonical_name().to_string());
         }
         for t in &targets {
             for k in t.current_tags.extra.keys() {
@@ -127,12 +128,20 @@ impl KrateApp {
             .iter()
             .all(|t| t.current_tags.get_any("UNSYNCEDLYRICS") == first_lyrics);
 
-        let cover_lists: Vec<Vec<CoverArt>> = ids
-            .iter()
-            .map(|id| self.resolve_track_covers_with_disk_fallback(*id))
-            .collect();
+        let mut cover_read_failed = false;
+        let mut cover_lists: Vec<Vec<CoverArt>> = Vec::with_capacity(ids.len());
+        for id in &ids {
+            match self.resolve_track_covers_res(*id) {
+                Ok(list) => cover_lists.push(list),
+                Err(e) => {
+                    cover_read_failed = true;
+                    self.status_message = format!("Failed reading cover art: {e}");
+                    cover_lists.push(Vec::new());
+                }
+            }
+        }
         let first_covers = cover_lists.first().cloned().unwrap_or_default();
-        let covers_same = cover_lists.iter().all(|c| c == &first_covers);
+        let covers_same = !cover_read_failed && cover_lists.iter().all(|c| c == &first_covers);
 
         self.dialogs.extended.header_title = if targets.len() == 1 {
             let t = targets[0];

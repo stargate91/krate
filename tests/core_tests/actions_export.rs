@@ -93,15 +93,18 @@ fn test_batch_actions() {
     apply_batch_action(&mut tracks, &selected, &regex_act).unwrap();
     assert_eq!(tracks[0].current_tags.title, "my song");
 
-    let case_act = BatchAction::ChangeCase {
+    let case_act = BatchAction::ChangeCaseCustom {
         target: FieldTarget::Single(FieldKey::Title),
         mode: CaseMode::TitleCase,
+        word_delimiters: String::new(),
+        preserve_uppercase: false,
+        sentence_first_only: false,
     };
     apply_batch_action(&mut tracks, &selected, &case_act).unwrap();
     assert_eq!(tracks[0].current_tags.title, "My Song");
 
-    let fmt_act = BatchAction::FormatField {
-        target: FieldKey::AlbumArtist,
+    let fmt_act = BatchAction::FormatAnyField {
+        field_name: "ALBUMARTIST".to_string(),
         template: "%artist%".to_string(),
         pad_track: true,
     };
@@ -261,7 +264,6 @@ fn test_phase3_and_4_extended_cleanup_converters_export() {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
             title_template: "%artist% - %title%".to_string(),
-            ..Default::default()
         },
     );
     assert!(m3u.contains("#EXTM3U"));
@@ -330,9 +332,12 @@ fn phase4_extended_actions_codepage_import_text_and_f2t_any_work() {
     assert_eq!(n, 1);
     assert_eq!(tr.current_tags.get_any("PUBLISHER"), "new label");
 
-    let fn_act = BatchAction::ChangeCase {
+    let fn_act = BatchAction::ChangeCaseCustom {
         target: FieldTarget::Filename,
         mode: CaseMode::Upper,
+        word_delimiters: String::new(),
+        preserve_uppercase: false,
+        sentence_first_only: false,
     };
     let renames = collect_filename_renames(&[&tr], &fn_act).unwrap();
     assert_eq!(renames.len(), 1);
@@ -407,8 +412,10 @@ fn phase6_playlists_cue_tools_and_settings_backup_work() {
         vec!["--title", "My Track", "C:\\Music Files\\01.mp3"]
     );
 
-    let mut cfg = AppSettings::default();
-    cfg.locale = Locale::En;
+    let mut cfg = AppSettings {
+        locale: Locale::En,
+        ..Default::default()
+    };
     cfg.external_tools.push(ExternalToolDef {
         name: "Audacity".to_string(),
         executable: "audacity".to_string(),
@@ -428,17 +435,8 @@ fn phase6_playlists_cue_tools_and_settings_backup_work() {
 
 
 #[test]
-fn mp3tag_parity_phase3_mta_cue_partitioned_export_and_natural_loop() {
-    // 1. Mp3tag .mta INI parse & format roundtrip
-    let mta_raw = "[#0]\nT=5\nF=ALBUMARTIST\n1=%artist%\n\n[#1]\nT=1\nF=TITLE\n1=0\n\n[#2]\nT=12\n1=cover.jpg\n";
-    let grp = parse_mta_ini("Test MTA", mta_raw).unwrap();
-    assert_eq!(grp.actions.len(), 3);
-    assert!(matches!(grp.actions[2], BatchAction::Cover(CoverBatchAction::ImportFromFile { .. })));
-    let exported_mta = format_mta_ini(&grp);
-    let reparsed = parse_mta_ini("Test MTA", &exported_mta).unwrap();
-    assert_eq!(reparsed.actions.len(), 3);
-
-    // 2. Natural numeric sorting in $loop(%track%)
+fn cue_partitioned_export_and_natural_loop_work() {
+    // 1. Natural numeric sorting in $loop(%track%)
     let mut t10 = make_track(1, "10.flac", "Ten", "Art", "Alb");
     t10.current_tags.track = "10".to_string();
     let mut t2 = make_track(2, "02.flac", "Two", "Art", "Alb");
@@ -448,7 +446,7 @@ fn mp3tag_parity_phase3_mta_cue_partitioned_export_and_natural_loop() {
     let loop_out = render_export_script(&[&t10, &t2, &t1], "$loop(%track%)%track%:%title%\n$loopend()");
     assert_eq!(loop_out.content, "01:One\n02:Two\n10:Ten\n");
 
-    // 3. Full CUE sheet metadata parsing + Partitioned Export + M3U ANSI bytes
+    // 2. Full CUE sheet metadata parsing + Partitioned Export + M3U UTF-8 bytes
     let dir = tempfile::tempdir().unwrap();
     let cue_path = dir.path().join("album.cue");
     fs::write(
@@ -479,19 +477,18 @@ fn mp3tag_parity_phase3_mta_cue_partitioned_export_and_natural_loop() {
     assert!(dir.path().join("A/list.txt").exists());
     assert!(dir.path().join("B/list.txt").exists());
 
-    let mut ansi_tr = make_track(9, "01.mp3", "Őrült", "Árpád", "Alb");
-    ansi_tr.path = dir.path().join("01.mp3");
+    let mut utf8_tr = make_track(9, "01.mp3", "Őrült", "Árpád", "Alb");
+    utf8_tr.path = dir.path().join("01.mp3");
     let m3u_bytes = render_playlist_bytes(
-        &[&ansi_tr],
+        &[&utf8_tr],
         &dir.path().join("pl.m3u"),
         &PlaylistOptions {
             format: PlaylistFormat::M3u,
             relative_paths: true,
             title_template: "%artist% - %title%".to_string(),
-            ansi_encoding_for_m3u: true,
         },
     );
-    assert!(!m3u_bytes.is_empty());
+    assert!(String::from_utf8(m3u_bytes).unwrap().contains("Árpád - Őrült"));
 }
 
 
@@ -662,9 +659,12 @@ fn preview_tag_to_tag_and_folder_grouping_work() {
     assert!(dir_rows[0].changed);
     assert!(dir_rows[0].new_value.ends_with("2024 - Album X"));
 
-    let sample_act = BatchAction::ChangeCase {
+    let sample_act = BatchAction::ChangeCaseCustom {
         target: FieldTarget::AllTextFields,
         mode: CaseMode::TitleCase,
+        word_delimiters: String::new(),
+        preserve_uppercase: false,
+        sentence_first_only: false,
     };
     let groups = vec![
         ActionGroup {
@@ -693,10 +693,9 @@ fn preview_tag_to_tag_and_folder_grouping_work() {
 }
 
 #[test]
-fn case_options_mta_sync_zip_backup_and_cli_parsing_work() {
+fn case_options_zip_backup_and_cli_parsing_work() {
     use krate::core::actions::{
-        ActionGroup, delete_action_group_mta, load_mta_action_groups_from_dir,
-        preview_action_group, sync_action_group_mta, to_sentence_case_with_options,
+        ActionGroup, preview_action_group, to_sentence_case_with_options,
         to_title_case_with_options,
     };
     use krate::core::platform::parse_cli_args;
@@ -748,17 +747,9 @@ fn case_options_mta_sync_zip_backup_and_cli_parsing_work() {
     assert!(!grp_changes.is_empty());
     assert_eq!(grp_changes.last().unwrap().new_value, "Hello USA");
 
-    let actions_dir = dir.path().join("actions");
-    sync_action_group_mta(&actions_dir, &grp);
-    let loaded_grps = load_mta_action_groups_from_dir(&actions_dir);
-    assert_eq!(loaded_grps.len(), 1);
-    assert_eq!(loaded_grps[0].name, "Clean & Trim");
-    delete_action_group_mta(&actions_dir, &grp.name);
-    assert!(load_mta_action_groups_from_dir(&actions_dir).is_empty());
-
     let entries = vec![
         ("krate_settings.json".to_string(), b"{\"ok\":true}".to_vec()),
-        ("actions/demo.mta".to_string(), b"[#0]\nT=1\n".to_vec()),
+        ("export/demo.txt".to_string(), b"%title%\n".to_vec()),
     ];
     let zip_bytes = write_zip_stored(&entries);
     let parsed_entries = read_zip_entries(&zip_bytes).unwrap();
@@ -768,9 +759,11 @@ fn case_options_mta_sync_zip_backup_and_cli_parsing_work() {
     fs::write(&cli_file, b"fLaC").unwrap();
     let cli = parse_cli_args([
         "--portable".to_string(),
-        "/add".to_string(),
-        format!("/fp:{}", dir.path().display()),
-        format!("/fn:{}", cli_file.display()),
+        "--append".to_string(),
+        "--folder".to_string(),
+        dir.path().display().to_string(),
+        "--file".to_string(),
+        cli_file.display().to_string(),
     ]);
     assert!(cli.portable);
     assert!(cli.append);
@@ -780,9 +773,8 @@ fn case_options_mta_sync_zip_backup_and_cli_parsing_work() {
 #[test]
 fn quick_actions_full_parity_tests() {
     use krate::core::actions::{
-        ActionGroup, BatchAction, CoverBatchAction, CoverExportOverwrite, FieldTarget,
-        apply_batch_action, convert_codepage_str, format_mta_ini, parse_mta_ini,
-        preview_batch_action,
+        BatchAction, CoverBatchAction, CoverExportOverwrite, FieldTarget,
+        apply_batch_action, convert_codepage_str, preview_batch_action,
     };
     use krate::core::cover_ops::{CoverTargetFormat, adjust_cover_image_with_budget};
     use krate::core::fs_ops::resolve_cover_import_path;
@@ -952,7 +944,7 @@ fn quick_actions_full_parity_tests() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut updated_covers = None;
     while Instant::now() < deadline {
-        if let Some(ev) = worker.try_recv() {
+        if let Some(ev) = worker.poll_event().unwrap() {
             match ev {
                 WorkerEvent::CoverBatchTrackUpdated { covers, .. } => {
                     updated_covers = Some(covers);
@@ -983,7 +975,7 @@ fn quick_actions_full_parity_tests() {
     });
     let deadline2 = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline2 {
-        if let Some(WorkerEvent::CoverBatchFinished { .. }) = worker.try_recv() {
+        if let Some(WorkerEvent::CoverBatchFinished { .. }) = worker.poll_event().unwrap() {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -1029,7 +1021,6 @@ fn quick_actions_full_parity_tests() {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
             title_template: "%track%:%title%".to_string(),
-            ansi_encoding_for_m3u: false,
         },
         "%track%",
         false,
@@ -1039,30 +1030,6 @@ fn quick_actions_full_parity_tests() {
     let pos_2 = pl_text.find("2:Beta").unwrap();
     let pos_10 = pl_text.find("10:Alpha").unwrap();
     assert!(pos_2 < pos_10);
-
-    let grp = ActionGroup {
-        name: "ExtMta".to_string(),
-        enabled: true,
-        disabled_steps: Vec::new(),
-        actions: vec![
-            BatchAction::RegexReplace {
-                target: FieldTarget::Single(FieldKey::Title),
-                pattern: "foo".to_string(),
-                replacement: "bar".to_string(),
-                case_insensitive: true,
-                whole_words: true,
-            },
-            BatchAction::Cover(CoverBatchAction::SetCoverProperties {
-                pic_type: CoverKind::Back,
-                description: Some("%album%".to_string()),
-                update_type: true,
-                filter_kind: None,
-            }),
-        ],
-    };
-    let ini = format_mta_ini(&grp);
-    let reparsed = parse_mta_ini("ExtMta", &ini).unwrap();
-    assert_eq!(reparsed.actions, grp.actions);
 }
 
 #[test]
@@ -1079,8 +1046,7 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
     use krate::core::settings::AppSettings;
 
     let legacy_json = r#"{"name":"Legacy","actions":[{"TrimWhitespace":{"target":{"Single":"Title"},"collapse_inner":true}}],"enabled":true}"#;
-    let legacy_grp: ActionGroup = serde_json::from_str(legacy_json).unwrap();
-    assert!(legacy_grp.disabled_steps.is_empty());
+    assert!(serde_json::from_str::<ActionGroup>(legacy_json).is_err());
 
     let grp = ActionGroup {
         name: "Cleanup#TwoSteps".to_string(),
@@ -1091,9 +1057,12 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
                 target: FieldTarget::Single(FieldKey::Title),
                 collapse_inner: true,
             },
-            BatchAction::ChangeCase {
+            BatchAction::ChangeCaseCustom {
                 target: FieldTarget::Single(FieldKey::Title),
                 mode: CaseMode::Upper,
+                word_delimiters: String::new(),
+                preserve_uppercase: false,
+                sentence_first_only: false,
             },
         ],
     };
@@ -1158,6 +1127,130 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
     });
     assert!(hist.can_undo());
 }
+
+#[test]
+fn fail_fast_and_logging_hardening() {
+    use krate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
+    use krate::core::config_backup::import_full_config_zip;
+    use krate::core::date::format_unix_date;
+    use krate::core::deezer::{parse_deezer_release_json, parse_deezer_search_json};
+    use krate::core::filter::matches_filter;
+    use krate::core::fs_ops::move_track_to_dir;
+    use krate::core::io::compute_file_md5;
+    use krate::core::library_db::LibraryDb;
+    use krate::core::logging::redact_secrets;
+    use krate::core::pattern::preview_tag_to_tag;
+    use krate::core::websources::{WebSourceDef, parse_websource_release_json};
+    use krate::core::zip_io::write_zip_stored;
+
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. move_track_to_dir fails fast instead of overwriting existing target
+    let src_dir = dir.path().join("src_dir");
+    let dest_dir = dir.path().join("dest_dir");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&dest_dir).unwrap();
+    let src_file = src_dir.join("song.mp3");
+    let existing_dest = dest_dir.join("song.mp3");
+    fs::write(&src_file, b"source-data").unwrap();
+    fs::write(&existing_dest, b"existing-data").unwrap();
+    let move_err = move_track_to_dir(&src_file, &dest_dir).unwrap_err();
+    assert!(move_err.contains("already exists"));
+    assert_eq!(fs::read(&src_file).unwrap(), b"source-data");
+    assert_eq!(fs::read(&existing_dest).unwrap(), b"existing-data");
+
+    // 2. import_full_config_zip fails fast when krate_settings.json is missing or path is unsafe
+    let no_settings_zip = dir.path().join("no_settings.zip");
+    fs::write(
+        &no_settings_zip,
+        write_zip_stored(&[("notes/readme.txt".to_string(), b"hi".to_vec())]),
+    )
+    .unwrap();
+    let missing_err = import_full_config_zip(&no_settings_zip).unwrap_err();
+    assert!(missing_err.contains("krate_settings.json"));
+
+    let unsafe_zip = dir.path().join("unsafe.zip");
+    fs::write(
+        &unsafe_zip,
+        write_zip_stored(&[("../evil.txt".to_string(), b"x".to_vec())]),
+    )
+    .unwrap();
+    let unsafe_err = import_full_config_zip(&unsafe_zip).unwrap_err();
+    assert!(unsafe_err.contains("Unsafe"));
+
+    // 3. CoverModifyOp::RemoveAt out-of-bounds preserves existing covers instead of clearing them
+    let art = CoverArt::from_bytes_typed(CoverKind::Front, "image/jpeg", vec![1, 2, 3]);
+    let mut covers = vec![art.clone(), art.clone()];
+    assert!(!apply_cover_modify_to_list(&mut covers, &CoverModifyOp::RemoveAt(5)));
+    assert_eq!(covers.len(), 2);
+    assert!(apply_cover_modify_to_list(&mut covers, &CoverModifyOp::RemoveAt(0)));
+    assert_eq!(covers.len(), 1);
+    assert!(apply_cover_modify_to_list(&mut covers, &CoverModifyOp::RemoveAt(0)));
+    assert!(covers.is_empty());
+
+    // 4. Deezer API error payloads fail fast instead of returning empty success
+    let dz_err = parse_deezer_search_json(r#"{"error":{"type":"OAuthException","message":"Quota limit","code":4}}"#).unwrap_err();
+    assert!(dz_err.contains("Quota limit"));
+    let dz_rel_err = parse_deezer_release_json(r#"{"error":{"type":"DataException","message":"no data","code":800}}"#).unwrap_err();
+    assert!(dz_rel_err.contains("no data"));
+
+    // 5. Malformed incomplete filter clause does not silently match everything
+    let tr = make_track(99, "song.mp3", "Title", "Artist", "Album");
+    assert!(!matches_filter(&tr, "artist IS", false));
+
+    // 6. Secret redaction masks AcoustID/Discogs credentials
+    let redacted = redact_secrets(
+        "https://api.acoustid.org/v2/lookup?client=SECRET123&token=TOK456&format=json",
+    );
+    assert!(!redacted.contains("SECRET123"));
+    assert!(!redacted.contains("TOK456"));
+    assert!(redacted.contains("client=***"));
+    assert!(redacted.contains("token=***"));
+
+    // 7. LibraryDb::upsert_batch preserves cover hashes when covers is None
+    let db_path = dir.path().join("batch_cov.db");
+    let mut db = LibraryDb::open(&db_path).unwrap();
+    let flac_p = dir.path().join("cov.flac");
+    write_minimal_flac(&flac_p);
+    let mut cov_tr = make_track(101, "cov.flac", "T", "A", "Alb");
+    cov_tr.path = flac_p.clone();
+    cov_tr.original_cover_count = 1;
+    let art_png = CoverArt::from_bytes("image/png", minimal_1x1_png());
+    db.upsert_batch(&[(&cov_tr, Some(std::slice::from_ref(&art_png)))]).unwrap();
+    cov_tr.current_tags.title = "T2".to_string();
+    db.upsert_batch(&[(&cov_tr, None)]).unwrap();
+    assert_eq!(db.get_covers(&flac_p).unwrap().len(), 1);
+
+    // 8. compute_file_md5 fails fast on missing file or WAV missing data chunk
+    assert!(compute_file_md5(&dir.path().join("missing.flac"), false).is_err());
+    let bad_wav = dir.path().join("bad.wav");
+    fs::write(&bad_wav, b"RIFF\x04\x00\x00\x00WAVE").unwrap();
+    assert!(compute_file_md5(&bad_wav, true).is_err());
+
+    // 9. format_unix_date single-pass does not corrupt words containing 'mm'/'ss'
+    assert_eq!(format_unix_date("Summer %Y", 1_700_000_000), "Summer 2023");
+
+    // 10. AcoustID missing status fails fast; WebSource missing release_object_path fails fast
+    assert!(parse_acoustid_json("{}").is_err());
+    assert!(
+        parse_acoustid_json(r#"{"status":"error","error":{"code":4,"message":"bad key"}}"#)
+            .unwrap_err()
+            .contains("bad key")
+    );
+    let ws = builtin_web_sources().into_iter().next().unwrap();
+    let ws_bad = WebSourceDef {
+        name: "TestWS".to_string(),
+        ..ws
+    };
+    assert!(parse_websource_release_json(&ws_bad, "1", r#"{"other":{}}"#).is_err());
+
+    // 11. Tag-to-Tag invalid _DIRECTORY surfaces error instead of silent fallback
+    let mut t2t_tr = make_track(102, "x.flac", "T", "A", "Alb");
+    t2t_tr.path = dir.path().join("x.flac");
+    let rows = preview_tag_to_tag(&[&t2t_tr], "_DIRECTORY", "   ", &[]);
+    assert!(rows[0].error.is_some());
+}
+
 
 
 

@@ -265,21 +265,28 @@ pub(super) fn render_cover_section(
         }
     }
 
-    if app.dialogs.cover_zoom_open
-        && let Some((arts, cover_idx)) = &single_loaded_art
-        && let Some(art) = arts.get(*cover_idx).cloned()
-    {
-        let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
-        let cache_id = first_id.wrapping_mul(31).wrapping_add(*cover_idx as u64);
-        if let Some(tex_id) = ensure_cover_zoom_texture(app, &ctx, &art, cache_id) {
-            show_cover_lightbox_window(
-                &ctx,
-                "Cover Art Lightbox",
-                tex_id,
-                &art,
-                560.0,
-                &mut app.dialogs.cover_zoom_open,
-            );
+    if app.dialogs.cover_zoom_open {
+        if let Some((arts, cover_idx)) = &single_loaded_art
+            && let Some(art) = arts.get(*cover_idx).cloned()
+        {
+            let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
+            let cache_id = first_id.wrapping_mul(31).wrapping_add(*cover_idx as u64);
+            if let Some(tex_id) = ensure_cover_zoom_texture(app, &ctx, &art, cache_id) {
+                show_cover_lightbox_window(
+                    &ctx,
+                    "Cover Art Lightbox",
+                    tex_id,
+                    &art,
+                    560.0,
+                    &mut app.dialogs.cover_zoom_open,
+                );
+            } else {
+                tracing::warn!(mime = %art.mime_type, bytes = art.data.len(), "Failed to decode cover zoom texture");
+                app.dialogs.cover_zoom_open = false;
+                app.status_message = "Failed to decode cover image preview.".to_string();
+            }
+        } else {
+            app.dialogs.cover_zoom_open = false;
         }
     }
 

@@ -19,8 +19,19 @@ use tag_panel_tab::show_tag_panel_tab;
 use tags_tab::show_tags_tab;
 use tools_backup_tab::show_tools_backup_tab;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OptionsTab {
+    #[default]
+    Tags,
+    Mappings,
+    TagPanel,
+    Genres,
+    ToolsBackup,
+    Library,
+}
+
 pub struct OptionsDialogState {
-    pub tab: usize,
+    pub tab: OptionsTab,
     pub mapping_family: TagFamily,
     pub mapping_source: String,
     pub mapping_target: String,
@@ -40,7 +51,7 @@ pub struct OptionsDialogState {
 impl Default for OptionsDialogState {
     fn default() -> Self {
         Self {
-            tab: 0,
+            tab: OptionsTab::Tags,
             mapping_family: TagFamily::Id3v2,
             mapping_source: String::new(),
             mapping_target: String::new(),
@@ -69,13 +80,13 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         .resizable(true)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut app.dialogs.options.tab, 0, "Tags (MPEG / Encoding)");
-                ui.selectable_value(&mut app.dialogs.options.tab, 1, "Field Mappings");
-                ui.selectable_value(&mut app.dialogs.options.tab, 2, "Tag Panel");
-                ui.selectable_value(&mut app.dialogs.options.tab, 3, "Genres");
-                ui.selectable_value(&mut app.dialogs.options.tab, 4, "Tools / Backup");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Tags, "Tags (MPEG / Encoding)");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Mappings, "Field Mappings");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::TagPanel, "Tag Panel");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Genres, "Genres");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::ToolsBackup, "Tools / Backup");
                 if ui
-                    .selectable_value(&mut app.dialogs.options.tab, 5, "Library")
+                    .selectable_value(&mut app.dialogs.options.tab, OptionsTab::Library, "Library")
                     .clicked()
                 {
                     app.worker.send(WorkerCommand::LibraryRefreshStats {
@@ -86,12 +97,12 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             ui.separator();
 
             match app.dialogs.options.tab {
-                0 => show_tags_tab(app, ui),
-                1 => show_mappings_tab(app, ui),
-                2 => show_tag_panel_tab(app, ui),
-                3 => show_genres_tab(app, ui),
-                4 => show_tools_backup_tab(app, ui),
-                _ => show_library_tab(app, ui),
+                OptionsTab::Tags => show_tags_tab(app, ui),
+                OptionsTab::Mappings => show_mappings_tab(app, ui),
+                OptionsTab::TagPanel => show_tag_panel_tab(app, ui),
+                OptionsTab::Genres => show_genres_tab(app, ui),
+                OptionsTab::ToolsBackup => show_tools_backup_tab(app, ui),
+                OptionsTab::Library => show_library_tab(app, ui),
             }
 
             ui.separator();

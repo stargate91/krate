@@ -166,7 +166,15 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     .set_file_name(format!("cover_{}.{ext}", idx + 1))
                     .save_file()
                 {
-                    let _ = std::fs::write(save_path, art.data.as_ref());
+                    match std::fs::write(&save_path, art.data.as_ref()) {
+                        Ok(()) => {
+                            app.status_message = format!("Saved cover to {}.", save_path.display());
+                        }
+                        Err(e) => {
+                            tracing::warn!(path = %save_path.display(), error = %e, "Failed saving cover image");
+                            app.status_message = format!("Failed saving cover: {e}");
+                        }
+                    }
                 }
             }
 
@@ -182,7 +190,10 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             app.dialogs.covers.list.push(art);
                             app.dialogs.covers.textures.clear();
                         }
-                        Err(e) => app.status_message = e,
+                        Err(e) => {
+                            tracing::warn!(path = %path.display(), error = %e, "Failed loading cover image in Manage Covers dialog");
+                            app.status_message = e;
+                        }
                     }
                 }
                 if ui.button("Paste from Clipboard").clicked() {
@@ -191,7 +202,10 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             app.dialogs.covers.list.push(art);
                             app.dialogs.covers.textures.clear();
                         }
-                        Err(e) => app.status_message = e,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Failed pasting cover image from clipboard");
+                            app.status_message = e;
+                        }
                     }
                 }
             });

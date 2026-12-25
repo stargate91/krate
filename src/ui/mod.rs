@@ -73,6 +73,7 @@ pub struct InlineCellEdit {
 }
 
 type CharReplaceRules = Vec<(String, String)>;
+type RenamePreviewResult = Result<Vec<RenamePreview>, String>;
 type MetadataExportPreviewKey = (
     u64,
     ExportFormat,
@@ -98,14 +99,13 @@ pub struct DialogState {
     pub text_to_tag_content: String,
     pub cover_zoom_open: bool,
     pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
-    pub f2f_preview:
-        PreviewCache<(u64, String, String, CharReplaceRules), Result<Vec<RenamePreview>, String>>,
+    pub f2f_preview: PreviewCache<(u64, String, String, CharReplaceRules), RenamePreviewResult>,
     pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,
     pub text2tag_preview: PreviewCache<(u64, String, String), Result<Vec<TextTagPreview>, String>>,
     pub t2t_preview:
         PreviewCache<(u64, String, String, CharReplaceRules), Vec<TagToTagPreviewRow>>,
     pub numbering_preview: PreviewCache<(u64, NumberingOptions), Vec<NumberingPreviewRow>>,
-    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, bool, String), (String, String)>,
+    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, String), (String, String)>,
     pub metadata_preview: PreviewCache<MetadataExportPreviewKey, (ExportOutput, String)>,
     pub batch_single_preview: PreviewCache<(u64, BatchAction), BatchSinglePreviewVal>,
     pub batch_group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
@@ -172,12 +172,19 @@ pub struct KrateApp {
 
 impl KrateApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut settings: AppSettings = cc
-            .storage
-            .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
-            .unwrap_or_default();
+        let (mut settings, settings_corrupt) = match cc.storage {
+            Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
+                match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
+                    Some(parsed) => (parsed, false),
+                    None => {
+                        tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
+                        (AppSettings::default(), true)
+                    }
+                }
+            }
+            _ => (AppSettings::default(), false),
+        };
         settings.normalize();
-        settings.load_user_mta_actions();
 
         apply_theme(&cc.egui_ctx, settings.theme);
 
@@ -186,7 +193,12 @@ impl KrateApp {
             ctx_clone.request_repaint();
         }));
 
-        let initial_msg = settings.locale.strings().ready_hint.to_string();
+        let initial_msg = if settings_corrupt {
+            "Stored settings were incompatible/corrupt and reset to defaults (see logs)."
+                .to_string()
+        } else {
+            settings.locale.strings().ready_hint.to_string()
+        };
         let dialogs = DialogState {
             numbering: settings.numbering_options.clone(),
             ..Default::default()
@@ -343,10 +355,22 @@ impl eframe::App for KrateApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut ipc_incoming: Vec<(Vec<PathBuf>, bool)> = Vec::new();
+        let mut ipc_disconnected = false;
         if let Some(ref rx) = self.ipc_rx {
-            while let Ok(msg) = rx.try_recv() {
-                ipc_incoming.push(msg);
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => ipc_incoming.push(msg),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        tracing::warn!("Single-instance IPC receiver disconnected");
+                        ipc_disconnected = true;
+                        break;
+                    }
+                }
             }
+        }
+        if ipc_disconnected {
+            self.ipc_rx = None;
         }
         if !ipc_incoming.is_empty() {
             for (paths, append) in ipc_incoming {

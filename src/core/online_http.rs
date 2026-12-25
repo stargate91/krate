@@ -20,14 +20,19 @@ impl RateLimiter {
     }
 
     pub fn wait(&self) {
-        if let Ok(mut guard) = self.last.lock() {
-            if let Some(prev) = *guard {
-                let elapsed = prev.elapsed();
-                if elapsed < self.min_gap {
-                    std::thread::sleep(self.min_gap - elapsed);
+        match self.last.lock() {
+            Ok(mut guard) => {
+                if let Some(prev) = *guard {
+                    let elapsed = prev.elapsed();
+                    if elapsed < self.min_gap {
+                        std::thread::sleep(self.min_gap - elapsed);
+                    }
                 }
+                *guard = Some(Instant::now());
             }
-            *guard = Some(Instant::now());
+            Err(e) => {
+                tracing::error!(error = %e, "RateLimiter mutex poisoned");
+            }
         }
     }
 }
@@ -58,11 +63,14 @@ pub(crate) fn build_agent() -> ureq::Agent {
         .clone()
 }
 
-pub(crate) fn detect_image_mime(bytes: &[u8]) -> &'static str {
+pub(crate) fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
     match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Png) => "image/png",
-        Ok(image::ImageFormat::WebP) => "image/webp",
-        _ => "image/jpeg",
+        Ok(image::ImageFormat::Png) => Some("image/png"),
+        Ok(image::ImageFormat::WebP) => Some("image/webp"),
+        Ok(image::ImageFormat::Jpeg) => Some("image/jpeg"),
+        Ok(image::ImageFormat::Gif) => Some("image/gif"),
+        Ok(image::ImageFormat::Bmp) => Some("image/bmp"),
+        _ => None,
     }
 }
 
@@ -78,15 +86,22 @@ pub(crate) fn fetch_cover_from_url(
         .get(url)
         .header("User-Agent", user_agent)
         .call()
-        .map_err(|e| format!("{fetch_err_prefix}: {e}"))?
+        .map_err(|e| {
+            let safe = crate::core::logging::redact_secrets(&e.to_string());
+            format!("{fetch_err_prefix}: {safe}")
+        })?
         .into_body()
         .read_to_vec()
-        .map_err(|e| format!("{read_err_prefix}: {e}"))?;
-    Ok(CoverArt::from_bytes_typed(
-        kind,
-        detect_image_mime(&bytes),
-        bytes,
-    ))
+        .map_err(|e| {
+            let safe = crate::core::logging::redact_secrets(&e.to_string());
+            format!("{read_err_prefix}: {safe}")
+        })?;
+    let Some(mime) = detect_image_mime(&bytes) else {
+        let safe_url = crate::core::logging::redact_secrets(url);
+        tracing::warn!(url = %safe_url, len = bytes.len(), "Cover download did not return a recognized image format");
+        return Err("Downloaded cover payload is not a valid image.".to_string());
+    };
+    Ok(CoverArt::from_bytes_typed(kind, mime, bytes))
 }
 
 /// Navigates a dot/bracket JSON path (e.g. `"results[0].artistName"`) inside a `serde_json::Value`.
@@ -104,7 +119,13 @@ pub fn json_get_value<'a>(mut cur: &'a Value, path: &str) -> Option<&'a Value> {
             }
             let after = &s[br_start + 1..];
             let br_end = after.find(']')?;
-            let idx: usize = after[..br_end].parse().ok()?;
+            let idx: usize = match after[..br_end].parse() {
+                Ok(n) => n,
+                Err(e) => {
+                    tracing::warn!(path = %path, token = %&after[..br_end], error = %e, "Invalid JSON array index");
+                    return None;
+                }
+            };
             cur = cur.get(idx)?;
             s = &after[br_end + 1..];
         }

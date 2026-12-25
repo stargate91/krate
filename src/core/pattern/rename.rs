@@ -112,14 +112,17 @@ pub fn format_filename_with_rules(
         "{root_prefix}{}",
         sanitized_parts.join(std::path::MAIN_SEPARATOR_STR)
     );
-    let ext = track
-        .path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    if !ext.is_empty() {
-        joined.push('.');
-        joined.push_str(ext);
+    if let Some(ext_os) = track.path.extension() {
+        let ext = ext_os.to_str().ok_or_else(|| {
+            format!(
+                "Track '{}' has a non-UTF-8 file extension.",
+                track.path.display()
+            )
+        })?;
+        if !ext.is_empty() {
+            joined.push('.');
+            joined.push_str(ext);
+        }
     }
 
     Ok(joined)
@@ -293,11 +296,28 @@ pub fn preview_filename_to_filename_with_rules(
                 continue;
             }
             let mut new_name = cleaned_parts.join(std::path::MAIN_SEPARATOR_STR);
-            if let Some(ext) = track.path.extension().and_then(|e| e.to_str())
-                && !ext.is_empty()
-            {
-                new_name.push('.');
-                new_name.push_str(ext);
+            if let Some(ext_os) = track.path.extension() {
+                match ext_os.to_str() {
+                    Some(ext) if !ext.is_empty() => {
+                        new_name.push('.');
+                        new_name.push_str(ext);
+                    }
+                    Some(_) => {}
+                    None => {
+                        resolved.push((
+                            idx,
+                            None,
+                            RenamePreview {
+                                track_id: track.id,
+                                old_name: track.file_name.clone(),
+                                new_name: track.file_name.clone(),
+                                changed: false,
+                                error: Some("Track has a non-UTF-8 file extension.".to_string()),
+                            },
+                        ));
+                        continue;
+                    }
+                }
             }
             let changed = new_name != track.file_name;
             let tp = track.path.parent().map(|p| p.join(&new_name));

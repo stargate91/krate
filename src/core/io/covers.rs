@@ -20,7 +20,21 @@ pub(super) fn pictures_to_cover_arts<'a>(
             let mime = p
                 .mime_type()
                 .map(|m| m.as_str().to_string())
-                .unwrap_or_else(|| "image/jpeg".to_string());
+                .unwrap_or_else(|| match image::guess_format(p.data()) {
+                    Ok(image::ImageFormat::Png) => "image/png".to_string(),
+                    Ok(image::ImageFormat::WebP) => "image/webp".to_string(),
+                    Ok(image::ImageFormat::Gif) => "image/gif".to_string(),
+                    Ok(image::ImageFormat::Bmp) => "image/bmp".to_string(),
+                    Ok(image::ImageFormat::Jpeg) => "image/jpeg".to_string(),
+                    Ok(other) => {
+                        tracing::debug!(format = ?other, "Uncommon embedded cover image format; labeling image/jpeg");
+                        "image/jpeg".to_string()
+                    }
+                    Err(e) => {
+                        tracing::debug!(error = %e, bytes = p.data().len(), "Cover picture missing MIME type and failed format sniff");
+                        "image/jpeg".to_string()
+                    }
+                });
             let desc = p.description().unwrap_or("").to_string();
             CoverArt::from_bytes_full(
                 cover_kind_from_lofty(p.pic_type()),

@@ -105,10 +105,9 @@ fn test_subfolder_filename_to_tag_and_pattern_functions() {
         ]
     );
 
-    let out = format_tag_template(
-        &t.current_tags,
+    let out = eval_template_ctx(
+        TemplateContext::from_tags(&t.current_tags, false),
         "$num(%track%, 3) - $upper($if(%albumartist%,%albumartist%,%artist%)) - $lower(%title%)",
-        false,
     );
     assert_eq!(out, "003 - THE BAND - song");
 }
@@ -170,20 +169,29 @@ fn test_phase1_scripting_functions_and_info_placeholders() {
     );
 
     assert_eq!(
-        format_tag_template(&t.current_tags, "$if($grtr(%year%,1990),modern,classic)", false),
+        eval_template_ctx(
+            TemplateContext::from_tags(&t.current_tags, false),
+            "$if($grtr(%year%,1990),modern,classic)"
+        ),
         "modern"
     );
     assert_eq!(
-        format_tag_template(&t.current_tags, "$caps(hello-world/(remix),-/())", false),
+        eval_template_ctx(
+            TemplateContext::from_tags(&t.current_tags, false),
+            "$caps(hello-world/(remix),-/())"
+        ),
         "Hello-World/(Remix)"
     );
     t.current_tags.set_any("GENRE", "Rock\\\\Electronic\\\\Indie".to_string());
     assert_eq!(
-        format_tag_template(&t.current_tags, "$meta_sep(GENRE, ; ) | $meta(GENRE, 1)", false),
+        eval_template_ctx(
+            TemplateContext::from_tags(&t.current_tags, false),
+            "$meta_sep(GENRE, ; ) | $meta(GENRE, 1)"
+        ),
         "Rock ; Electronic ; Indie | Electronic"
     );
     assert_eq!(
-        format_tag_template(&t.current_tags, "$pad(7, 3)", false),
+        eval_template_ctx(TemplateContext::from_tags(&t.current_tags, false), "$pad(7, 3)"),
         "007"
     );
 }

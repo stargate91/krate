@@ -505,11 +505,6 @@ pub fn eval_template_ctx(ctx: TemplateContext<'_>, template: &str) -> String {
     compiled.eval(ctx, &mut state).0
 }
 
-/// Evaluates a format string using only TagData (backwards-compatible helper).
-pub fn format_tag_template(tags: &TagData, template: &str, pad_track: bool) -> String {
-    eval_template_ctx(TemplateContext::from_tags(tags, pad_track), template)
-}
-
 /// Evaluates a format string with full track properties, path info, and batch counter.
 pub fn format_track_template(
     track: &Track,

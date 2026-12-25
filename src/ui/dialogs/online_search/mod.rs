@@ -1,8 +1,6 @@
 mod provider_options;
 mod track_matcher;
 
-use std::collections::HashMap;
-
 use eframe::egui;
 
 use crate::core::bandcamp::BandcampSearchOptions;
@@ -37,11 +35,9 @@ pub struct OnlineSearchDialogState {
     pub apply_cover: bool,
     pub cover_only_mode: bool,
     pub cover_zoom_open: bool,
-    pub src_search_by_idx: usize,
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
-    pub src_settings: HashMap<String, String>,
     pub last_provider: OnlineProvider,
     pub import_fields: OnlineImportFields,
     pub error: Option<String>,
@@ -68,11 +64,9 @@ impl Default for OnlineSearchDialogState {
             apply_cover: true,
             cover_only_mode: false,
             cover_zoom_open: false,
-            src_search_by_idx: 0,
             discogs_mode: DiscogsSearchMode::ArtistAlbum,
             itunes_opts: ItunesSearchOptions::default(),
             bandcamp_opts: BandcampSearchOptions::default(),
-            src_settings: HashMap::new(),
             last_provider: OnlineProvider::MusicBrainz,
             import_fields: OnlineImportFields::default(),
             error: None,
@@ -121,16 +115,6 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 continue;
                             }
                             let prov = OnlineProvider::WebSource(ws.name.clone());
-                            let lbl = prov.label();
-                            if ui
-                                .selectable_value(&mut app.dialogs.online.provider, prov.clone(), lbl)
-                                .clicked()
-                            {
-                                app.dialogs.online.last_provider = prov;
-                            }
-                        }
-                        for ss in &app.definitions.src_scripts {
-                            let prov = OnlineProvider::SrcScript(ss.name.clone());
                             let lbl = prov.label();
                             if ui
                                 .selectable_value(&mut app.dialogs.online.provider, prov.clone(), lbl)
@@ -216,9 +200,6 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         sample_path,
                         track_durations_secs,
                         web_sources: app.definitions.web_sources.clone(),
-                        src_scripts: app.definitions.src_scripts.clone(),
-                        src_settings: app.dialogs.online.src_settings.clone(),
-                        src_search_by_idx: app.dialogs.online.src_search_by_idx,
                     });
                 }
             });
@@ -288,8 +269,6 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 itunes_opts: app.dialogs.online.itunes_opts.clone(),
                                 bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
                                 web_sources: app.definitions.web_sources.clone(),
-                                src_scripts: app.definitions.src_scripts.clone(),
-                                src_settings: app.dialogs.online.src_settings.clone(),
                             });
                         }
                     });
@@ -344,6 +323,9 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 520.0,
                 &mut app.dialogs.online.cover_zoom_open,
             );
+        } else {
+            app.dialogs.online.cover_zoom_open = false;
+            app.dialogs.online.error = Some("Failed decoding cover image for zoom preview.".to_string());
         }
     }
 

@@ -74,23 +74,6 @@ impl FieldKey {
         }
     }
 
-    pub fn upper_name(self) -> &'static str {
-        match self {
-            FieldKey::Title => "TITLE",
-            FieldKey::Artist => "ARTIST",
-            FieldKey::Album => "ALBUM",
-            FieldKey::AlbumArtist => "ALBUMARTIST",
-            FieldKey::Composer => "COMPOSER",
-            FieldKey::Year => "YEAR",
-            FieldKey::Track => "TRACK",
-            FieldKey::TrackTotal => "TRACKTOTAL",
-            FieldKey::Disc => "DISC",
-            FieldKey::DiscTotal => "DISCTOTAL",
-            FieldKey::Genre => "GENRE",
-            FieldKey::Comment => "COMMENT",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             FieldKey::Title => "Title",
@@ -181,7 +164,10 @@ impl CoverKind {
             .iter()
             .copied()
             .find(|k| k.label().eq_ignore_ascii_case(label.trim()))
-            .unwrap_or(CoverKind::Other)
+            .unwrap_or_else(|| {
+                tracing::warn!(label = %label, "Unknown cover kind label; defaulting to Other");
+                CoverKind::Other
+            })
     }
 }
 
@@ -214,10 +200,19 @@ impl CoverArt {
         description: impl Into<String>,
         bytes: Vec<u8>,
     ) -> Self {
-        let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
-            .with_guessed_format()
-            .ok()
-            .and_then(|r| r.into_dimensions().ok());
+        let dims = match image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format() {
+            Ok(reader) => match reader.into_dimensions() {
+                Ok(d) => Some(d),
+                Err(e) => {
+                    tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover image dimensions");
+                    None
+                }
+            },
+            Err(e) => {
+                tracing::debug!(error = %e, bytes = bytes.len(), "Failed guessing cover image format");
+                None
+            }
+        };
         Self {
             pic_type,
             mime_type: mime_type.into(),
@@ -254,7 +249,13 @@ pub fn cover_content_key(bytes: &[u8]) -> (usize, u64) {
 /// Decodes and resizes cover image bytes to a thumbnail RGBA buffer (safe to call off UI thread).
 pub fn decode_cover_thumbnail(bytes: &[u8], max_dim: u32) -> Option<DecodedThumb> {
     let key = cover_content_key(bytes);
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = match image::load_from_memory(bytes) {
+        Ok(i) => i,
+        Err(e) => {
+            tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover thumbnail");
+            return None;
+        }
+    };
     let rgba = img.thumbnail(max_dim, max_dim).to_rgba8();
     let (width, height) = rgba.dimensions();
     Some(DecodedThumb {
@@ -275,12 +276,6 @@ pub enum CoverEdit {
 }
 
 impl CoverEdit {
-    pub fn unchanged(has_cover: bool) -> Self {
-        Self::Unchanged {
-            cover_count: usize::from(has_cover),
-        }
-    }
-
     pub fn is_dirty(&self) -> bool {
         matches!(self, CoverEdit::Modified(_))
     }
@@ -456,7 +451,6 @@ pub struct AudioProperties {
     pub channels: Option<u8>,
     pub bit_depth: Option<u8>,
     pub is_vbr: Option<bool>,
-    #[serde(default)]
     pub channel_mode: Option<String>,
     pub format_name: String,
 }

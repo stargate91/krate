@@ -7,7 +7,6 @@ use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct NumberingOptions {
     pub enable_track: bool,
     pub start_at: u32,
@@ -119,16 +118,13 @@ pub fn preview_track_numbering(tracks: &[&Track], opts: &NumberingOptions) -> Ve
             }
         }
 
-        let mut track_reset = false;
         if (opts.reset_per_folder && folder_changed)
             || (opts.reset_per_disc && tag_disc_changed)
             || disc_was_reset
             || (opts.reset_track_on_next_disc && disc_advanced)
         {
             cur_track = opts.start_at;
-            track_reset = true;
         }
-        let _ = track_reset;
 
         let t_grp = (
             if opts.reset_per_folder {

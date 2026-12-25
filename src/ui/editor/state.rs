@@ -171,7 +171,9 @@ pub(super) fn apply_field_to_selection(
             }
         }
         let after = app.ws.capture_snapshots(&ids);
-        let _ = app.ws.history.update_coalesced_after(tag, after);
+        if !app.ws.history.update_coalesced_after(tag, after) {
+            tracing::warn!(field = %field_name, "Coalesced history entry missing during field edit");
+        }
     } else {
         let before = app.ws.capture_snapshots(&ids);
         for &id in &ids {

@@ -91,6 +91,10 @@ pub fn parse_cddb_query_response(body: &str) -> Vec<MbReleaseSummary> {
 }
 
 pub fn parse_cddb_read_response(id_key: &str, body: &str) -> Result<MbReleaseDetail, String> {
+    let first_line = body.lines().next().map(str::trim).unwrap_or("");
+    if first_line.starts_with('4') || first_line.starts_with('5') {
+        return Err(format!("GnuDB server error: {first_line}"));
+    }
     let mut dtitle = String::new();
     let mut dyear = String::new();
     let mut dgenre = String::new();
@@ -107,8 +111,13 @@ pub fn parse_cddb_read_response(id_key: &str, body: &str) -> Result<MbReleaseDet
                 "DYEAR" => dyear.push_str(v),
                 "DGENRE" => dgenre.push_str(v),
                 _ if k.starts_with("TTITLE") => {
-                    if let Ok(idx) = k["TTITLE".len()..].parse::<u32>() {
-                        track_titles.entry(idx).or_default().push_str(v);
+                    match k["TTITLE".len()..].parse::<u32>() {
+                        Ok(idx) => {
+                            track_titles.entry(idx).or_default().push_str(v);
+                        }
+                        Err(e) => {
+                            tracing::warn!(key = %k, error = %e, "Invalid GnuDB TTITLE index");
+                        }
                     }
                 }
                 _ => {}
@@ -196,6 +205,17 @@ pub fn search_gnudb(track_durations_secs: &[u64]) -> Result<Vec<MbReleaseSummary
         .into_body()
         .read_to_string()
         .map_err(|e| format!("GnuDB response error: {e}"))?;
+    let header = body.lines().next().map(str::trim).unwrap_or("");
+    if header.starts_with('4') || header.starts_with('5') {
+        return Err(format!("GnuDB server error: {header}"));
+    }
+    if !(header.starts_with("200")
+        || header.starts_with("202")
+        || header.starts_with("210")
+        || header.starts_with("211"))
+    {
+        return Err(format!("Unexpected GnuDB response: {header}"));
+    }
     Ok(parse_cddb_query_response(&body))
 }
 

@@ -47,10 +47,13 @@ impl CoverThumbCache {
         }
 
         let thumb = if let Some(pos) = self.predecoded.iter().position(|t| t.key == key) {
-            self.predecoded.remove(pos)
+            self.predecoded.remove(pos)?
+        } else if let Some(t) = decode_cover_thumbnail(bytes, 360) {
+            t
         } else {
-            decode_cover_thumbnail(bytes, 360)
-        }?;
+            tracing::warn!(len = bytes.len(), "Failed decoding cover thumbnail for cache");
+            return None;
+        };
 
         let size = [thumb.width as usize, thumb.height as usize];
         let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &thumb.rgba);
@@ -74,7 +77,13 @@ pub fn load_cover_texture_from_bytes(
     bytes: &[u8],
     max_thumb_dim: Option<u32>,
 ) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = match image::load_from_memory(bytes) {
+        Ok(i) => i,
+        Err(e) => {
+            tracing::warn!(len = bytes.len(), error = %e, "Failed decoding cover bytes for texture preview");
+            return None;
+        }
+    };
     let rgba = match max_thumb_dim {
         Some(dim) => img.thumbnail(dim, dim).to_rgba8(),
         None => img.to_rgba8(),

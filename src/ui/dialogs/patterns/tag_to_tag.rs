@@ -35,7 +35,7 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                                 "_DIRECTORY",
                             );
                             for fk in FieldKey::ALL {
-                                let name = fk.upper_name();
+                                let name = fk.canonical_name();
                                 ui.selectable_value(
                                     &mut app.settings.t2t_target_field,
                                     name.to_string(),
@@ -150,15 +150,24 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                 &app.settings.filename_char_replacements,
             );
             dispatch_rename_jobs(app, previews, None, false);
+            app.dialogs.active = ActiveDialog::None;
         } else {
             let action = crate::core::actions::BatchAction::FormatAnyField {
                 field_name: target_field,
                 template: pattern,
                 pad_track: true,
             };
-            let _ = app.execute_single_batch_action(&action, s.hist_t2t);
+            match app.execute_single_batch_action(&action, s.hist_t2t) {
+                Ok(count) => {
+                    app.status_message = format!("Tag to Tag: {count} field(s) updated.");
+                    app.dialogs.active = ActiveDialog::None;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Tag-to-Tag batch action failed");
+                    app.status_message = format!("Tag-to-Tag failed: {e}");
+                }
+            }
         }
-        app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;
     }

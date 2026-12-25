@@ -62,7 +62,17 @@ pub fn parse_websource_release_json(
 ) -> Result<(MbReleaseDetail, Option<String>), String> {
     let root: Value =
         serde_json::from_str(body).map_err(|e| format!("{} JSON parse error: {e}", def.name))?;
-    let rel_obj = json_get_value(&root, &def.release_mappings.release_object_path).unwrap_or(&root);
+    let rel_path = def.release_mappings.release_object_path.trim();
+    let rel_obj = if rel_path.is_empty() {
+        &root
+    } else {
+        json_get_value(&root, rel_path).ok_or_else(|| {
+            format!(
+                "{} release JSON missing expected object path '{rel_path}'.",
+                def.name
+            )
+        })?
+    };
     let m = &def.release_mappings;
 
     let id = {
@@ -84,8 +94,13 @@ pub fn parse_websource_release_json(
 
     let arr = json_get_value(&root, &m.tracks_array_path)
         .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            format!(
+                "{} release JSON missing tracks array at '{}'.",
+                def.name, m.tracks_array_path
+            )
+        })?
+        .clone();
 
     let mut filtered_items = Vec::new();
     for item in arr {

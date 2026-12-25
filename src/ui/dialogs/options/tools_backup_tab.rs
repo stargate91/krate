@@ -1,7 +1,9 @@
 use eframe::egui;
 
 use crate::core::i18n::Locale;
-use crate::core::platform::{detect_portable_dir, register_windows_explorer_menu};
+use crate::core::platform::{
+    default_logs_dir, detect_portable_dir, register_windows_explorer_menu,
+};
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
@@ -99,13 +101,19 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         if ui.button("Register Context Menu").clicked() {
             match register_windows_explorer_menu(true) {
                 Ok(()) => app.status_message = "Explorer context menu registered.".to_string(),
-                Err(e) => app.status_message = e,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed registering Explorer context menu");
+                    app.status_message = e;
+                }
             }
         }
         if ui.button("Unregister").clicked() {
             match register_windows_explorer_menu(false) {
                 Ok(()) => app.status_message = "Explorer context menu removed.".to_string(),
-                Err(e) => app.status_message = e,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed unregistering Explorer context menu");
+                    app.status_message = e;
+                }
             }
         }
     });
@@ -123,6 +131,16 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
         if ui.button("Import Full Config (.zip)...").clicked() {
             app.import_full_config_zip_dialog();
+        }
+        if ui.button("Open Logs Folder").clicked() {
+            let log_dir = default_logs_dir();
+            if let Err(e) = std::fs::create_dir_all(&log_dir) {
+                tracing::warn!(path = %log_dir.display(), error = %e, "Failed to create log dir");
+                app.status_message = format!("Failed to open logs folder: {e}");
+            } else if let Err(e) = open::that(&log_dir) {
+                tracing::warn!(path = %log_dir.display(), error = %e, "Failed to open log dir");
+                app.status_message = format!("Failed to open logs folder: {e}");
+            }
         }
     });
 }

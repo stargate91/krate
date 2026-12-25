@@ -220,7 +220,7 @@ pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> 
                 ),
                 None => (String::new(), String::new()),
             };
-            let track_mbid = tr.id.unwrap_or_else(|| recording_id.clone());
+            let track_mbid = tr.id.unwrap_or_default();
             tracks.push(MbTrackEntry {
                 disc,
                 position: tr.position.unwrap_or((t_idx + 1) as u32),

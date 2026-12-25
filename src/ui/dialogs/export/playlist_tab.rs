@@ -36,12 +36,6 @@ pub(super) fn show_playlist_tab(
         &mut app.dialogs.export.playlist_opts.relative_paths,
         s.lbl_relative_paths,
     );
-    if app.dialogs.export.playlist_opts.format == PlaylistFormat::M3u {
-        ui.checkbox(
-            &mut app.dialogs.export.playlist_opts.ansi_encoding_for_m3u,
-            "Write M3U using Windows-1252 / ANSI encoding",
-        );
-    }
     ui.horizontal(|ui| {
         ui.label(s.lbl_title_template);
         ui.add(
@@ -55,7 +49,6 @@ pub(super) fn show_playlist_tab(
         app.ui_rev,
         app.dialogs.export.playlist_opts.format,
         app.dialogs.export.playlist_opts.relative_paths,
-        app.dialogs.export.playlist_opts.ansi_encoding_for_m3u,
         app.dialogs.export.playlist_opts.title_template.clone(),
     );
     let preview_head = {
@@ -144,6 +137,7 @@ fn save_playlist_to_disk(app: &mut KrateApp) {
                 app.status_message = format!("Saved playlist: {}", save_path.display());
             }
             Err(e) => {
+                tracing::warn!(path = %save_path.display(), error = %e, "Failed saving playlist");
                 app.status_message = format!("Failed to save playlist: {e}");
             }
         }

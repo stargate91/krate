@@ -23,7 +23,6 @@ impl Id3v2Encoding {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct TagFamilyFlags {
     pub id3v1: bool,
     pub id3v2: bool,
@@ -50,18 +49,12 @@ impl TagFamilyFlags {
     }
 }
 
-fn default_id3v2_lang() -> String {
-    "eng".to_string()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct TagConfig {
     pub read: TagFamilyFlags,
     pub write: TagFamilyFlags,
     pub remove: TagFamilyFlags,
     pub id3v2_encoding: Id3v2Encoding,
-    #[serde(default = "default_id3v2_lang")]
     pub default_id3v2_lang: String,
 }
 
@@ -78,6 +71,7 @@ impl TagConfig {
         if bytes.len() == 3 {
             [bytes[0], bytes[1], bytes[2]]
         } else {
+            tracing::warn!(raw = %self.default_id3v2_lang, "Invalid default_id3v2_lang; falling back to 'eng'");
             *b"eng"
         }
     }
@@ -102,7 +96,7 @@ impl Default for TagConfig {
                 ape: false,
             },
             id3v2_encoding: Id3v2Encoding::V24Utf8,
-            default_id3v2_lang: default_id3v2_lang(),
+            default_id3v2_lang: "eng".to_string(),
         }
     }
 }

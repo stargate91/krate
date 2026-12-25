@@ -9,7 +9,22 @@ use crate::worker::WorkerEvent;
 impl KrateApp {
     pub(super) fn process_worker_events(&mut self, ctx: &egui::Context) {
         let s = self.strings();
-        while let Some(ev) = self.worker.try_recv() {
+        loop {
+            let ev = match self.worker.poll_event() {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(e) => {
+                    tracing::error!(error = ?e, "Background worker channel disconnected");
+                    self.worker_status.scanning = false;
+                    self.worker_status.saving = false;
+                    self.worker_status.renaming = false;
+                    self.dialogs.online.loading = false;
+                    self.pending_cover_history = None;
+                    self.status_message =
+                        "Background worker stopped unexpectedly (see logs).".to_string();
+                    break;
+                }
+            };
             match ev {
                 WorkerEvent::ScanStarted { total_files, append } => {
                     if !append {
@@ -169,7 +184,16 @@ impl KrateApp {
                     if let Some(thumb) = first_thumb {
                         self.cover_thumb_cache.push_predecoded(thumb);
                     }
-                    self.cover_cache.finish_load(track_id, covers.ok());
+                    match covers {
+                        Ok(list) => {
+                            self.cover_cache.finish_load(track_id, Some(list));
+                        }
+                        Err(e) => {
+                            tracing::warn!(track_id, error = %e, "Failed loading embedded cover art");
+                            self.cover_cache.finish_load(track_id, None);
+                            self.status_message = format!("Cover load error: {e}");
+                        }
+                    }
                     if self.ws.selected_ids.contains(&track_id) {
                         self.cover_zoom_texture = None;
                         self.cached_cover_summary = None;
@@ -268,9 +292,22 @@ impl KrateApp {
                     match *detail {
                         Ok(d) => {
                             self.dialogs.online.selected_detail = Some(d);
-                            self.dialogs.online.covers =
-                                covers.and_then(|c| c.ok()).unwrap_or_default();
-                            self.dialogs.online.error = None;
+                            match covers {
+                                Some(Ok(list)) => {
+                                    self.dialogs.online.covers = list;
+                                    self.dialogs.online.error = None;
+                                }
+                                Some(Err(e)) => {
+                                    tracing::warn!(error = %e, "Online release details loaded but cover fetch failed");
+                                    self.dialogs.online.covers = Vec::new();
+                                    self.dialogs.online.error =
+                                        Some(format!("Release loaded, but cover fetch failed: {e}"));
+                                }
+                                None => {
+                                    self.dialogs.online.covers = Vec::new();
+                                    self.dialogs.online.error = None;
+                                }
+                            }
                         }
                         Err(e) => {
                             self.dialogs.online.error = Some(e);

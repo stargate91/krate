@@ -309,10 +309,16 @@ fn extract_path_segments_for_pattern(
     fallback_name: &str,
     dir_depth: usize,
 ) -> Option<String> {
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(fallback_name);
+    let stem = match path.file_stem() {
+        Some(os) => match os.to_str() {
+            Some(s) => s,
+            None => {
+                tracing::warn!(path = %path.display(), "Non-UTF-8 file stem in pattern extraction");
+                return None;
+            }
+        },
+        None => fallback_name,
+    };
 
     if dir_depth == 0 {
         return Some(stem.to_string());
@@ -322,7 +328,13 @@ fn extract_path_segments_for_pattern(
     let mut cur = path.parent();
     for _ in 0..dir_depth {
         let dir = cur?;
-        let name = dir.file_name().and_then(|s| s.to_str())?;
+        let name = match dir.file_name().and_then(|s| s.to_str()) {
+            Some(n) => n,
+            None => {
+                tracing::warn!(dir = %dir.display(), "Missing or non-UTF-8 parent directory segment in pattern extraction");
+                return None;
+            }
+        };
         segments.push(name);
         cur = dir.parent();
     }

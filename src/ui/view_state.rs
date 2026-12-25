@@ -86,20 +86,22 @@ impl KrateApp {
     }
 
     pub fn start_inline_edit(&mut self, track_id: u64, field_name: &str) {
-        if let Some(tr) = self.ws.track_by_id(track_id) {
-            let norm = field_name.trim().to_ascii_uppercase();
-            let buffer = if norm == "_FILENAME" {
-                tr.file_name.clone()
-            } else {
-                tr.current_tags.get_any(&norm)
-            };
-            self.inline_edit = Some(InlineCellEdit {
-                track_id,
-                buffer,
-                field_name: norm,
-                just_started: true,
-            });
-        }
+        let Some(tr) = self.ws.track_by_id(track_id) else {
+            tracing::warn!(track_id, field = %field_name, "Inline edit target track not found");
+            return;
+        };
+        let norm = field_name.trim().to_ascii_uppercase();
+        let buffer = if norm == "_FILENAME" {
+            tr.file_name.clone()
+        } else {
+            tr.current_tags.get_any(&norm)
+        };
+        self.inline_edit = Some(InlineCellEdit {
+            track_id,
+            buffer,
+            field_name: norm,
+            just_started: true,
+        });
     }
 
     pub fn commit_inline_edit(&mut self) {
@@ -108,32 +110,37 @@ impl KrateApp {
         };
         let s = self.strings();
         if edit.field_name == "_FILENAME" {
-            if let Some(tr) = self.ws.track_by_id(edit.track_id) {
-                let mut new_name = edit.buffer.trim().to_string();
-                if new_name.is_empty() {
-                    return;
-                }
-                if Path::new(&new_name).extension().is_none()
-                    && let Some(orig_ext) = tr.path.extension().and_then(|e| e.to_str())
-                {
-                    new_name.push('.');
-                    new_name.push_str(orig_ext);
-                }
-                if new_name != tr.file_name {
-                    self.worker_status.renaming = true;
-                    self.worker.send(WorkerCommand::RenameTracks {
-                        jobs: vec![(edit.track_id, tr.path.clone(), new_name)],
-                        prune_empty_dirs: false,
-                        move_companion_files: false,
-                    });
-                }
+            let Some(tr) = self.ws.track_by_id(edit.track_id) else {
+                tracing::warn!(track_id = edit.track_id, "Inline rename target track not found");
+                return;
+            };
+            let mut new_name = edit.buffer.trim().to_string();
+            if new_name.is_empty() {
+                self.status_message = "Filename cannot be empty.".to_string();
+                return;
+            }
+            if Path::new(&new_name).extension().is_none()
+                && let Some(orig_ext) = tr.path.extension().and_then(|e| e.to_str())
+            {
+                new_name.push('.');
+                new_name.push_str(orig_ext);
+            }
+            if new_name != tr.file_name {
+                self.worker_status.renaming = true;
+                self.worker.send(WorkerCommand::RenameTracks {
+                    jobs: vec![(edit.track_id, tr.path.clone(), new_name)],
+                    prune_empty_dirs: false,
+                    move_companion_files: false,
+                });
             }
             return;
         }
         let before = self.ws.capture_snapshots(&[edit.track_id]);
-        if let Some(tr) = self.ws.track_by_id_mut(edit.track_id) {
-            tr.current_tags.set_any(&edit.field_name, edit.buffer);
-        }
+        let Some(tr) = self.ws.track_by_id_mut(edit.track_id) else {
+            tracing::warn!(track_id = edit.track_id, field = %edit.field_name, "Inline edit commit target track not found");
+            return;
+        };
+        tr.current_tags.set_any(&edit.field_name, edit.buffer);
         let label = FieldKey::from_name(&edit.field_name)
             .map(|k| s.field_label(k).to_string())
             .unwrap_or_else(|| edit.field_name.clone());

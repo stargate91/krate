@@ -20,6 +20,7 @@ impl KrateApp {
             return;
         }
         let mut launched = 0usize;
+        let mut last_err: Option<String> = None;
         for (i, tr) in targets.iter().enumerate() {
             let expanded = crate::core::pattern::format_track_template(
                 tr,
@@ -35,12 +36,18 @@ impl KrateApp {
             } else {
                 cmd.args(&args);
             }
-            if cmd.spawn().is_ok() {
-                launched += 1;
+            match cmd.spawn() {
+                Ok(_) => launched += 1,
+                Err(e) => {
+                    tracing::warn!(tool = %tool.executable, track = %tr.path.display(), error = %e, "Failed launching external tool");
+                    last_err = Some(e.to_string());
+                }
             }
         }
         self.status_message = if launched > 0 {
             format!("Launched '{}' for {launched} track(s).", tool.name)
+        } else if let Some(err) = last_err {
+            format!("Failed to launch '{}': {err}", tool.executable)
         } else {
             format!("Failed to launch '{}'.", tool.executable)
         };
@@ -72,6 +79,7 @@ impl KrateApp {
                     self.status_message = format!("{} {label}", s.previewing_prefix);
                 }
                 Err(err) => {
+                    tracing::warn!(path = %track.path.display(), error = %err, "Internal audio playback failed");
                     self.status_message = err;
                 }
             }
@@ -89,6 +97,7 @@ impl KrateApp {
 
         if let Some(track) = target {
             if let Err(e) = open::that(&track.path) {
+                tracing::warn!(path = %track.path.display(), error = %e, "Failed to open track in external player");
                 self.status_message = format!("{} {e}", s.open_player_err_prefix);
             } else {
                 self.status_message = format!("{} {}", s.opened_player_prefix, track.file_name);

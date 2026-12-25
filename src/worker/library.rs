@@ -24,10 +24,13 @@ impl WorkerLibraryState {
     }
 
     fn update_shared(&self) {
-        if let Some(ref shared) = self.shared_db_path
-            && let Ok(mut guard) = shared.lock()
-        {
-            *guard = self.active_db.clone();
+        if let Some(ref shared) = self.shared_db_path {
+            match shared.lock() {
+                Ok(mut guard) => *guard = self.active_db.clone(),
+                Err(e) => {
+                    tracing::error!(error = %e, "shared_db_path mutex poisoned in worker");
+                }
+            }
         }
     }
 
@@ -60,7 +63,13 @@ impl WorkerLibraryState {
 
     pub fn active_db_mut(&mut self) -> Option<&mut LibraryDb> {
         let path = self.active_db.clone()?;
-        self.open_or_reuse(&path).ok()
+        match self.open_or_reuse(&path) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                tracing::warn!(db_path = %path.display(), error = %e, "Failed to access active library DB");
+                None
+            }
+        }
     }
 
     pub fn sync_rename_jobs(&mut self, jobs: &[(u64, PathBuf, String)]) {
@@ -71,12 +80,17 @@ impl WorkerLibraryState {
                     let p = Path::new(new_name);
                     if p.is_absolute() {
                         Some((old_p.clone(), p.to_path_buf()))
+                    } else if let Some(parent) = old_p.parent() {
+                        Some((old_p.clone(), parent.join(new_name)))
                     } else {
-                        old_p.parent().map(|parent| (old_p.clone(), parent.join(new_name)))
+                        tracing::warn!(old = %old_p.display(), new_name = %new_name, "Skipping library DB rename sync for path without parent");
+                        None
                     }
                 })
                 .collect();
-            db.rename_paths_batch(&moves);
+            if let Err(e) = db.rename_paths_batch(&moves) {
+                tracing::warn!(count = moves.len(), error = %e, "Failed syncing renamed paths to library DB");
+            }
         }
     }
 
@@ -86,14 +100,18 @@ impl WorkerLibraryState {
                 .iter()
                 .map(|(_, old_p, new_p)| (old_p.clone(), new_p.clone()))
                 .collect();
-            db.rename_paths_batch(&moves);
+            if let Err(e) = db.rename_paths_batch(&moves) {
+                tracing::warn!(count = moves.len(), error = %e, "Failed syncing exact moves to library DB");
+            }
         }
     }
 
     pub fn sync_removals(&mut self, jobs: &[(u64, PathBuf)]) {
         if let Some(db) = self.active_db_mut() {
             let paths: Vec<PathBuf> = jobs.iter().map(|(_, p)| p.clone()).collect();
-            db.remove_paths_batch(&paths);
+            if let Err(e) = db.remove_paths_batch(&paths) {
+                tracing::warn!(count = paths.len(), error = %e, "Failed syncing track removals to library DB");
+            }
         }
     }
 
@@ -121,15 +139,21 @@ impl WorkerLibraryState {
                         )),
                     });
                 }
-                Err(e) => emit(WorkerEvent::LibraryStatsUpdated {
+                Err(e) => {
+                    tracing::warn!(db_path = %db_path.display(), error = %e, "Library DB cleanup failed");
+                    emit(WorkerEvent::LibraryStatsUpdated {
+                        stats: LibraryStats::default(),
+                        message: Some(e),
+                    });
+                }
+            },
+            Err(e) => {
+                tracing::warn!(db_path = %db_path.display(), error = %e, "Failed opening library DB for cleanup");
+                emit(WorkerEvent::LibraryStatsUpdated {
                     stats: LibraryStats::default(),
                     message: Some(e),
-                }),
-            },
-            Err(e) => emit(WorkerEvent::LibraryStatsUpdated {
-                stats: LibraryStats::default(),
-                message: Some(e),
-            }),
+                });
+            }
         }
     }
 
@@ -145,26 +169,39 @@ impl WorkerLibraryState {
                         message: Some("Library database cleared.".to_string()),
                     });
                 }
-                Err(e) => emit(WorkerEvent::LibraryStatsUpdated {
+                Err(e) => {
+                    tracing::warn!(db_path = %db_path.display(), error = %e, "Library DB clear failed");
+                    emit(WorkerEvent::LibraryStatsUpdated {
+                        stats: LibraryStats::default(),
+                        message: Some(e),
+                    });
+                }
+            },
+            Err(e) => {
+                tracing::warn!(db_path = %db_path.display(), error = %e, "Failed opening library DB for clear");
+                emit(WorkerEvent::LibraryStatsUpdated {
                     stats: LibraryStats::default(),
                     message: Some(e),
-                }),
-            },
-            Err(e) => emit(WorkerEvent::LibraryStatsUpdated {
-                stats: LibraryStats::default(),
-                message: Some(e),
-            }),
+                });
+            }
         }
     }
 
     pub fn refresh_stats(&mut self, db_path: PathBuf, emit: &impl Fn(WorkerEvent)) {
         self.active_db = Some(db_path.clone());
         self.update_shared();
-        if let Ok(db) = self.open_or_reuse(&db_path) {
-            emit(WorkerEvent::LibraryStatsUpdated {
+        match self.open_or_reuse(&db_path) {
+            Ok(db) => emit(WorkerEvent::LibraryStatsUpdated {
                 stats: db.stats(&db_path),
                 message: None,
-            });
+            }),
+            Err(e) => {
+                tracing::warn!(db_path = %db_path.display(), error = %e, "Failed to refresh library stats");
+                emit(WorkerEvent::LibraryStatsUpdated {
+                    stats: LibraryStats::default(),
+                    message: Some(e),
+                });
+            }
         }
     }
 }

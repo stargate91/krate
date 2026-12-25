@@ -12,10 +12,11 @@ pub struct CoverBatchResult {
     pub summary: String,
 }
 
-pub(super) fn load_effective_covers(track: &Track) -> Vec<CoverArt> {
+pub(super) fn load_effective_covers_res(track: &Track) -> Result<Vec<CoverArt>, String> {
     match &track.cover_edit {
-        CoverEdit::Modified(list) => list.clone(),
-        CoverEdit::Unchanged { .. } => read_covers_from_disk(&track.path).unwrap_or_default(),
+        CoverEdit::Modified(list) => Ok(list.clone()),
+        CoverEdit::Unchanged { cover_count: 0 } => Ok(Vec::new()),
+        CoverEdit::Unchanged { .. } => read_covers_from_disk(&track.path),
     }
 }
 
@@ -39,11 +40,13 @@ pub fn run_cover_batch(
             let mut img_cache: HashMap<PathBuf, CoverArt> = HashMap::new();
             for (idx, tr) in tracks.iter().enumerate() {
                 let Some(dir) = tr.path.parent() else {
+                    tracing::warn!(path = %tr.path.display(), "Track has no parent directory for cover import");
                     failed += 1;
                     continue;
                 };
                 let evaluated = format_track_template(tr, idx + 1, total, &pattern, true);
                 let Some(img_path) = resolve_cover_import_path(dir, &evaluated) else {
+                    tracing::warn!(track = %tr.path.display(), pattern = %evaluated, "Could not resolve cover import path");
                     failed += 1;
                     continue;
                 };
@@ -59,7 +62,14 @@ pub fn run_cover_batch(
                         let mut existing = if delete_existing {
                             Vec::new()
                         } else {
-                            load_effective_covers(tr)
+                            match load_effective_covers_res(tr) {
+                                Ok(list) => list,
+                                Err(e) => {
+                                    tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading existing covers before import");
+                                    failed += 1;
+                                    continue;
+                                }
+                            }
                         };
                         existing.retain(|c| c.pic_type != pic_type);
                         existing.push(art);
@@ -67,7 +77,10 @@ pub fn run_cover_batch(
                         processed += 1;
                         on_track_updated(tr.id, existing);
                     }
-                    Err(_) => failed += 1,
+                    Err(e) => {
+                        tracing::warn!(path = %img_path.display(), error = %e, "Failed loading cover image for import");
+                        failed += 1;
+                    }
                 }
             }
             CoverBatchResult {
@@ -98,11 +111,14 @@ pub fn run_cover_batch(
             filter_kind,
         } => {
             use rayon::prelude::*;
-            type AdjustCoverResult = (u64, Option<Result<Vec<CoverArt>, ()>>);
+            type AdjustCoverResult = (u64, Option<Result<Vec<CoverArt>, String>>);
             let results: Vec<AdjustCoverResult> = tracks
                 .par_iter()
                 .map(|tr| {
-                    let covers = load_effective_covers(tr);
+                    let covers = match load_effective_covers_res(tr) {
+                        Ok(list) => list,
+                        Err(e) => return (tr.id, Some(Err(e))),
+                    };
                     if covers.is_empty() {
                         return (tr.id, None);
                     }
@@ -120,7 +136,7 @@ pub fn run_cover_batch(
                             max_size_kb,
                         ) {
                             Ok(next) => adjusted.push(next),
-                            Err(_) => return (tr.id, Some(Err(()))),
+                            Err(e) => return (tr.id, Some(Err(e))),
                         }
                     }
                     (tr.id, Some(Ok(adjusted)))
@@ -134,7 +150,8 @@ pub fn run_cover_batch(
                         processed += 1;
                         on_track_updated(id, adjusted);
                     }
-                    Some(Err(())) => {
+                    Some(Err(e)) => {
+                        tracing::warn!(track_id = id, error = %e, "Cover adjustment failed");
                         failed += 1;
                     }
                 }
@@ -154,7 +171,14 @@ pub fn run_cover_batch(
             filter_kind,
         } => {
             for (idx, tr) in tracks.iter().enumerate() {
-                let mut covers = load_effective_covers(tr);
+                let mut covers = match load_effective_covers_res(tr) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading covers for SetCoverProperties");
+                        failed += 1;
+                        continue;
+                    }
+                };
                 if covers.is_empty() {
                     continue;
                 }
@@ -207,18 +231,20 @@ pub fn apply_cover_modify_to_list(covers: &mut Vec<CoverArt>, op: &CoverModifyOp
             true
         }
         CoverModifyOp::RemoveAt(idx) => {
-            if covers.len() > 1 && *idx < covers.len() {
+            if *idx < covers.len() {
                 covers.remove(*idx);
+                true
             } else {
-                covers.clear();
+                tracing::warn!(idx = *idx, len = covers.len(), "Cover RemoveAt index out of bounds; skipping");
+                false
             }
-            true
         }
         CoverModifyOp::SetKind { cover_idx, kind } => {
             if let Some(art) = covers.get_mut(*cover_idx) {
                 art.pic_type = *kind;
                 true
             } else {
+                tracing::warn!(cover_idx = *cover_idx, len = covers.len(), "Cover SetKind index out of bounds; skipping");
                 false
             }
         }
@@ -238,7 +264,8 @@ pub fn run_cover_modify(
             CoverEdit::Unchanged { cover_count: 0 } => Vec::new(),
             CoverEdit::Unchanged { .. } => match read_covers_from_disk(&tr.path) {
                 Ok(list) => list,
-                Err(_) => {
+                Err(e) => {
+                    tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading covers for modification");
                     failed += 1;
                     continue;
                 }

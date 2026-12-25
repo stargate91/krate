@@ -14,24 +14,26 @@ pub fn load_cover_from_image_file(path: &Path) -> Result<CoverArt, String> {
 
 pub fn load_cover_from_image_file_typed(path: &Path, pic_type: CoverKind) -> Result<CoverArt, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read image: {e}"))?;
-    let mime = match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("bmp") => "image/bmp",
-        Some("webp") => "image/webp",
-        _ => "image/jpeg",
-    };
-
-    let (w, h) = image::ImageReader::new(Cursor::new(&bytes))
+    let reader = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
-        .map_err(|e| format!("Invalid or unsupported image file: {e}"))?
+        .map_err(|e| format!("Invalid or unsupported image file: {e}"))?;
+    let guessed_fmt = reader.format();
+    let (w, h) = reader
         .into_dimensions()
         .map_err(|e| format!("Invalid or unsupported image file: {e}"))?;
+    let mime = match guessed_fmt {
+        Some(ImageFormat::Png) => "image/png",
+        Some(ImageFormat::Gif) => "image/gif",
+        Some(ImageFormat::Bmp) => "image/bmp",
+        Some(ImageFormat::WebP) => "image/webp",
+        Some(ImageFormat::Jpeg) => "image/jpeg",
+        Some(other) => {
+            return Err(format!("Unsupported cover image format: {other:?}"));
+        }
+        None => {
+            return Err("Could not detect cover image format.".to_string());
+        }
+    };
 
     Ok(CoverArt {
         pic_type,
@@ -113,17 +115,20 @@ pub fn adjust_cover_image_fmt(
                     .map_err(|e| format!("JPEG encode failed: {e}"))?;
                 "image/jpeg".to_string()
             } else {
-                let fmt = match art.mime_type.as_str() {
-                    "image/png" => ImageFormat::Png,
-                    "image/webp" => ImageFormat::WebP,
-                    "image/gif" => ImageFormat::Gif,
-                    "image/bmp" => ImageFormat::Bmp,
-                    _ => ImageFormat::Png,
+                let (fmt, out_mime) = match art.mime_type.as_str() {
+                    "image/png" => (ImageFormat::Png, "image/png".to_string()),
+                    "image/webp" => (ImageFormat::WebP, "image/webp".to_string()),
+                    "image/gif" => (ImageFormat::Gif, "image/gif".to_string()),
+                    "image/bmp" => (ImageFormat::Bmp, "image/bmp".to_string()),
+                    other => {
+                        tracing::warn!(mime = %other, "Unknown cover MIME type in KeepOriginal; re-encoding as image/png");
+                        (ImageFormat::Png, "image/png".to_string())
+                    }
                 };
                 let mut cursor = Cursor::new(&mut buf);
                 img.write_to(&mut cursor, fmt)
                     .map_err(|e| format!("Image encode failed: {e}"))?;
-                art.mime_type.clone()
+                out_mime
             }
         }
     };
@@ -196,18 +201,21 @@ pub fn adjust_cover_image_with_budget(
                         .map_err(|e| format!("JPEG encode failed: {e}"))?;
                     "image/jpeg".to_string()
                 } else {
-                    let img_fmt = match art.mime_type.as_str() {
-                        "image/png" => ImageFormat::Png,
-                        "image/webp" => ImageFormat::WebP,
-                        "image/gif" => ImageFormat::Gif,
-                        "image/bmp" => ImageFormat::Bmp,
-                        _ => ImageFormat::Png,
+                    let (img_fmt, out_mime) = match art.mime_type.as_str() {
+                        "image/png" => (ImageFormat::Png, "image/png".to_string()),
+                        "image/webp" => (ImageFormat::WebP, "image/webp".to_string()),
+                        "image/gif" => (ImageFormat::Gif, "image/gif".to_string()),
+                        "image/bmp" => (ImageFormat::Bmp, "image/bmp".to_string()),
+                        other => {
+                            tracing::warn!(mime = %other, "Unknown cover MIME type in KeepOriginal; re-encoding as image/png");
+                            (ImageFormat::Png, "image/png".to_string())
+                        }
                     };
                     let mut cursor = Cursor::new(&mut buf);
                     image
                         .write_to(&mut cursor, img_fmt)
                         .map_err(|e| format!("Image encode failed: {e}"))?;
-                    art.mime_type.clone()
+                    out_mime
                 }
             }
         };
@@ -291,19 +299,10 @@ pub fn adjust_cover_image_with_budget(
             return Ok(best);
         }
     }
+    tracing::warn!(
+        budget_bytes = budget,
+        actual_bytes = current.data.len(),
+        "Cover image still exceeds target size budget after quality/scale reduction"
+    );
     Ok(current)
-}
-
-pub fn adjust_cover_image(
-    art: &CoverArt,
-    max_dim: Option<u32>,
-    to_jpeg: bool,
-    jpeg_quality: u8,
-) -> Result<CoverArt, String> {
-    let target = if to_jpeg {
-        CoverTargetFormat::Jpeg
-    } else {
-        CoverTargetFormat::KeepOriginal
-    };
-    adjust_cover_image_fmt(art, max_dim, target, jpeg_quality)
 }

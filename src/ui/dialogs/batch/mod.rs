@@ -56,6 +56,9 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
             }
             render_single_action_tab_body(app, s, ui);
             render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, false);
+            if let Some(err) = &app.dialogs.batch.error {
+                ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+            }
         });
 
     if should_apply_single {
@@ -119,6 +122,9 @@ pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
 
             render_single_action_tab_body(app, s, ui);
             render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, true);
+            if let Some(err) = &app.dialogs.batch.error {
+                ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+            }
         });
 
     if should_apply_single {
@@ -131,6 +137,7 @@ pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
                 app.dialogs.active = ActiveDialog::None;
             }
             Err(err) => {
+                tracing::warn!(error = %err, "Action group execution failed");
                 app.dialogs.batch.error = Some(err);
             }
         }
@@ -256,7 +263,13 @@ fn render_single_action_preview_and_run(
     allow_add_to_chain: bool,
 ) {
     ui.separator();
-    let action = app.dialogs.batch.current_batch_action();
+    let action = match app.dialogs.batch.current_batch_action() {
+        Ok(a) => a,
+        Err(err) => {
+            ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+            return;
+        }
+    };
     let cache_key = (app.ui_rev, action.clone());
     let (has_targets, preview_res) = {
         let ws = &app.ws;
@@ -327,7 +340,13 @@ fn render_single_action_preview_and_run(
 }
 
 fn apply_current_batch_action(app: &mut KrateApp, s: &Strings) {
-    let action = app.dialogs.batch.current_batch_action();
+    let action = match app.dialogs.batch.current_batch_action() {
+        Ok(a) => a,
+        Err(err) => {
+            app.dialogs.batch.error = Some(err);
+            return;
+        }
+    };
     match app.execute_single_batch_action(&action, s.hist_batch) {
         Ok(count) => {
             app.status_message =
@@ -335,6 +354,7 @@ fn apply_current_batch_action(app: &mut KrateApp, s: &Strings) {
             app.dialogs.active = ActiveDialog::None;
         }
         Err(err) => {
+            tracing::warn!(error = %err, "Batch action execution failed");
             app.dialogs.batch.error = Some(err);
         }
     }

@@ -13,9 +13,19 @@ struct FpCalcOutput {
 }
 
 #[derive(Debug, Deserialize)]
+struct AcoustIdError {
+    #[serde(default)]
+    code: Option<u32>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct AcoustIdResponse {
     #[serde(default)]
     status: String,
+    #[serde(default)]
+    error: Option<AcoustIdError>,
     #[serde(default)]
     results: Vec<AcoustIdResult>,
 }
@@ -30,8 +40,6 @@ struct AcoustIdResult {
 
 #[derive(Debug, Deserialize)]
 struct AcoustIdRecording {
-    #[serde(default)]
-    title: Option<String>,
     #[serde(default)]
     artists: Vec<AcoustIdArtist>,
     #[serde(default)]
@@ -93,8 +101,17 @@ pub fn run_fpcalc(path: &Path) -> Result<(u64, String), String> {
 pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, String> {
     let resp: AcoustIdResponse = serde_json::from_str(json_str)
         .map_err(|e| format!("AcoustID JSON parse error: {e}"))?;
-    if !resp.status.is_empty() && resp.status != "ok" {
-        return Err(format!("AcoustID returned status '{}'", resp.status));
+    if resp.status != "ok" {
+        let detail = resp
+            .error
+            .and_then(|err| match (err.code, err.message) {
+                (Some(c), Some(m)) => Some(format!("code {c}: {m}")),
+                (None, Some(m)) => Some(m),
+                (Some(c), None) => Some(format!("code {c}")),
+                (None, None) => None,
+            })
+            .unwrap_or_else(|| format!("status '{}'", resp.status));
+        return Err(format!("AcoustID API error ({detail})"));
     }
 
     let mut seen_ids = std::collections::HashSet::new();
@@ -122,11 +139,7 @@ pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Stri
                     out.push(MbReleaseSummary {
                         id: rel.id,
                         title,
-                        artist: if rec_artist.is_empty() {
-                            rec.title.clone().unwrap_or_default()
-                        } else {
-                            rec_artist.clone()
-                        },
+                        artist: rec_artist.clone(),
                         date: year,
                         country: rel.country.unwrap_or_default(),
                         track_count: rel.track_count.unwrap_or(0),
@@ -158,7 +171,10 @@ pub fn lookup_acoustid(path: &Path, api_key: &str) -> Result<Vec<MbReleaseSummar
         .get(&url)
         .header("User-Agent", "Krate/0.1.0")
         .call()
-        .map_err(|e| format!("AcoustID HTTP request failed: {e}"))?
+        .map_err(|e| {
+            let msg = crate::core::logging::redact_secrets(&e.to_string());
+            format!("AcoustID HTTP request failed: {msg}")
+        })?
         .into_body()
         .read_to_string()
         .map_err(|e| format!("AcoustID read error: {e}"))?;

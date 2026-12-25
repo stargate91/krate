@@ -87,18 +87,6 @@ pub fn preview_batch_action(
     let mut changes = Vec::new();
 
     match action {
-        BatchAction::ChangeCase { target, mode } => {
-            return preview_batch_action(
-                tracks,
-                &BatchAction::ChangeCaseCustom {
-                    target: target.clone(),
-                    mode: *mode,
-                    word_delimiters: String::new(),
-                    preserve_uppercase: false,
-                    sentence_first_only: false,
-                },
-            );
-        }
         BatchAction::ChangeCaseCustom {
             target,
             mode,
@@ -175,20 +163,6 @@ pub fn preview_batch_action(
                     .into_owned()
             });
         }
-        BatchAction::FormatField {
-            target,
-            template,
-            pad_track,
-        } => {
-            return preview_batch_action(
-                tracks,
-                &BatchAction::FormatAnyField {
-                    field_name: target.canonical_name().to_string(),
-                    template: template.clone(),
-                    pad_track: *pad_track,
-                },
-            );
-        }
         BatchAction::FormatAnyField {
             field_name,
             template,
@@ -202,11 +176,13 @@ pub fn preview_batch_action(
             for (idx, t) in tracks.iter().enumerate() {
                 let new_val = format_track_template(t, idx + 1, total, template, *pad_track);
                 if canon == "_FILENAME" {
-                    let new_file = if !new_val.trim().is_empty() {
-                        new_filename_from_stem(t, &new_val)
-                    } else {
-                        t.file_name.clone()
-                    };
+                    if new_val.trim().is_empty() {
+                        return Err(format!(
+                            "Format _FILENAME produced an empty filename for '{}'",
+                            t.file_name
+                        ));
+                    }
+                    let new_file = new_filename_from_stem(t, &new_val);
                     push_change(
                         &mut changes,
                         t,
@@ -215,17 +191,22 @@ pub fn preview_batch_action(
                         new_file,
                     );
                 } else if canon == "_DIRECTORY" {
-                    if let Some(old_dir) = t.path.parent()
-                        && let Some(new_dir) = resolve_directory_target(old_dir, &new_val)
-                    {
-                        push_change(
-                            &mut changes,
-                            t,
-                            "_DIRECTORY".to_string(),
-                            old_dir.display().to_string(),
-                            new_dir.display().to_string(),
-                        );
-                    }
+                    let old_dir = t.path.parent().ok_or_else(|| {
+                        format!("Track '{}' has no parent directory.", t.path.display())
+                    })?;
+                    let new_dir = resolve_directory_target(old_dir, &new_val).ok_or_else(|| {
+                        format!(
+                            "Invalid or empty target directory '{new_val}' for '{}'",
+                            t.file_name
+                        )
+                    })?;
+                    push_change(
+                        &mut changes,
+                        t,
+                        "_DIRECTORY".to_string(),
+                        old_dir.display().to_string(),
+                        new_dir.display().to_string(),
+                    );
                 } else {
                     let old_val = t.current_tags.get_any(&canon);
                     push_change(&mut changes, t, canon.clone(), old_val, new_val);
@@ -245,6 +226,8 @@ pub fn preview_batch_action(
                         let old_val = t.current_tags.get_any(&field_name);
                         push_change(&mut changes, t, field_name, old_val, new_val);
                     }
+                } else {
+                    tracing::debug!(track = %t.file_name, src = %src, "GuessValues pattern did not match track");
                 }
             }
         }
@@ -274,10 +257,9 @@ pub fn preview_batch_action(
             }
             let total = tracks.len().max(1);
             for (idx, t) in tracks.iter().enumerate() {
-                if let Some(trimmed) = read_import_text_for_track(t, idx, total, file_pattern) {
-                    let old_val = t.current_tags.get_any(&canon);
-                    push_change(&mut changes, t, canon.clone(), old_val, trimmed);
-                }
+                let trimmed = read_import_text_for_track(t, idx, total, file_pattern)?;
+                let old_val = t.current_tags.get_any(&canon);
+                push_change(&mut changes, t, canon.clone(), old_val, trimmed);
             }
         }
         BatchAction::GeneratePlaylistStep { .. }
@@ -470,6 +452,12 @@ pub fn apply_batch_action(
     selected_ids: &HashSet<u64>,
     action: &BatchAction,
 ) -> Result<usize, String> {
+    if matches!(action, BatchAction::Cover(_)) {
+        return Err(
+            "Cover batch actions must be executed via asynchronous cover batch runner."
+                .to_string(),
+        );
+    }
     let mut count = apply_in_memory_batch_action(tracks, selected_ids, action)?;
     if matches!(
         action,

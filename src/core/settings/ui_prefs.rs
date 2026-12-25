@@ -101,13 +101,6 @@ impl ColumnId {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ColumnConfig {
-    pub id: ColumnId,
-    pub visible: bool,
-    pub width: f32,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColumnDef {
     pub id: String,
@@ -176,10 +169,6 @@ pub enum FieldSize {
     Half,
 }
 
-fn default_multiline_rows() -> u8 {
-    2
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagPanelFieldDef {
     pub label: String,
@@ -187,9 +176,7 @@ pub struct TagPanelFieldDef {
     pub kind: TagInputKind,
     pub size: FieldSize,
     pub visible: bool,
-    #[serde(default = "default_multiline_rows")]
     pub desired_rows: u8,
-    #[serde(default)]
     pub default_value: String,
 }
 

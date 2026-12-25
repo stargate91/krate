@@ -78,56 +78,6 @@ pub(super) fn render_target_combo_id(
     });
 }
 
-fn render_case_editor(
-    ui: &mut egui::Ui,
-    s: &Strings,
-    id_prefix: &str,
-    target: &mut FieldTarget,
-    mode: &mut CaseMode,
-    word_delimiters: &mut String,
-    preserve_uppercase: &mut bool,
-    sentence_first_only: &mut bool,
-    custom_buf: &mut String,
-    show_custom_options: bool,
-) {
-    render_target_combo_id(
-        ui,
-        s,
-        s.lbl_target_field,
-        &format!("{id_prefix}_case_target"),
-        target,
-        custom_buf,
-    );
-    ui.horizontal_wrapped(|ui| {
-        for m in [
-            CaseMode::TitleCase,
-            CaseMode::Upper,
-            CaseMode::Lower,
-            CaseMode::SentenceCase,
-        ] {
-            ui.radio_value(mode, m, s.case_mode_label(m));
-        }
-    });
-    if show_custom_options {
-        if *mode == CaseMode::TitleCase {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Word delimiters (blank = default):");
-                ui.add(
-                    egui::TextEdit::singleline(word_delimiters)
-                        .desired_width(140.0)
-                        .hint_text("e.g. ([/-."),
-                );
-                ui.checkbox(preserve_uppercase, "Preserve UPPERCASE ($caps2)");
-            });
-        } else if *mode == CaseMode::SentenceCase {
-            ui.checkbox(
-                sentence_first_only,
-                "Only first letter of field (ignore '.', '!', '?')",
-            );
-        }
-    }
-}
-
 pub(super) fn render_batch_action_editor(
     ui: &mut egui::Ui,
     s: &Strings,
@@ -138,23 +88,6 @@ pub(super) fn render_batch_action_editor(
     mut pat_ctx: Option<PatternFieldCtx<'_>>,
 ) {
     match act {
-        BatchAction::ChangeCase { target, mode } => {
-            let mut dummy_delims = String::new();
-            let mut dummy_pres = false;
-            let mut dummy_first = false;
-            render_case_editor(
-                ui,
-                s,
-                id_prefix,
-                target,
-                mode,
-                &mut dummy_delims,
-                &mut dummy_pres,
-                &mut dummy_first,
-                custom_buf,
-                false,
-            );
-        }
         BatchAction::ChangeCaseCustom {
             target,
             mode,
@@ -162,18 +95,40 @@ pub(super) fn render_batch_action_editor(
             preserve_uppercase,
             sentence_first_only,
         } => {
-            render_case_editor(
+            render_target_combo_id(
                 ui,
                 s,
-                id_prefix,
+                s.lbl_target_field,
+                &format!("{id_prefix}_case_target"),
                 target,
-                mode,
-                word_delimiters,
-                preserve_uppercase,
-                sentence_first_only,
                 custom_buf,
-                true,
             );
+            ui.horizontal_wrapped(|ui| {
+                for m in [
+                    CaseMode::TitleCase,
+                    CaseMode::Upper,
+                    CaseMode::Lower,
+                    CaseMode::SentenceCase,
+                ] {
+                    ui.radio_value(mode, m, s.case_mode_label(m));
+                }
+            });
+            if *mode == CaseMode::TitleCase {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Word delimiters (blank = default):");
+                    ui.add(
+                        egui::TextEdit::singleline(word_delimiters)
+                            .desired_width(140.0)
+                            .hint_text("e.g. ([/-."),
+                    );
+                    ui.checkbox(preserve_uppercase, "Preserve UPPERCASE ($caps2)");
+                });
+            } else if *mode == CaseMode::SentenceCase {
+                ui.checkbox(
+                    sentence_first_only,
+                    "Only first letter of field (ignore '.', '!', '?')",
+                );
+            }
         }
         BatchAction::TrimWhitespace {
             target,
@@ -251,33 +206,6 @@ pub(super) fn render_batch_action_editor(
             ui.horizontal(|ui| {
                 ui.checkbox(case_insensitive, s.lbl_regex_ci);
                 ui.checkbox(whole_words, "Whole words (\\b)");
-            });
-        }
-        BatchAction::FormatField {
-            target,
-            template,
-            pad_track,
-        } => {
-            ui.horizontal(|ui| {
-                ui.label(s.lbl_target_field);
-                egui::ComboBox::from_id_salt(format!("{id_prefix}_fmt_field_combo"))
-                    .selected_text(target.canonical_name())
-                    .show_ui(ui, |ui| {
-                        for k in FieldKey::ALL {
-                            ui.selectable_value(target, k, s.field_label(k));
-                        }
-                    });
-                ui.checkbox(pad_track, "Pad track");
-            });
-            ui.horizontal(|ui| {
-                ui.label(s.lbl_format_pattern);
-                render_pattern_input(
-                    ui,
-                    &format!("{id_prefix}_fmt_pat"),
-                    template,
-                    300.0,
-                    &mut pat_ctx,
-                );
             });
         }
         BatchAction::FormatAnyField {
@@ -533,9 +461,9 @@ pub(super) fn render_batch_action_editor(
         } => {
             ui.horizontal(|ui| {
                 if !export_templates.is_empty() {
-                    ui.label("Preset (.mte):");
+                    ui.label("Preset:");
                     egui::ComboBox::from_id_salt(format!("{id_prefix}_exp_mte"))
-                        .selected_text("Load .mte template...")
+                        .selected_text("Load template...")
                         .show_ui(ui, |ui| {
                             for (name, tpl) in export_templates {
                                 if ui.selectable_label(false, name).clicked() {

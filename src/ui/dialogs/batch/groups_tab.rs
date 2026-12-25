@@ -159,10 +159,10 @@ fn render_groups_list_column(
             app.dialogs.batch.draft.group_preview_open =
                 !app.dialogs.batch.draft.group_preview_open;
         }
-        if ui.small_button("Export .mta / .json").clicked() {
+        if ui.small_button("Export JSON...").clicked() {
             app.export_action_group_dialog();
         }
-        if ui.small_button("Import .mta / .json").clicked() {
+        if ui.small_button("Import JSON...").clicked() {
             app.import_action_group_dialog();
         }
     });

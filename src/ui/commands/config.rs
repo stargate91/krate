@@ -20,11 +20,19 @@ impl KrateApp {
             return;
         };
         match self.settings.export_settings_json() {
-            Ok(json) => {
-                let _ = std::fs::write(path, json);
-                self.status_message = "Settings exported.".to_string();
+            Ok(json) => match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.status_message = format!("Settings exported to {}.", path.display());
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "Failed writing exported settings JSON");
+                    self.status_message = format!("Failed exporting settings: {e}");
+                }
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed serializing settings JSON");
+                self.status_message = e;
             }
-            Err(e) => self.status_message = e,
         }
     }
 
@@ -35,18 +43,25 @@ impl KrateApp {
         else {
             return;
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed reading settings JSON file");
+                self.status_message = format!("Failed reading settings file: {e}");
+                return;
+            }
         };
         match AppSettings::import_settings_json(&text) {
-            Ok(mut imported) => {
-                imported.load_user_mta_actions();
+            Ok(imported) => {
                 self.settings = imported;
                 self.editor_sync_needed = true;
                 self.ws.view_dirty = true;
                 self.status_message = "Settings imported.".to_string();
             }
-            Err(e) => self.status_message = e,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed importing settings JSON");
+                self.status_message = e;
+            }
         }
     }
 
@@ -62,7 +77,10 @@ impl KrateApp {
             Ok(cnt) => {
                 self.status_message = format!("Exported full config backup ({cnt} files).");
             }
-            Err(e) => self.status_message = e,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed exporting config backup ZIP");
+                self.status_message = e;
+            }
         }
     }
 
@@ -81,7 +99,10 @@ impl KrateApp {
                 self.ws.view_dirty = true;
                 self.status_message = format!("Restored full config backup ({cnt} files).");
             }
-            Err(e) => self.status_message = e,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed importing config backup ZIP");
+                self.status_message = e;
+            }
         }
     }
 }

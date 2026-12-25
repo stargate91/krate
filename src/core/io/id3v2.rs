@@ -172,23 +172,26 @@ pub(super) fn read_id3v2_into(
                 }
             }
             Frame::Binary(bf) if bf.id().as_str() == "GEOB" => {
-                if let Ok(geob) =
-                    GeneralEncapsulatedObject::parse(&bf.data, ParsingMode::Relaxed, bf.flags())
-                {
-                    let desc = geob
-                        .descriptor
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or(geob.file_name.as_deref())
-                        .unwrap_or("OBJECT");
-                    let info = format!(
-                        "{} ({} bytes)",
-                        geob.mime_type
+                match GeneralEncapsulatedObject::parse(&bf.data, ParsingMode::Relaxed, bf.flags()) {
+                    Ok(geob) => {
+                        let desc = geob
+                            .descriptor
                             .as_deref()
-                            .unwrap_or("application/octet-stream"),
-                        geob.data.len()
-                    );
-                    push_extra_unique(tags, &format!("GEOB:{}", desc.to_ascii_uppercase()), &info);
+                            .filter(|s| !s.is_empty())
+                            .or(geob.file_name.as_deref())
+                            .unwrap_or("OBJECT");
+                        let info = format!(
+                            "{} ({} bytes)",
+                            geob.mime_type
+                                .as_deref()
+                                .unwrap_or("application/octet-stream"),
+                            geob.data.len()
+                        );
+                        push_extra_unique(tags, &format!("GEOB:{}", desc.to_ascii_uppercase()), &info);
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, len = bf.data.len(), "Skipping malformed ID3v2 GEOB frame");
+                    }
                 }
             }
             Frame::Popularimeter(popm) => {
@@ -203,21 +206,24 @@ pub(super) fn read_id3v2_into(
                 }
             }
             Frame::Binary(bf) if bf.id().as_str() == "SYLT" => {
-                if let Ok(sylt) =
-                    SynchronizedTextFrame::parse(&bf.data, ParsingMode::Relaxed, bf.flags())
-                {
-                    let lines: Vec<String> = sylt
-                        .content
-                        .iter()
-                        .map(|(ms, txt)| {
-                            let mins = ms / 60_000;
-                            let secs = (ms % 60_000) / 1000;
-                            let cs = (ms % 1000) / 10;
-                            format!("[{mins:02}:{secs:02}.{cs:02}]{}", txt.trim())
-                        })
-                        .collect();
-                    if !lines.is_empty() {
-                        push_extra_unique(tags, "SYNCEDLYRICS", &lines.join("\n"));
+                match SynchronizedTextFrame::parse(&bf.data, ParsingMode::Relaxed, bf.flags()) {
+                    Ok(sylt) => {
+                        let lines: Vec<String> = sylt
+                            .content
+                            .iter()
+                            .map(|(ms, txt)| {
+                                let mins = ms / 60_000;
+                                let secs = (ms % 60_000) / 1000;
+                                let cs = (ms % 1000) / 10;
+                                format!("[{mins:02}:{secs:02}.{cs:02}]{}", txt.trim())
+                            })
+                            .collect();
+                        if !lines.is_empty() {
+                            push_extra_unique(tags, "SYNCEDLYRICS", &lines.join("\n"));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, len = bf.data.len(), "Skipping malformed ID3v2 SYLT frame");
                     }
                 }
             }
@@ -334,19 +340,21 @@ pub(super) fn build_updated_id3v2(
                 !removed_raw_keys.contains(&k)
             }
             Frame::Binary(bf) if bf.id().as_str() == "GEOB" => {
-                if let Ok(geob) =
-                    GeneralEncapsulatedObject::parse(&bf.data, ParsingMode::Relaxed, bf.flags())
-                {
-                    let desc = geob
-                        .descriptor
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or(geob.file_name.as_deref())
-                        .unwrap_or("OBJECT");
-                    let k = format!("GEOB:{}", desc.to_ascii_uppercase());
-                    !removed_raw_keys.contains(&k)
-                } else {
-                    true
+                match GeneralEncapsulatedObject::parse(&bf.data, ParsingMode::Relaxed, bf.flags()) {
+                    Ok(geob) => {
+                        let desc = geob
+                            .descriptor
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .or(geob.file_name.as_deref())
+                            .unwrap_or("OBJECT");
+                        let k = format!("GEOB:{}", desc.to_ascii_uppercase());
+                        !removed_raw_keys.contains(&k)
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Keeping unparseable ID3v2 GEOB frame during cleanup");
+                        true
+                    }
                 }
             }
             _ => true,
@@ -446,22 +454,32 @@ pub(super) fn build_updated_id3v2(
 
             if key_upper == "POPULARIMETER" || key_upper == "POPM" {
                 let parts: Vec<&str> = cleaned[0].split('|').collect();
+                let parse_rating = |s: &str| -> Result<u8, String> {
+                    s.trim()
+                        .parse::<u8>()
+                        .map_err(|e| format!("Invalid POPM rating '{}': {e}", s.trim()))
+                };
+                let parse_counter = |s: &str| -> Result<u64, String> {
+                    s.trim()
+                        .parse::<u64>()
+                        .map_err(|e| format!("Invalid POPM counter '{}': {e}", s.trim()))
+                };
                 let (email, rating, counter) = if parts.len() >= 3 {
                     (
                         parts[0].trim().to_string(),
-                        parts[1].trim().parse::<u8>().unwrap_or(0),
-                        parts[2].trim().parse::<u64>().unwrap_or(0),
+                        parse_rating(parts[1])?,
+                        parse_counter(parts[2])?,
                     )
                 } else if parts.len() == 2 {
                     (
                         parts[0].trim().to_string(),
-                        parts[1].trim().parse::<u8>().unwrap_or(0),
+                        parse_rating(parts[1])?,
                         playcounter_override.unwrap_or(0),
                     )
                 } else {
                     (
                         String::new(),
-                        cleaned[0].parse::<u8>().unwrap_or(0),
+                        parse_rating(cleaned[0])?,
                         playcounter_override.unwrap_or(0),
                     )
                 };
@@ -479,8 +497,10 @@ pub(super) fn build_updated_id3v2(
                 if !custom
                     .iter()
                     .any(|(k, _)| k.eq_ignore_ascii_case("POPULARIMETER") || k.eq_ignore_ascii_case("POPM"))
-                    && let Ok(cnt) = cleaned[0].parse::<u64>()
                 {
+                    let cnt = cleaned[0]
+                        .parse::<u64>()
+                        .map_err(|e| format!("Invalid PLAYCOUNTER '{}': {e}", cleaned[0]))?;
                     let mut updated_existing = false;
                     let mut frames_new = Vec::new();
                     for f in id3v2.into_iter() {
@@ -509,7 +529,15 @@ pub(super) fn build_updated_id3v2(
                 let entries: Vec<(u32, String)> = cleaned
                     .join("\n")
                     .lines()
-                    .filter_map(parse_lrc_line_to_ms)
+                    .filter_map(|line| match parse_lrc_line_to_ms(line) {
+                        Some(item) => Some(item),
+                        None => {
+                            if !line.trim().is_empty() {
+                                tracing::warn!(line = %line, "Skipping unparseable LRC line for ID3v2 SYLT");
+                            }
+                            None
+                        }
+                    })
                     .collect();
                 if !entries.is_empty() {
                     let sylt = SynchronizedTextFrame::new(
@@ -520,15 +548,20 @@ pub(super) fn build_updated_id3v2(
                         None,
                         entries,
                     );
-                    if let Ok(bytes) = sylt.as_bytes(write_opts) {
-                        id3v2 = retain_frames(id3v2, |f| {
-                            !matches!(f, Frame::Binary(bf) if bf.id().as_str() == "SYLT")
-                        });
-                        let _ = id3v2.insert(Frame::Binary(BinaryFrame::new(
-                            FrameId::Valid(Cow::Borrowed("SYLT")),
-                            bytes,
-                        )));
-                        continue;
+                    match sylt.as_bytes(write_opts) {
+                        Ok(bytes) => {
+                            id3v2 = retain_frames(id3v2, |f| {
+                                !matches!(f, Frame::Binary(bf) if bf.id().as_str() == "SYLT")
+                            });
+                            let _ = id3v2.insert(Frame::Binary(BinaryFrame::new(
+                                FrameId::Valid(Cow::Borrowed("SYLT")),
+                                bytes,
+                            )));
+                            continue;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Failed encoding ID3v2 SYLT frame; falling back to TXXX:SYNCEDLYRICS");
+                        }
                     }
                 }
             }

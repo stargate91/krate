@@ -37,18 +37,33 @@ pub fn load_export_templates(dir_override: Option<&Path>) -> Vec<(String, String
         .map(Path::to_path_buf)
         .unwrap_or_else(default_export_configs_dir);
     let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            let is_tpl = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("mte") || e.eq_ignore_ascii_case("txt"));
-            if is_tpl
-                && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
-                && let Ok(text) = std::fs::read_to_string(&p)
-            {
-                out.push((stem.to_string(), text));
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "Failed reading export templates directory");
+            return out;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!(dir = %dir.display(), error = %e, "Failed reading export template directory entry");
+                continue;
+            }
+        };
+        let p = entry.path();
+        let is_tpl = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        if is_tpl && let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            match std::fs::read_to_string(&p) {
+                Ok(text) => out.push((stem.to_string(), text)),
+                Err(e) => {
+                    tracing::warn!(path = %p.display(), error = %e, "Failed reading export template file");
+                }
             }
         }
     }
@@ -96,6 +111,7 @@ pub fn export_metadata_with_options(
             } else if p.is_absolute() {
                 p.to_path_buf()
             } else {
+                tracing::warn!(track = %tr.path.display(), "Skipping track without parent directory in one-file-per-dir export");
                 continue;
             }
         } else if p.is_absolute() {
@@ -103,6 +119,7 @@ pub fn export_metadata_with_options(
         } else if let Some(parent) = tr.path.parent() {
             parent.join(p)
         } else {
+            tracing::warn!(track = %tr.path.display(), "Skipping track without parent directory in relative metadata export");
             continue;
         };
         if target.is_dir() || evaluated.ends_with('/') || evaluated.ends_with('\\') {
@@ -113,8 +130,12 @@ pub fn export_metadata_with_options(
 
     let mut written = Vec::new();
     for (out_path, grp) in groups {
-        if let Some(parent) = out_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                format!("Failed to create export directory '{}': {e}", parent.display())
+            })?;
         }
         let output = render_export_script_with_context(
             &grp,
@@ -202,6 +223,7 @@ pub fn generate_playlists_with_options(
             } else if let Some(parent) = tr.path.parent() {
                 parent.join(p)
             } else {
+                tracing::warn!(track = %tr.path.display(), "Skipping track without parent directory in relative playlist export");
                 continue;
             }
         } else {
@@ -215,6 +237,7 @@ pub fn generate_playlists_with_options(
             if let Some(parent) = tr.path.parent() {
                 parent.join(evaluated)
             } else {
+                tracing::warn!(track = %tr.path.display(), "Skipping track without parent directory in playlist export");
                 continue;
             }
         };
@@ -237,10 +260,16 @@ pub fn generate_playlists_with_options(
     for (pl_path, mut group) in groups {
         if let Some(parent) = pl_path.parent() {
             if no_create_dirs && !parent.exists() {
+                tracing::debug!(dir = %parent.display(), playlist = %pl_path.display(), "Skipping playlist creation because no_create_dirs is set");
                 continue;
             }
-            if !no_create_dirs {
-                let _ = std::fs::create_dir_all(parent);
+            if !no_create_dirs && !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "Failed to create playlist directory '{}': {e}",
+                        parent.display()
+                    )
+                })?;
             }
         }
         if !sort_pat.is_empty() {

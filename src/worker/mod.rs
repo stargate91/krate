@@ -2,7 +2,6 @@ mod fs_tasks;
 mod library;
 mod scan;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -24,7 +23,6 @@ use crate::core::online_dispatch::{
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
-use crate::core::src_script::SrcScriptDef;
 use crate::core::websources::WebSourceDef;
 
 use fs_tasks::{
@@ -105,9 +103,6 @@ pub enum WorkerCommand {
         sample_path: Option<PathBuf>,
         track_durations_secs: Vec<u64>,
         web_sources: Vec<WebSourceDef>,
-        src_scripts: Vec<SrcScriptDef>,
-        src_settings: HashMap<String, String>,
-        src_search_by_idx: usize,
     },
     FetchOnlineRelease {
         provider: OnlineProvider,
@@ -120,8 +115,6 @@ pub enum WorkerCommand {
         itunes_opts: ItunesSearchOptions,
         bandcamp_opts: BandcampSearchOptions,
         web_sources: Vec<WebSourceDef>,
-        src_scripts: Vec<SrcScriptDef>,
-        src_settings: HashMap<String, String>,
     },
     LibraryCleanup {
         db_path: PathBuf,
@@ -265,7 +258,9 @@ impl WorkerHandle {
             .name("krate-worker".to_string())
             .spawn(move || {
                 let emit = |ev: WorkerEvent| {
-                    let _ = event_tx_heavy.send(ev);
+                    if let Err(e) = event_tx_heavy.send(ev) {
+                        tracing::error!(error = %e, "Worker failed sending event to dropped UI channel");
+                    }
                     on_event_heavy();
                 };
                 let mut lib_state = WorkerLibraryState::with_shared(shared_heavy);
@@ -280,7 +275,9 @@ impl WorkerHandle {
             .name("krate-fast-worker".to_string())
             .spawn(move || {
                 let emit = |ev: WorkerEvent| {
-                    let _ = event_tx.send(ev);
+                    if let Err(e) = event_tx.send(ev) {
+                        tracing::error!(error = %e, "Fast worker failed sending event to dropped UI channel");
+                    }
                     on_event();
                 };
                 let mut fast_lib = WorkerLibraryState::default();
@@ -288,8 +285,11 @@ impl WorkerHandle {
                 let dummy_id = AtomicU64::new(0);
 
                 while let Ok(cmd) = fast_rx.recv() {
-                    if let Ok(guard) = shared_db_path.lock() {
-                        fast_lib.active_db = guard.clone();
+                    match shared_db_path.lock() {
+                        Ok(guard) => fast_lib.active_db = guard.clone(),
+                        Err(e) => {
+                            tracing::error!(error = %e, "shared_db_path mutex poisoned in fast worker");
+                        }
                     }
                     dispatch_command(cmd, &mut fast_lib, &dummy_cancel, &dummy_id, &emit);
                 }
@@ -316,9 +316,11 @@ impl WorkerHandle {
                 | WorkerCommand::SearchOnline { .. }
                 | WorkerCommand::FetchOnlineRelease { .. }
         ) {
-            let _ = self.fast_tx.send(cmd);
-        } else {
-            let _ = self.cmd_tx.send(cmd);
+            if let Err(e) = self.fast_tx.send(cmd) {
+                tracing::error!(error = %e, "Failed to dispatch command to fast worker thread");
+            }
+        } else if let Err(e) = self.cmd_tx.send(cmd) {
+            tracing::error!(error = %e, "Failed to dispatch command to worker thread");
         }
     }
 
@@ -326,8 +328,12 @@ impl WorkerHandle {
         self.cancel_scan.store(true, Ordering::Relaxed);
     }
 
-    pub fn try_recv(&self) -> Option<WorkerEvent> {
-        self.event_rx.try_recv().ok()
+    pub fn poll_event(&self) -> Result<Option<WorkerEvent>, mpsc::TryRecvError> {
+        match self.event_rx.try_recv() {
+            Ok(ev) => Ok(Some(ev)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(e @ mpsc::TryRecvError::Disconnected) => Err(e),
+        }
     }
 }
 
@@ -385,11 +391,20 @@ fn dispatch_command(
         }
         WorkerCommand::LoadCovers { track_id, path } => {
             let covers = lib_state.load_covers(&path);
+            if let Err(ref e) = covers {
+                tracing::warn!(track_id, path = %path.display(), error = %e, "Failed loading covers");
+            }
             let first_thumb = covers
                 .as_ref()
                 .ok()
                 .and_then(|list| list.first())
-                .and_then(|art| crate::core::model::decode_cover_thumbnail(&art.data, 360));
+                .and_then(|art| {
+                    let thumb = crate::core::model::decode_cover_thumbnail(&art.data, 360);
+                    if thumb.is_none() {
+                        tracing::warn!(track_id, path = %path.display(), mime = %art.mime_type, "Failed decoding cover thumbnail");
+                    }
+                    thumb
+                });
             emit(WorkerEvent::CoversLoaded {
                 track_id,
                 covers,
@@ -446,9 +461,6 @@ fn dispatch_command(
             sample_path,
             track_durations_secs,
             web_sources,
-            src_scripts,
-            src_settings,
-            src_search_by_idx,
         } => {
             let req = OnlineSearchRequest {
                 provider,
@@ -462,9 +474,6 @@ fn dispatch_command(
                 sample_path,
                 track_durations_secs,
                 web_sources,
-                src_scripts,
-                src_settings,
-                src_search_by_idx,
             };
             emit(WorkerEvent::OnlineSearchResult(execute_online_search(&req)));
         }
@@ -479,8 +488,6 @@ fn dispatch_command(
             itunes_opts,
             bandcamp_opts,
             web_sources,
-            src_scripts,
-            src_settings,
         } => {
             let req = OnlineReleaseFetchRequest {
                 provider,
@@ -493,8 +500,6 @@ fn dispatch_command(
                 itunes_opts,
                 bandcamp_opts,
                 web_sources,
-                src_scripts,
-                src_settings,
             };
             let (detail, covers) = execute_online_release_fetch(&req);
             emit(WorkerEvent::OnlineReleaseResult {

@@ -100,8 +100,10 @@ mod inner {
         }
 
         pub fn seek_secs(&mut self, secs: u64) {
-            if let Some(p) = &self.player {
-                let _ = p.try_seek(Duration::from_secs(secs));
+            if let Some(p) = &self.player
+                && let Err(e) = p.try_seek(Duration::from_secs(secs))
+            {
+                tracing::warn!(secs, error = ?e, "Audio preview seek failed");
             }
         }
 

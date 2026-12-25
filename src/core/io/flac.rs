@@ -6,11 +6,20 @@ use std::path::Path;
 /// of `target_padding` bytes (default 4096). Returns `Ok(true)` if modified, `Ok(false)` if already optimal.
 pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, String> {
     let f = fs::File::open(path).map_err(|e| format!("Failed to read FLAC ({}): {e}", path.display()))?;
-    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let file_len = f
+        .metadata()
+        .map_err(|e| format!("Failed to stat FLAC ({}): {e}", path.display()))?
+        .len();
     let mut reader = BufReader::new(f);
 
     let mut magic = [0u8; 4];
-    if file_len < 8 || reader.read_exact(&mut magic).is_err() || &magic != b"fLaC" {
+    if file_len < 8 {
+        return Err(format!("Not a valid FLAC file (too small): {}", path.display()));
+    }
+    reader
+        .read_exact(&mut magic)
+        .map_err(|e| format!("Failed reading FLAC magic ({}): {e}", path.display()))?;
+    if &magic != b"fLaC" {
         return Err(format!("Not a valid FLAC file: {}", path.display()));
     }
 
@@ -116,7 +125,11 @@ pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, St
     }
     drop(reader);
     fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp FLAC file");
+        }
         format!("Failed to replace FLAC ({}): {e}", path.display())
     })?;
 

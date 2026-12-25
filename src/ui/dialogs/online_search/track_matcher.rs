@@ -158,6 +158,7 @@ pub(super) fn render_release_detail_and_matcher(
     }
 
     let max_offset = detail.tracks.len().saturating_sub(1);
+    online.track_offset = online.track_offset.min(max_offset);
     ui.horizontal_wrapped(|ui| {
         ui.label(s.lbl_mb_offset);
         ui.add(egui::DragValue::new(&mut online.track_offset).range(0..=max_offset));

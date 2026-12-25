@@ -80,9 +80,13 @@ pub fn fetch_bandcamp_release(
     fetch_cover: bool,
     opts: &BandcampSearchOptions,
 ) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return (Err("Bandcamp release URL cannot be empty.".to_string()), None);
+    }
     let agent = build_agent();
     let body = match agent
-        .get(url.trim())
+        .get(trimmed)
         .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|e| format!("Bandcamp page fetch failed: {e}"))

@@ -123,17 +123,34 @@ pub fn load_web_sources(extra_dir: Option<&Path>) -> Vec<WebSourceDef> {
     let dir = extra_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(default_websources_dir);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-                && let Ok(text) = std::fs::read_to_string(&p)
-                && let Ok(def) = serde_json::from_str::<WebSourceDef>(&text)
-            {
-                sources.push(def);
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        tracing::warn!(dir = %dir.display(), error = %e, "Failed reading WebSources directory entry");
+                        continue;
+                    }
+                };
+                let p = entry.path();
+                if p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                {
+                    match std::fs::read_to_string(&p) {
+                        Ok(text) => match serde_json::from_str::<WebSourceDef>(&text) {
+                            Ok(def) => sources.push(def),
+                            Err(e) => tracing::warn!(path = %p.display(), error = %e, "Invalid WebSource JSON config"),
+                        },
+                        Err(e) => tracing::warn!(path = %p.display(), error = %e, "Failed reading WebSource JSON config"),
+                    }
+                }
             }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "Failed listing WebSources directory");
         }
     }
     sources

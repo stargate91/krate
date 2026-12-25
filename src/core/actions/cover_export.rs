@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::cover::{CoverBatchResult, load_effective_covers};
+use super::cover::{CoverBatchResult, load_effective_covers_res};
 use crate::core::actions::CoverExportOverwrite;
 use crate::core::model::{CoverArt, CoverKind, Track};
 use crate::core::pattern::format_track_template;
 
-fn next_non_colliding_cover_path(path: &Path) -> PathBuf {
+fn next_non_colliding_cover_path(path: &Path) -> Result<PathBuf, String> {
     if !path.exists() {
-        return path.to_path_buf();
+        return Ok(path.to_path_buf());
     }
     let stem = path
         .file_stem()
@@ -19,10 +19,13 @@ fn next_non_colliding_cover_path(path: &Path) -> PathBuf {
     for n in 2..10_000 {
         let cand = parent.join(format!("{stem}_{n}.{ext}"));
         if !cand.exists() {
-            return cand;
+            return Ok(cand);
         }
     }
-    path.to_path_buf()
+    Err(format!(
+        "Too many colliding cover files near '{}'",
+        path.display()
+    ))
 }
 
 fn cover_content_signature(bytes: &[u8]) -> (usize, u64) {
@@ -48,7 +51,15 @@ pub(super) fn export_covers_batch(
     let mut seen_sigs_by_dir: HashMap<PathBuf, HashSet<(usize, u64)>> = HashMap::new();
 
     for (idx, tr) in tracks.iter().enumerate() {
-        let covers: Vec<CoverArt> = load_effective_covers(tr)
+        let loaded = match load_effective_covers_res(tr) {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading covers for export");
+                failed += 1;
+                continue;
+            }
+        };
+        let covers: Vec<CoverArt> = loaded
             .into_iter()
             .filter(|c| filter_kind.is_none_or(|fk| fk == c.pic_type))
             .collect();
@@ -68,7 +79,13 @@ pub(super) fn export_covers_batch(
             let ext = match art.mime_type.as_str() {
                 "image/png" => "png",
                 "image/webp" => "webp",
-                _ => "jpg",
+                "image/gif" => "gif",
+                "image/bmp" => "bmp",
+                "image/jpeg" => "jpg",
+                other => {
+                    tracing::warn!(mime = %other, track = %tr.path.display(), "Unknown cover MIME type on export; using .jpg");
+                    "jpg"
+                }
             };
             let mut evaluated = format_track_template(tr, idx + 1, total, pattern, true);
             if multi {
@@ -89,10 +106,14 @@ pub(super) fn export_covers_batch(
             } else if let Some(dir) = tr.path.parent() {
                 dir.join(evaluated)
             } else {
+                tracing::warn!(track = %tr.path.display(), out = %evaluated, "Track has no parent directory for relative cover export");
                 continue;
             };
-            if let Some(parent) = base_out_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+            if let Some(parent) = base_out_path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                tracing::warn!(dir = %parent.display(), error = %e, "Failed to create cover export directory");
+                continue;
             }
 
             if skip_duplicates {
@@ -105,11 +126,17 @@ pub(super) fn export_covers_batch(
                 if !set.insert(sig) {
                     continue;
                 }
-                if base_out_path.exists()
-                    && let Ok(existing_bytes) = std::fs::read(&base_out_path)
-                    && cover_content_signature(&existing_bytes) == sig
-                {
-                    continue;
+                if base_out_path.exists() {
+                    match std::fs::read(&base_out_path) {
+                        Ok(existing_bytes) => {
+                            if cover_content_signature(&existing_bytes) == sig {
+                                continue;
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(path = %base_out_path.display(), error = %e, "Failed reading existing cover for duplicate comparison");
+                        }
+                    }
                 }
             }
 
@@ -121,10 +148,19 @@ pub(super) fn export_covers_batch(
                     }
                     base_out_path
                 }
-                CoverExportOverwrite::Rename => next_non_colliding_cover_path(&base_out_path),
+                CoverExportOverwrite::Rename => match next_non_colliding_cover_path(&base_out_path) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Failed resolving non-colliding cover export path");
+                        continue;
+                    }
+                },
             };
-            if std::fs::write(&final_path, art.data.as_ref()).is_ok() {
-                track_ok = true;
+            match std::fs::write(&final_path, art.data.as_ref()) {
+                Ok(()) => track_ok = true,
+                Err(e) => {
+                    tracing::warn!(path = %final_path.display(), error = %e, "Failed to write exported cover file");
+                }
             }
         }
         if track_ok {

@@ -103,9 +103,9 @@ pub(super) fn build_updated_ape(
         }
         ape.remove(&key_upper);
         let cleaned: Vec<&str> = vals.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-        if !cleaned.is_empty()
-            && let Ok(item) = ApeItem::new(key_upper, ItemValue::Text(cleaned.join("\0")))
-        {
+        if !cleaned.is_empty() {
+            let item = ApeItem::new(key_upper.clone(), ItemValue::Text(cleaned.join("\0")))
+                .map_err(|e| format!("Invalid APEv2 field '{key_upper}': {e}"))?;
             ape.insert(item);
         }
     }

@@ -102,12 +102,18 @@ pub(super) fn populate_id3v1(id3v1: &mut Id3v1Tag, track: &Track) {
             ..Default::default()
         });
     } else {
+        if !tags.year.trim().is_empty() {
+            tracing::debug!(year = %tags.year, "Non-numeric year omitted from ID3v1");
+        }
         id3v1.remove_date();
     }
-    if let Ok(Some(tr)) = parse_u32_field(&tags.track) {
-        id3v1.set_track(tr);
-    } else {
-        id3v1.remove_track();
+    match parse_u32_field(&tags.track) {
+        Ok(Some(tr)) => id3v1.set_track(tr),
+        Ok(None) => id3v1.remove_track(),
+        Err(e) => {
+            tracing::warn!(track = %tags.track, error = %e, "Invalid track number for ID3v1; removing ID3v1 track");
+            id3v1.remove_track();
+        }
     }
 }
 

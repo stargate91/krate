@@ -14,7 +14,13 @@ fn cover_for_track<'a>(state: &'a mut EvalState, tr: &Track) -> Option<&'a Cover
         let loaded = match &tr.cover_edit {
             CoverEdit::Modified(list) => list.first().cloned(),
             CoverEdit::Unchanged { cover_count: 0 } => None,
-            CoverEdit::Unchanged { .. } => read_cover_from_disk(&tr.path).ok().flatten(),
+            CoverEdit::Unchanged { .. } => match read_cover_from_disk(&tr.path) {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading cover for template token");
+                    None
+                }
+            },
         };
         state.cached_cover = Some(loaded);
     }
@@ -22,10 +28,13 @@ fn cover_for_track<'a>(state: &'a mut EvalState, tr: &Track) -> Option<&'a Cover
 }
 
 fn current_unix_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => {
+            tracing::warn!(error = %e, "System clock precedes UNIX_EPOCH");
+            0
+        }
+    }
 }
 
 fn format_total_duration(secs: u64, force_hours: bool) -> String {
@@ -219,8 +228,20 @@ pub(super) fn resolve_token(
         "%_tag_size_padding%" => ctx
             .track
             .map(|tr| compute_tag_size_breakdown(&tr.path).padding.to_string()),
-        "%_md5%" => ctx.track.map(|tr| compute_file_md5(&tr.path, false)),
-        "%_md5audio%" => ctx.track.map(|tr| compute_file_md5(&tr.path, true)),
+        "%_md5%" => ctx.track.map(|tr| match compute_file_md5(&tr.path, false) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(path = %tr.path.display(), error = %e, "Failed computing %_md5%");
+                String::new()
+            }
+        }),
+        "%_md5audio%" => ctx.track.map(|tr| match compute_file_md5(&tr.path, true) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(path = %tr.path.display(), error = %e, "Failed computing %_md5audio%");
+                String::new()
+            }
+        }),
         "%_covers%" => ctx
             .track
             .map(|tr| tr.cover_edit.cover_count().to_string()),

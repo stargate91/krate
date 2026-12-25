@@ -28,7 +28,6 @@ fn is_standard_vorbis_key(key: &str) -> bool {
             | "GENRE"
             | "COMMENT"
             | "METADATA_BLOCK_PICTURE"
-            | "COVERART"
     )
 }
 

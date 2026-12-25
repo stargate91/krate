@@ -59,7 +59,8 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
     assert_eq!(covers[0].width, Some(1));
     assert_eq!(covers[0].height, Some(1));
 
-    let resized = adjust_cover_image(&covers[0], Some(1), true, 85).expect("adjust to jpeg");
+    let resized =
+        adjust_cover_image_fmt(&covers[0], Some(1), CoverTargetFormat::Jpeg, 85).expect("adjust to jpeg");
     assert_eq!(resized.mime_type, "image/jpeg");
 
     // Rename file on disk
@@ -87,7 +88,7 @@ fn test_lofty_flac_tag_and_cover_roundtrip_plus_worker() {
     let mut loaded_tracks = Vec::new();
     let mut finished = false;
     while Instant::now() < deadline {
-        if let Some(ev) = worker.try_recv() {
+        if let Some(ev) = worker.poll_event().unwrap() {
             match ev {
                 WorkerEvent::ScanBatch { tracks, .. } => loaded_tracks.extend(tracks),
                 WorkerEvent::ScanFinished { .. } => {
@@ -313,8 +314,10 @@ fn phase6_asf_matroska_flac_id3v2_wav_and_chapters_work() {
             next_id.set(cur + 1);
             cur
         };
-        let mut ropts = ReadOptions::default();
-        ropts.list_chapters_as_files = true;
+        let ropts = ReadOptions {
+            list_chapters_as_files: true,
+            ..Default::default()
+        };
         let subsongs = read_tracks_with_chapters(&mka_path, &alloc, &ropts).unwrap();
         assert_eq!(subsongs.len(), 2);
         assert_eq!(subsongs[0].subsong_index, Some(1));
@@ -426,7 +429,7 @@ fn phase6_asf_matroska_flac_id3v2_wav_and_chapters_work() {
         let ftyp = box_bytes(b"ftyp", b"M4B \x00\x00\x00\x00M4B ");
         std::fs::write(&mp4_path, [ftyp, moov].concat()).unwrap();
 
-        let mp4_chaps = extract_mp4_chapters(&mp4_path);
+        let mp4_chaps = extract_mp4_chapters(&mp4_path).unwrap();
         assert_eq!(mp4_chaps.len(), 2);
         assert_eq!(mp4_chaps[0].title, "Part A");
         assert_eq!(mp4_chaps[0].start_ms, 0);
@@ -481,13 +484,11 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
     let mut collected = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        while let Some(ev) = worker.try_recv() {
+        while let Some(ev) = worker.poll_event().unwrap() {
             match ev {
                 WorkerEvent::ScanBatch { tracks, .. } => collected.extend(tracks),
-                WorkerEvent::ScanFinished { .. } => {
-                    if collected.len() == 2 {
-                        break;
-                    }
+                WorkerEvent::ScanFinished { .. } if collected.len() == 2 => {
+                    break;
                 }
                 _ => {}
             }
@@ -534,7 +535,7 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
     let mut finished = false;
     let deadline2 = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline2 && !finished {
-        while let Some(ev) = worker.try_recv() {
+        while let Some(ev) = worker.poll_event().unwrap() {
             if matches!(ev, WorkerEvent::ScanFinished { .. }) {
                 finished = true;
             }
@@ -579,9 +580,11 @@ fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
     let tak_path = dir.path().join("lossless.tak");
     fs::write(&tak_path, b"tBaK\x00\x00\x00\x00DUMMYAUDIOBYTES").unwrap();
     assert!(is_ape_ext_path(&tak_path));
-    let mut tak_tags = TagData::default();
-    tak_tags.title = "TAK Song".to_string();
-    tak_tags.artist = "TAK Artist".to_string();
+    let tak_tags = TagData {
+        title: "TAK Song".to_string(),
+        artist: "TAK Artist".to_string(),
+        ..Default::default()
+    };
     save_ape_ext_tags(
         &tak_path,
         &tak_tags,
@@ -666,8 +669,10 @@ fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
         source_field: "WM/Mood".to_string(),
         target_field: "MY_MOOD".to_string(),
     }];
-    let mut asf_tags = TagData::default();
-    asf_tags.title = "WMA Song".to_string();
+    let mut asf_tags = TagData {
+        title: "WMA Song".to_string(),
+        ..Default::default()
+    };
     asf_tags.set_any("MY_MOOD", "Chill".to_string());
     save_asf_tags_with_mappings(
         &asf_path,
@@ -688,8 +693,10 @@ fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
         source_field: "MKV_NOTE".to_string(),
         target_field: "MAPPED_NOTE".to_string(),
     }];
-    let mut mkv_tags = TagData::default();
-    mkv_tags.title = "MKA Mapped".to_string();
+    let mut mkv_tags = TagData {
+        title: "MKA Mapped".to_string(),
+        ..Default::default()
+    };
     mkv_tags.set_any("MAPPED_NOTE", "Note123".to_string());
     save_matroska_tags_with_mappings(
         &mkv_path,

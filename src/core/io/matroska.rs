@@ -49,6 +49,7 @@ fn read_float_be(b: &[u8]) -> f64 {
     } else if b.len() == 8 {
         f64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
     } else {
+        tracing::warn!(len = b.len(), "Unexpected EBML float byte width");
         0.0
     }
 }
@@ -175,25 +176,30 @@ pub(super) fn read_matroska_tags_scan(
     read_matroska_tags_internal(path, rules, parse_covers, parse_chapters)
 }
 
-fn read_vint_from_file(f: &mut fs::File, is_size: bool) -> Option<(u64, usize, bool)> {
+fn read_vint_from_file(f: &mut fs::File, is_size: bool) -> Result<Option<(u64, usize, bool)>, String> {
     use std::io::Read;
     let mut first = [0u8; 1];
-    f.read_exact(&mut first).ok()?;
+    match f.read_exact(&mut first) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(format!("Failed reading Matroska VINT lead byte: {e}")),
+    }
     let len = first[0].leading_zeros() as usize + 1;
     let max_len = if is_size { 8 } else { 4 };
     if len > max_len {
-        return None;
+        return Err(format!("Invalid Matroska VINT length {len} (max {max_len})"));
     }
     let mut rest = [0u8; 7];
     if len > 1 {
-        f.read_exact(&mut rest[..len - 1]).ok()?;
+        f.read_exact(&mut rest[..len - 1])
+            .map_err(|e| format!("Failed reading Matroska VINT payload: {e}"))?;
     }
     if !is_size {
         let mut id = first[0] as u64;
         for &b in &rest[..len - 1] {
             id = (id << 8) | (b as u64);
         }
-        return Some((id, len, false));
+        return Ok(Some((id, len, false)));
     }
     let mask = if len == 8 { 0 } else { 0xFFu8 >> len };
     let mut val = (first[0] & mask) as u64;
@@ -204,7 +210,7 @@ fn read_vint_from_file(f: &mut fs::File, is_size: bool) -> Option<(u64, usize, b
         }
         val = (val << 8) | (b as u64);
     }
-    Some((val, len, all_ones))
+    Ok(Some((val, len, all_ones)))
 }
 
 fn read_matroska_tags_internal(
@@ -215,9 +221,17 @@ fn read_matroska_tags_internal(
 ) -> Result<MatroskaScanResult, String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = fs::File::open(path).map_err(|e| format!("Failed to read Matroska file: {e}"))?;
-    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let file_len = f
+        .metadata()
+        .map_err(|e| format!("Failed to stat Matroska file: {e}"))?
+        .len();
     let mut magic = [0u8; 4];
-    if file_len < 4 || f.read_exact(&mut magic).is_err() || magic != [0x1A, 0x45, 0xDF, 0xA3] {
+    if file_len < 4 {
+        return Err("Not a valid EBML / Matroska file (file too small).".to_string());
+    }
+    f.read_exact(&mut magic)
+        .map_err(|e| format!("Failed reading Matroska EBML header: {e}"))?;
+    if magic != [0x1A, 0x45, 0xDF, 0xA3] {
         return Err("Not a valid EBML / Matroska file.".to_string());
     }
     f.seek(SeekFrom::Start(0))
@@ -234,14 +248,13 @@ fn read_matroska_tags_internal(
     let mut seg_range: Option<(u64, u64)> = None;
     let mut pos = 0u64;
     while pos < file_len {
-        if f.seek(SeekFrom::Start(pos)).is_err() {
-            break;
-        }
-        let Some((id, id_len, _)) = read_vint_from_file(&mut f, false) else {
+        f.seek(SeekFrom::Start(pos))
+            .map_err(|e| format!("Failed seeking Matroska top-level element at {pos}: {e}"))?;
+        let Some((id, id_len, _)) = read_vint_from_file(&mut f, false)? else {
             break;
         };
-        let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true) else {
-            break;
+        let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true)? else {
+            return Err(format!("Truncated EBML element size at offset {pos}"));
         };
         let body_start = pos + id_len as u64 + sz_len as u64;
         let end = if unknown {
@@ -262,14 +275,13 @@ fn read_matroska_tags_internal(
     if let Some((seg_body_start, seg_end)) = seg_range {
         let mut spos = seg_body_start;
         while spos < seg_end {
-            if f.seek(SeekFrom::Start(spos)).is_err() {
-                break;
-            }
-            let Some((sid, id_len, _)) = read_vint_from_file(&mut f, false) else {
+            f.seek(SeekFrom::Start(spos))
+                .map_err(|e| format!("Failed seeking Matroska Segment child at {spos}: {e}"))?;
+            let Some((sid, id_len, _)) = read_vint_from_file(&mut f, false)? else {
                 break;
             };
-            let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true) else {
-                break;
+            let Some((sz, sz_len, unknown)) = read_vint_from_file(&mut f, true)? else {
+                return Err(format!("Truncated Matroska Segment child size at offset {spos}"));
             };
             let body_start = spos + id_len as u64 + sz_len as u64;
             let end = if unknown {
@@ -281,72 +293,73 @@ fn read_matroska_tags_internal(
             match sid as u32 {
                 0x1549A966 => {
                     let mut sbody = vec![0u8; payload_len];
-                    if f.read_exact(&mut sbody).is_ok() {
-                        iter_children(&sbody, |iid, ibody, _, _| match iid {
-                            0x2AD7B1 => {
-                                let v = read_uint_be(ibody);
-                                if v > 0 {
-                                    timecode_scale_ns = v;
-                                }
+                    f.read_exact(&mut sbody)
+                        .map_err(|e| format!("Failed reading Matroska Segment Info: {e}"))?;
+                    iter_children(&sbody, |iid, ibody, _, _| match iid {
+                        0x2AD7B1 => {
+                            let v = read_uint_be(ibody);
+                            if v > 0 {
+                                timecode_scale_ns = v;
                             }
-                            0x4489 => raw_duration = read_float_be(ibody),
-                            _ => {}
-                        });
-                    }
+                        }
+                        0x4489 => raw_duration = read_float_be(ibody),
+                        _ => {}
+                    });
                 }
                 0x1254C367 => {
                     let mut sbody = vec![0u8; payload_len];
-                    if f.read_exact(&mut sbody).is_ok() {
-                        iter_children(&sbody, |tid, tbody, _, _| {
-                            if tid == 0x7373 {
-                                iter_children(tbody, |ctid, ctbody, _, _| {
-                                    if ctid == 0x67C8 {
-                                        parse_simple_tag(ctbody, &mut tags, rules);
-                                    }
-                                });
-                            }
-                        });
-                    }
+                    f.read_exact(&mut sbody)
+                        .map_err(|e| format!("Failed reading Matroska Tags: {e}"))?;
+                    iter_children(&sbody, |tid, tbody, _, _| {
+                        if tid == 0x7373 {
+                            iter_children(tbody, |ctid, ctbody, _, _| {
+                                if ctid == 0x67C8 {
+                                    parse_simple_tag(ctbody, &mut tags, rules);
+                                }
+                            });
+                        }
+                    });
                 }
                 0x1941A469 => {
                     let mut sbody = vec![0u8; payload_len];
-                    if f.read_exact(&mut sbody).is_ok() {
-                        iter_children(&sbody, |aid, abody, _, _| {
-                            if aid == 0x61A7 {
-                                let mut fname = String::new();
-                                let mut mime = String::new();
-                                let mut has_data = false;
-                                let mut fdata = Vec::new();
-                                iter_children(abody, |fid, fbody, _, _| match fid {
-                                    0x466E => fname = String::from_utf8_lossy(fbody).to_string(),
-                                    0x4660 => mime = String::from_utf8_lossy(fbody).to_string(),
-                                    0x465C => {
-                                        has_data = !fbody.is_empty();
-                                        if parse_covers {
-                                            fdata = fbody.to_vec();
-                                        }
-                                    }
-                                    _ => {}
-                                });
-                                if has_data && mime.starts_with("image/") {
-                                    cover_count += 1;
-                                    if parse_covers && !fdata.is_empty() {
-                                        let kind = if fname.to_ascii_lowercase().contains("back") {
-                                            CoverKind::Back
-                                        } else {
-                                            CoverKind::Front
-                                        };
-                                        covers.push(CoverArt::from_bytes_typed(kind, mime, fdata));
+                    f.read_exact(&mut sbody)
+                        .map_err(|e| format!("Failed reading Matroska Attachments: {e}"))?;
+                    iter_children(&sbody, |aid, abody, _, _| {
+                        if aid == 0x61A7 {
+                            let mut fname = String::new();
+                            let mut mime = String::new();
+                            let mut has_data = false;
+                            let mut fdata = Vec::new();
+                            iter_children(abody, |fid, fbody, _, _| match fid {
+                                0x466E => fname = String::from_utf8_lossy(fbody).to_string(),
+                                0x4660 => mime = String::from_utf8_lossy(fbody).to_string(),
+                                0x465C => {
+                                    has_data = !fbody.is_empty();
+                                    if parse_covers {
+                                        fdata = fbody.to_vec();
                                     }
                                 }
+                                _ => {}
+                            });
+                            if has_data && mime.starts_with("image/") {
+                                cover_count += 1;
+                                if parse_covers && !fdata.is_empty() {
+                                    let kind = if fname.to_ascii_lowercase().contains("back") {
+                                        CoverKind::Back
+                                    } else {
+                                        CoverKind::Front
+                                    };
+                                    covers.push(CoverArt::from_bytes_typed(kind, mime, fdata));
+                                }
                             }
-                        });
-                    }
+                        }
+                    });
                 }
                 0x1043A770 if parse_chapters => {
                     let mut sbody = vec![0u8; payload_len];
-                    if f.read_exact(&mut sbody).is_ok() {
-                        iter_children(&sbody, |eid, ebody, _, _| {
+                    f.read_exact(&mut sbody)
+                        .map_err(|e| format!("Failed reading Matroska Chapters: {e}"))?;
+                    iter_children(&sbody, |eid, ebody, _, _| {
                             if eid == 0x45B9 {
                                 iter_children(ebody, |chid, chbody, _, _| {
                                     if chid == 0xB6 {
@@ -375,7 +388,6 @@ fn read_matroska_tags_internal(
                                 });
                             }
                         });
-                    }
                 }
                 _ => {}
             }
@@ -485,7 +497,7 @@ pub fn save_matroska_tags_with_mappings(
     rules: &[FieldMappingRule],
 ) -> Result<(), String> {
     let mut bytes = fs::read(path).map_err(|e| format!("Failed to read Matroska: {e}"))?;
-    if bytes.len() < 4 || &bytes[0..4] != [0x1A, 0x45, 0xDF, 0xA3] {
+    if bytes.len() < 4 || bytes[0..4] != [0x1A, 0x45, 0xDF, 0xA3] {
         return Err("Not a valid EBML / Matroska file.".to_string());
     }
 
@@ -529,12 +541,15 @@ pub fn save_matroska_tags_with_mappings(
                 let b = v.to_be_bytes();
                 vec![0xEC, b[0], b[1], b[2], b[3]]
             } else {
+                tracing::warn!(abs_s, abs_e, span, "Cannot void old Matroska element span; skipping");
                 continue;
             };
             bytes[abs_s..abs_s + size_bytes.len()].copy_from_slice(&size_bytes);
             for b in &mut bytes[abs_s + size_bytes.len()..abs_e] {
                 *b = 0;
             }
+        } else {
+            tracing::warn!(abs_s, abs_e, span, "Matroska element span < 2 bytes; cannot void");
         }
     }
 
@@ -578,6 +593,22 @@ pub fn save_matroska_tags_with_mappings(
         }
     }
 
-    fs::write(path, out).map_err(|e| format!("Failed to save Matroska: {e}"))
+    let tmp_path = path.with_extension("krate_tmp");
+    fs::write(&tmp_path, out).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp Matroska file");
+        }
+        format!("Failed to write temp Matroska ({}): {e}", tmp_path.display())
+    })?;
+    fs::rename(&tmp_path, path).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp Matroska file after rename failure");
+        }
+        format!("Failed to save Matroska ({}): {e}", path.display())
+    })
 }
 

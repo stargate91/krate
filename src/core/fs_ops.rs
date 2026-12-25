@@ -42,7 +42,14 @@ pub fn rename_track_to_path(old_path: &Path, target_path: &Path) -> Result<PathB
         let tmp = parent.join(format!(".__krate_tmp_{}", std::process::id()));
         fs::rename(old_path, &tmp).map_err(|e| format!("Temp rename failed: {e}"))?;
         if let Err(e) = fs::rename(&tmp, target_path) {
-            let _ = fs::rename(&tmp, old_path);
+            if let Err(rb_err) = fs::rename(&tmp, old_path) {
+                tracing::error!(
+                    tmp = %tmp.display(),
+                    old = %old_path.display(),
+                    error = %rb_err,
+                    "Failed to roll back case-only temp rename"
+                );
+            }
             return Err(format!("Rename failed: {e}"));
         }
     } else {
@@ -77,12 +84,36 @@ pub fn move_track_to_dir(src_path: &Path, dest_dir: &Path) -> Result<PathBuf, St
         fs::create_dir_all(dest_dir).map_err(|e| format!("Failed to create folder: {e}"))?;
     }
     let target = dest_dir.join(name);
-    match rename_track_to_path(src_path, &target) {
-        Ok(p) => Ok(p),
-        Err(_) => {
-            // Cross-device move fallback: copy then remove source
+    if target == src_path {
+        return Ok(target);
+    }
+    let is_case_only = src_path
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&target.to_string_lossy());
+    if target.exists() && !is_case_only {
+        return Err(format!("Target already exists: {}", target.display()));
+    }
+    match fs::rename(src_path, &target) {
+        Ok(()) => Ok(target),
+        Err(rename_err) => {
+            if is_case_only {
+                return rename_track_to_path(src_path, &target);
+            }
+            if rename_err.kind() != std::io::ErrorKind::CrossesDevices {
+                return Err(format!("Move failed: {rename_err}"));
+            }
+            // Cross-device move fallback: copy then remove source cleanly
             fs::copy(src_path, &target).map_err(|e| format!("Move (copy) failed: {e}"))?;
-            fs::remove_file(src_path).map_err(|e| format!("Move (cleanup) failed: {e}"))?;
+            if let Err(e) = fs::remove_file(src_path) {
+                if let Err(cleanup_err) = fs::remove_file(&target) {
+                    tracing::error!(
+                        target = %target.display(),
+                        error = %cleanup_err,
+                        "Failed to remove partial copied destination after source delete failure"
+                    );
+                }
+                return Err(format!("Move (cleanup) failed: {e}"));
+            }
             Ok(target)
         }
     }
@@ -96,13 +127,22 @@ pub fn prune_empty_parent_dirs(dirs: &[PathBuf]) {
     for dir in dirs {
         let mut cur = Some(dir.as_path());
         while let Some(p) = cur {
-            if p.read_dir().map(|mut d| d.next().is_none()).unwrap_or(false) {
-                if fs::remove_dir(p).is_err() {
+            match p.read_dir() {
+                Ok(mut d) => {
+                    if d.next().is_none() {
+                        if let Err(e) = fs::remove_dir(p) {
+                            tracing::debug!(path = %p.display(), error = %e, "Could not remove empty directory");
+                            break;
+                        }
+                        cur = p.parent();
+                    } else {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(path = %p.display(), error = %e, "Could not inspect directory for pruning");
                     break;
                 }
-                cur = p.parent();
-            } else {
-                break;
             }
         }
     }
@@ -123,12 +163,21 @@ pub fn move_companion_files_between_dirs(dir_moves: &[(PathBuf, PathBuf)]) -> us
         if old_dir == new_dir || !seen_pairs.insert((old_dir.clone(), new_dir.clone())) {
             continue;
         }
-        let Ok(entries) = fs::read_dir(old_dir) else {
-            continue;
+        let entries = match fs::read_dir(old_dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                tracing::warn!(dir = %old_dir.display(), error = %e, "Failed to list directory for companion files");
+                continue;
+            }
         };
         let files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
+            .filter_map(|ent| match ent {
+                Ok(e) => Some(e.path()),
+                Err(e) => {
+                    tracing::warn!(dir = %old_dir.display(), error = %e, "Failed reading directory entry");
+                    None
+                }
+            })
             .filter(|p| p.is_file())
             .collect();
         if files.iter().any(|p| is_supported_audio(p)) {
@@ -144,8 +193,24 @@ pub fn move_companion_files_between_dirs(dir_moves: &[(PathBuf, PathBuf)]) -> us
             }
             if let Some(name) = file.file_name() {
                 let target = new_dir.join(name);
-                if !target.exists() && rename_track_to_path(&file, &target).is_ok() {
-                    moved += 1;
+                if !target.exists() {
+                    match rename_track_to_path(&file, &target) {
+                        Ok(_) => moved += 1,
+                        Err(e) => {
+                            tracing::warn!(
+                                src = %file.display(),
+                                dest = %target.display(),
+                                error = %e,
+                                "Failed to move companion file"
+                            );
+                        }
+                    }
+                } else {
+                    tracing::debug!(
+                        src = %file.display(),
+                        dest = %target.display(),
+                        "Skipping companion file move because destination already exists"
+                    );
                 }
             }
         }
@@ -233,25 +298,35 @@ pub fn resolve_cover_import_path(track_dir: &Path, pattern: &str) -> Option<Path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(pat);
-        if let Ok(entries) = std::fs::read_dir(&search_dir) {
-            let mut candidates: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|name| {
-                                let low = name.to_ascii_lowercase();
-                                let is_img = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
-                                    .iter()
-                                    .any(|ext| low.ends_with(&format!(".{ext}")));
-                                is_img && wildcard_matches_ci(file_glob, name)
-                            })
-                })
-                .collect();
-            candidates.sort();
-            return candidates.into_iter().next();
+        match std::fs::read_dir(&search_dir) {
+            Ok(entries) => {
+                let mut candidates: Vec<PathBuf> = entries
+                    .filter_map(|res| match res {
+                        Ok(e) => Some(e.path()),
+                        Err(e) => {
+                            tracing::warn!(dir = %search_dir.display(), error = %e, "Failed reading cover glob directory entry");
+                            None
+                        }
+                    })
+                    .filter(|p| {
+                        p.is_file()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|name| {
+                                    let low = name.to_ascii_lowercase();
+                                    let is_img = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
+                                        .iter()
+                                        .any(|ext| low.ends_with(&format!(".{ext}")));
+                                    is_img && wildcard_matches_ci(file_glob, name)
+                                })
+                    })
+                    .collect();
+                candidates.sort();
+                return candidates.into_iter().next();
+            }
+            Err(e) => {
+                tracing::debug!(dir = %search_dir.display(), error = %e, "Failed to search cover glob directory");
+            }
         }
     }
     None

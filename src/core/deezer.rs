@@ -7,13 +7,26 @@ use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry}
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 
 #[derive(Debug, Deserialize)]
+struct DeezerApiError {
+    #[serde(default, rename = "type")]
+    err_type: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    code: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
 struct DeezerSearchResp {
     #[serde(default)]
     data: Vec<DeezerSearchAlbum>,
+    #[serde(default)]
+    error: Option<DeezerApiError>,
 }
 
 #[derive(Debug, Deserialize)]
 struct DeezerSearchAlbum {
+    #[serde(default)]
     id: u64,
     #[serde(default)]
     title: String,
@@ -33,6 +46,7 @@ struct DeezerArtist {
 
 #[derive(Debug, Deserialize)]
 struct DeezerAlbumApi {
+    #[serde(default)]
     id: u64,
     #[serde(default)]
     title: String,
@@ -54,6 +68,8 @@ struct DeezerAlbumApi {
     genres: Option<DeezerGenresWrap>,
     #[serde(default)]
     tracks: Option<DeezerTracksWrap>,
+    #[serde(default)]
+    error: Option<DeezerApiError>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +127,14 @@ pub fn build_deezer_search_url(artist: &str, album: &str) -> Result<String, Stri
 pub fn parse_deezer_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, String> {
     let resp: DeezerSearchResp =
         serde_json::from_str(body).map_err(|e| format!("Deezer JSON parse error: {e}"))?;
+    if let Some(err) = resp.error {
+        return Err(format!(
+            "Deezer API error ({}{}): {}",
+            err.err_type,
+            err.code.map(|c| format!(" #{c}")).unwrap_or_default(),
+            err.message
+        ));
+    }
     Ok(resp
         .data
         .into_iter()
@@ -132,6 +156,14 @@ pub fn parse_deezer_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, Str
 pub fn parse_deezer_release_json(body: &str) -> Result<(MbReleaseDetail, Option<String>), String> {
     let alb: DeezerAlbumApi =
         serde_json::from_str(body).map_err(|e| format!("Deezer album JSON error: {e}"))?;
+    if let Some(err) = alb.error {
+        return Err(format!(
+            "Deezer API error ({}{}): {}",
+            err.err_type,
+            err.code.map(|c| format!(" #{c}")).unwrap_or_default(),
+            err.message
+        ));
+    }
     let album_artist = alb.artist.map(|a| a.name).unwrap_or_default();
     let genre = alb
         .genres
@@ -223,7 +255,11 @@ pub fn fetch_deezer_release(
     id: &str,
     fetch_cover: bool,
 ) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
-    let url = format!("https://api.deezer.com/album/{}", id.trim());
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return (Err("Deezer album ID cannot be empty.".to_string()), None);
+    }
+    let url = format!("https://api.deezer.com/album/{trimmed}");
     let agent = build_agent();
     let body = match agent
         .get(&url)

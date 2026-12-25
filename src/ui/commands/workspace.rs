@@ -43,6 +43,7 @@ impl KrateApp {
                     self.status_message = "Playlist / CUE contains no audio entries.".to_string();
                 }
                 Err(e) => {
+                    tracing::warn!(path = %pl_path.display(), error = %e, "Failed to open playlist or CUE sheet");
                     self.status_message = e;
                 }
             }
@@ -219,8 +220,8 @@ impl KrateApp {
         self.worker.send(WorkerCommand::SaveTracks {
             tracks: to_save,
             options: SaveOptions {
-                use_id3v23: self.settings.use_id3v23,
-                remove_others: self.settings.remove_legacy_tags,
+                remove_others: self.settings.tag_config.remove.id3v1
+                    && self.settings.tag_config.remove.ape,
                 tag_config: self.settings.tag_config.clone(),
                 preserve_mtime: self.settings.preserve_mtime,
                 field_mappings: self.settings.field_mappings.clone(),

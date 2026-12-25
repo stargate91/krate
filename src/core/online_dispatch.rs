@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::core::acoustid::lookup_acoustid;
@@ -17,9 +16,6 @@ use crate::core::musicbrainz::{fetch_release_detail, search_releases};
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
-use crate::core::src_script::{
-    SrcScriptDef, fetch_src_release_with_settings, search_src_script_with_settings,
-};
 use crate::core::websources::{WebSourceDef, fetch_websource_release, search_websource};
 
 pub struct OnlineSearchRequest {
@@ -34,9 +30,6 @@ pub struct OnlineSearchRequest {
     pub sample_path: Option<PathBuf>,
     pub track_durations_secs: Vec<u64>,
     pub web_sources: Vec<WebSourceDef>,
-    pub src_scripts: Vec<SrcScriptDef>,
-    pub src_settings: HashMap<String, String>,
-    pub src_search_by_idx: usize,
 }
 
 pub struct OnlineReleaseFetchRequest {
@@ -50,30 +43,10 @@ pub struct OnlineReleaseFetchRequest {
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
     pub web_sources: Vec<WebSourceDef>,
-    pub src_scripts: Vec<SrcScriptDef>,
-    pub src_settings: HashMap<String, String>,
-}
-
-pub fn format_src_search_query(
-    def: &SrcScriptDef,
-    artist: &str,
-    album: &str,
-    search_by_idx: usize,
-) -> String {
-    let artist_t = artist.trim();
-    let album_t = album.trim();
-    let combined = format!("{artist_t} {album_t}").trim().to_string();
-    if let Some((_, tpl)) = def.search_by.get(search_by_idx) {
-        tpl.replace("%artist%", artist_t)
-            .replace("%album%", album_t)
-            .replace("%s", &combined)
-    } else {
-        combined
-    }
 }
 
 pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseSummary>, String> {
-    match &req.provider {
+    let res = match &req.provider {
         OnlineProvider::MusicBrainz => search_releases(&req.artist, &req.album),
         OnlineProvider::Discogs => search_discogs_with_mode(
             &req.artist,
@@ -108,20 +81,11 @@ pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseS
                 Err(format!("Web source '{name}' not found."))
             }
         }
-        OnlineProvider::SrcScript(name) => {
-            if let Some(def) = req.src_scripts.iter().find(|s| &s.name == name) {
-                let q = format_src_search_query(
-                    def,
-                    &req.artist,
-                    &req.album,
-                    req.src_search_by_idx,
-                );
-                search_src_script_with_settings(def, &q, &req.src_settings)
-            } else {
-                Err(format!(".src script '{name}' not found."))
-            }
-        }
+    };
+    if let Err(ref e) = res {
+        tracing::warn!(provider = %req.provider.label(), error = %e, "Online search failed");
     }
+    res
 }
 
 pub type OnlineReleaseFetchResult = (
@@ -132,7 +96,7 @@ pub type OnlineReleaseFetchResult = (
 pub fn execute_online_release_fetch(
     req: &OnlineReleaseFetchRequest,
 ) -> OnlineReleaseFetchResult {
-    match &req.provider {
+    let (d, c) = match &req.provider {
         OnlineProvider::MusicBrainz | OnlineProvider::AcoustId => {
             let d = fetch_release_detail(&req.id);
             let c = if req.fetch_cover && d.is_ok() {
@@ -192,19 +156,13 @@ pub fn execute_online_release_fetch(
                 (Err(format!("Web source '{name}' not found.")), None)
             }
         }
-        OnlineProvider::SrcScript(name) => {
-            if let Some(def) = req.src_scripts.iter().find(|s| &s.name == name) {
-                let (d, c_opt) = fetch_src_release_with_settings(
-                    def,
-                    &req.id,
-                    req.fetch_cover,
-                    &req.src_settings,
-                );
-                (d, c_opt.map(|r| r.map(|art| vec![art])))
-            } else {
-                (Err(format!(".src script '{name}' not found.")), None)
-            }
-        }
+    };
+    if let Err(ref e) = d {
+        tracing::warn!(provider = %req.provider.label(), id = %req.id, error = %e, "Online release fetch failed");
     }
+    if let Some(Err(ref e)) = c {
+        tracing::warn!(provider = %req.provider.label(), id = %req.id, error = %e, "Online cover fetch failed");
+    }
+    (d, c)
 }
 

@@ -29,7 +29,6 @@ pub enum OnlineProvider {
     AcoustId,
     GnuDb,
     WebSource(String),
-    SrcScript(String),
 }
 
 impl OnlineProvider {
@@ -44,7 +43,6 @@ impl OnlineProvider {
             OnlineProvider::AcoustId => "AcoustID (Audio Fingerprint)".to_string(),
             OnlineProvider::GnuDb => "GnuDB / Freedb (TOC)".to_string(),
             OnlineProvider::WebSource(name) => format!("Web Source: {name}"),
-            OnlineProvider::SrcScript(name) => format!("Mp3tag .src: {name}"),
         }
     }
 }

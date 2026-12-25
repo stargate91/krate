@@ -7,7 +7,7 @@ mod tokens;
 
 pub use crate::core::text_util::{decode_text_bytes_lossy, levenshtein_distance};
 pub use eval::{
-    EvalState, TemplateContext, eval_template_ctx, eval_template_with_state, format_tag_template,
+    EvalState, TemplateContext, eval_template_ctx, eval_template_with_state,
     format_track_template,
 };
 pub use parser::{

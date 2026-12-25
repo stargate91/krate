@@ -24,45 +24,15 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             ui.end_row();
 
             ui.label("Write");
-            if ui
-                .checkbox(&mut app.settings.tag_config.write.id3v2, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
-            if ui
-                .checkbox(&mut app.settings.tag_config.write.ape, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
-            if ui
-                .checkbox(&mut app.settings.tag_config.write.id3v1, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
+            ui.checkbox(&mut app.settings.tag_config.write.id3v2, "");
+            ui.checkbox(&mut app.settings.tag_config.write.ape, "");
+            ui.checkbox(&mut app.settings.tag_config.write.id3v1, "");
             ui.end_row();
 
             ui.label("Remove on save");
-            if ui
-                .checkbox(&mut app.settings.tag_config.remove.id3v2, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
-            if ui
-                .checkbox(&mut app.settings.tag_config.remove.ape, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
-            if ui
-                .checkbox(&mut app.settings.tag_config.remove.id3v1, "")
-                .changed()
-            {
-                app.settings.sync_legacy_tag_flags_from_config();
-            }
+            ui.checkbox(&mut app.settings.tag_config.remove.id3v2, "");
+            ui.checkbox(&mut app.settings.tag_config.remove.ape, "");
+            ui.checkbox(&mut app.settings.tag_config.remove.id3v1, "");
             ui.end_row();
         });
 
@@ -73,16 +43,11 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         Id3v2Encoding::V23Utf16,
         Id3v2Encoding::V23Iso8859_1,
     ] {
-        if ui
-            .radio_value(
-                &mut app.settings.tag_config.id3v2_encoding,
-                enc,
-                enc.label(),
-            )
-            .changed()
-        {
-            app.settings.sync_legacy_tag_flags_from_config();
-        }
+        ui.radio_value(
+            &mut app.settings.tag_config.id3v2_encoding,
+            enc,
+            enc.label(),
+        );
     }
     ui.horizontal(|ui| {
         ui.label("Default ID3v2 language (COMM/USLT/SYLT):");

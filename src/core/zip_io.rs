@@ -34,9 +34,13 @@ pub fn write_zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     for (raw_name, data) in entries {
         let name = raw_name.replace('\\', "/");
         let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len())
+            .expect("ZIP entry filename exceeds 64 KiB limit");
         let crc = crc32(data);
-        let size = data.len() as u32;
-        let local_offset = out.len() as u32;
+        let size = u32::try_from(data.len())
+            .expect("ZIP entry payload exceeds 4 GiB Stored ZIP limit");
+        let local_offset = u32::try_from(out.len())
+            .expect("ZIP archive exceeds 4 GiB offset limit");
 
         // Local file header (30 bytes + filename)
         out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
@@ -48,7 +52,7 @@ pub fn write_zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // extra len
         out.extend_from_slice(name_bytes);
         out.extend_from_slice(data);
@@ -64,7 +68,7 @@ pub fn write_zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         central_dir.extend_from_slice(&crc.to_le_bytes());
         central_dir.extend_from_slice(&size.to_le_bytes());
         central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central_dir.extend_from_slice(&name_len.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes()); // extra len
         central_dir.extend_from_slice(&0u16.to_le_bytes()); // comment len
         central_dir.extend_from_slice(&0u16.to_le_bytes()); // disk number
@@ -74,9 +78,9 @@ pub fn write_zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         central_dir.extend_from_slice(name_bytes);
     }
 
-    let cd_offset = out.len() as u32;
-    let cd_size = central_dir.len() as u32;
-    let count = entries.len() as u16;
+    let cd_offset = u32::try_from(out.len()).expect("ZIP central directory offset overflow");
+    let cd_size = u32::try_from(central_dir.len()).expect("ZIP central directory size overflow");
+    let count = u16::try_from(entries.len()).expect("ZIP entry count exceeds 65535 limit");
 
     out.extend_from_slice(&central_dir);
     // End of Central Directory (22 bytes)
@@ -131,6 +135,7 @@ pub fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> 
         if pos + 46 > bytes.len() || bytes[pos..pos + 4] != [0x50, 0x4B, 0x01, 0x02] {
             return Err("Corrupt ZIP Central Directory.".to_string());
         }
+        let flags = u16::from_le_bytes([bytes[pos + 8], bytes[pos + 9]]);
         let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
         let expected_crc = u32::from_le_bytes([
             bytes[pos + 16],
@@ -159,7 +164,13 @@ pub fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> 
         if name_end > bytes.len() {
             return Err("Corrupt ZIP filename entry.".to_string());
         }
-        let name = String::from_utf8_lossy(&bytes[name_start..name_end]).to_string();
+        let name = if (flags & 0x0800) != 0 {
+            std::str::from_utf8(&bytes[name_start..name_end])
+                .map_err(|e| format!("Invalid UTF-8 ZIP filename entry: {e}"))?
+                .to_string()
+        } else {
+            String::from_utf8_lossy(&bytes[name_start..name_end]).to_string()
+        };
         pos = name_end + extra_len + comment_len;
 
         if name.ends_with('/') {

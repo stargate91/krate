@@ -42,7 +42,13 @@ struct FileMeta {
 
 impl FileMeta {
     fn from_path(path: &Path) -> Self {
-        let meta = fs::metadata(path).ok();
+        let meta = match fs::metadata(path) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::debug!(path = %path.display(), error = %e, "Failed to read file metadata");
+                None
+            }
+        };
         Self {
             file_size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
             file_mod_date: meta
@@ -217,14 +223,17 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = mpeg.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.ape
                 && let Some(ape) = mpeg.ape()
             {
+                tag_read = "APEv2".to_string();
                 cover_count = read_ape_into(ape, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v1
                 && let Some(id3v1) = mpeg.id3v1()
             {
+                tag_read = "ID3v1".to_string();
                 let generic = Tag::from(id3v1.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -241,10 +250,12 @@ pub fn read_track_and_covers_with_options(
                 present_types.push("ID3v2");
             }
             if let Some(vc) = flac.vorbis_comments() {
+                tag_read = "Vorbis".to_string();
                 read_vorbis_into(vc, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v2
                 && let Some(id3v2) = flac.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             }
             cover_count = flac.pictures().len();
@@ -258,6 +269,7 @@ pub fn read_track_and_covers_with_options(
             let vf = VorbisFile::read_from(&mut r, parse_opts)
                 .map_err(|e| format!("Failed to read Vorbis ({}): {e}", path.display()))?;
             present_types.push("Vorbis");
+            tag_read = "Vorbis".to_string();
             cover_count = read_vorbis_into(vf.vorbis_comments(), &opts.field_mappings, &mut tags);
             tagged_file_opt = Some(vf.into());
         }
@@ -266,6 +278,7 @@ pub fn read_track_and_covers_with_options(
             let of = OpusFile::read_from(&mut r, parse_opts)
                 .map_err(|e| format!("Failed to read Opus ({}): {e}", path.display()))?;
             present_types.push("Vorbis");
+            tag_read = "Vorbis".to_string();
             cover_count = read_vorbis_into(of.vorbis_comments(), &opts.field_mappings, &mut tags);
             tagged_file_opt = Some(of.into());
         }
@@ -274,6 +287,7 @@ pub fn read_track_and_covers_with_options(
             let sf = SpeexFile::read_from(&mut r, parse_opts)
                 .map_err(|e| format!("Failed to read Speex ({}): {e}", path.display()))?;
             present_types.push("Vorbis");
+            tag_read = "Vorbis".to_string();
             cover_count = read_vorbis_into(sf.vorbis_comments(), &opts.field_mappings, &mut tags);
             tagged_file_opt = Some(sf.into());
         }
@@ -283,6 +297,7 @@ pub fn read_track_and_covers_with_options(
                 .map_err(|e| format!("Failed to read MP4 ({}): {e}", path.display()))?;
             if let Some(ilst) = mp4.ilst() {
                 present_types.push("MP4");
+                tag_read = "MP4".to_string();
                 cover_count = read_ilst_into(ilst, &opts.field_mappings, &mut tags);
             }
             tagged_file_opt = Some(mp4.into());
@@ -303,14 +318,17 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.ape
                 && let Some(ape) = ape_f.ape()
             {
+                tag_read = "APEv2".to_string();
                 cover_count = read_ape_into(ape, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v2
                 && let Some(id3v2) = ape_f.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v1
                 && let Some(id3v1) = ape_f.id3v1()
             {
+                tag_read = "ID3v1".to_string();
                 let generic = Tag::from(id3v1.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -329,10 +347,12 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.ape
                 && let Some(ape) = wv.ape()
             {
+                tag_read = "APEv2".to_string();
                 cover_count = read_ape_into(ape, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v1
                 && let Some(id3v1) = wv.id3v1()
             {
+                tag_read = "ID3v1".to_string();
                 let generic = Tag::from(id3v1.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -351,10 +371,12 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.ape
                 && let Some(ape) = mpc.ape()
             {
+                tag_read = "APEv2".to_string();
                 cover_count = read_ape_into(ape, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v1
                 && let Some(id3v1) = mpc.id3v1()
             {
+                tag_read = "ID3v1".to_string();
                 let generic = Tag::from(id3v1.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -373,8 +395,10 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = wav.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if let Some(riff) = wav.riff_info() {
+                tag_read = "RIFF".to_string();
                 let generic = Tag::from(riff.clone());
                 read_generic_tag_into(
                     &generic,
@@ -398,8 +422,10 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = aiff.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if let Some(chunks) = aiff.text_chunks() {
+                tag_read = "AIFF".to_string();
                 let generic = Tag::from(chunks.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -415,6 +441,7 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = dsf.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             }
             tagged_file_opt = Some(dsf.into());
@@ -432,8 +459,10 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = dff.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if let Some(chunks) = dff.text_chunks() {
+                tag_read = "DFF".to_string();
                 let generic = Tag::from(chunks.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -452,10 +481,12 @@ pub fn read_track_and_covers_with_options(
             if opts.tag_config.read.id3v2
                 && let Some(id3v2) = aac.id3v2()
             {
+                tag_read = "ID3v2".to_string();
                 cover_count = read_id3v2_into(id3v2, &opts.field_mappings, &mut tags);
             } else if opts.tag_config.read.id3v1
                 && let Some(id3v1) = aac.id3v1()
             {
+                tag_read = "ID3v1".to_string();
                 let generic = Tag::from(id3v1.clone());
                 read_generic_tag_into(&generic, None, &opts.field_mappings, &mut tags);
             }
@@ -494,9 +525,15 @@ pub fn read_track_and_covers_with_options(
 
     let out_covs = if extract_covers && cover_count > 0 {
         flac_covers.or_else(|| {
-            tf.primary_tag()
-                .or_else(|| tf.first_tag())
-                .map(|t| pictures_to_cover_arts(t.pictures()))
+            let tag_opt = match tag_read.as_str() {
+                "ID3v2" => tf.tag(lofty::tag::TagType::Id3v2),
+                "APEv2" => tf.tag(lofty::tag::TagType::Ape),
+                "Vorbis" => tf.tag(lofty::tag::TagType::VorbisComments),
+                "MP4" => tf.tag(lofty::tag::TagType::Mp4Ilst),
+                _ => tf.primary_tag().or_else(|| tf.first_tag()),
+            }
+            .or_else(|| tf.primary_tag().or_else(|| tf.first_tag()));
+            tag_opt.map(|t| pictures_to_cover_arts(t.pictures()))
         })
     } else {
         None
@@ -507,9 +544,6 @@ pub fn read_track_and_covers_with_options(
     } else {
         present_types.join(", ")
     };
-    if tag_read.is_empty() && !present_types.is_empty() {
-        tag_read = present_types[0].to_string();
-    }
 
     Ok((
         fmeta.into_track(

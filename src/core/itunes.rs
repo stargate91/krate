@@ -269,7 +269,11 @@ pub fn fetch_itunes_release_with_options(
     fetch_cover: bool,
     opts: &ItunesSearchOptions,
 ) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
-    let url = build_itunes_lookup_url(id, opts);
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return (Err("iTunes/Apple Music collection ID cannot be empty.".to_string()), None);
+    }
+    let url = build_itunes_lookup_url(trimmed, opts);
     let agent = build_agent();
     let body = match agent
         .get(&url)

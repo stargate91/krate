@@ -549,7 +549,7 @@ impl<'a> Parser<'a> {
                             exact_lower: val.to_lowercase(),
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 "HAS" => {
                     self.next();
@@ -559,17 +559,21 @@ impl<'a> Parser<'a> {
                             needle_lower: val.to_lowercase(),
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 "MATCHES" => {
                     self.next();
                     if let Some(Tok::Word(pat)) = self.next() {
-                        if let Ok(regex) = RegexBuilder::new(pat).case_insensitive(true).build() {
-                            return FilterExpr::Matches { field, regex };
+                        match RegexBuilder::new(pat).case_insensitive(true).build() {
+                            Ok(regex) => return FilterExpr::Matches { field, regex },
+                            Err(e) => {
+                                tracing::warn!(pattern = %pat, error = %e, "Invalid MATCHES filter regex");
+                                return FilterExpr::Not(Box::new(FilterExpr::True));
+                            }
                         }
-                        return FilterExpr::Not(Box::new(FilterExpr::True));
                     }
-                    return FilterExpr::True;
+                    tracing::warn!("MATCHES filter operator missing pattern operand");
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 "EQUAL" => {
                     self.next();
@@ -586,7 +590,7 @@ impl<'a> Parser<'a> {
                             exact_lower: val.to_lowercase(),
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 "GREATER" => {
                     self.next();
@@ -604,7 +608,7 @@ impl<'a> Parser<'a> {
                             value: val.clone(),
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 "LESS" => {
                     self.next();
@@ -622,7 +626,7 @@ impl<'a> Parser<'a> {
                             value: val.clone(),
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 ">=" | "<=" | ">" | "<" | "=" => {
                     let cmp = match op_word.as_str() {
@@ -642,7 +646,7 @@ impl<'a> Parser<'a> {
                             value: n,
                         };
                     }
-                    return FilterExpr::True;
+                    return FilterExpr::Not(Box::new(FilterExpr::True));
                 }
                 _ => {}
             }
@@ -690,8 +694,8 @@ impl<'a> Parser<'a> {
 
 fn parse_bool_word(s: &str) -> Option<bool> {
     match s {
-        "true" | "1" | "yes" | "igen" => Some(true),
-        "false" | "0" | "no" | "nem" => Some(false),
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
         _ => None,
     }
 }

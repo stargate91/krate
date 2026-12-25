@@ -255,8 +255,7 @@ pub fn parse_discogs_release_and_images_json(
         if tr.kind == "heading" {
             let digits: String = tr.title.chars().filter(|c| c.is_ascii_digit()).collect();
             if let Ok(d) = digits.parse::<u32>()
-                && d >= 1
-                && d <= 99
+                && (1..=99).contains(&d)
             {
                 current_disc = d;
             }

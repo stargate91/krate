@@ -190,11 +190,13 @@ mod tests {
 
     #[test]
     fn queue_and_summarize_cover_states() {
-        let mut ws = WorkspaceState::default();
-        ws.tracks = vec![
-            dummy_track(1, CoverEdit::Unchanged { cover_count: 1 }),
-            dummy_track(2, CoverEdit::Unchanged { cover_count: 0 }),
-        ];
+        let mut ws = WorkspaceState {
+            tracks: vec![
+                dummy_track(1, CoverEdit::Unchanged { cover_count: 1 }),
+                dummy_track(2, CoverEdit::Unchanged { cover_count: 0 }),
+            ],
+            ..Default::default()
+        };
         ws.rebuild_track_index();
 
         let mut cache = CoverCache::default();

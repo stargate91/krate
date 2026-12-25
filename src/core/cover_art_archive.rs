@@ -55,38 +55,64 @@ pub fn fetch_cover_art_with_options(
     res: CoverResolution,
     fetch_all: bool,
 ) -> Result<Vec<CoverArt>, String> {
+    let trimmed = mbid.trim();
+    if trimmed.is_empty() {
+        return Err("MusicBrainz release MBID cannot be empty.".to_string());
+    }
     let agent = build_agent();
-    let index_url = format!("https://coverartarchive.org/release/{mbid}");
-    if let Ok(resp) = agent.get(&index_url).header("User-Agent", USER_AGENT).call()
-        && let Ok(idx) = resp.into_body().read_json::<CaaIndexResponse>()
-        && !idx.images.is_empty()
-    {
-        let limit = if fetch_all { 6 } else { 1 };
-        let mut covers = Vec::new();
-        for img in idx.images.iter().take(limit) {
-            let chosen_url = match res {
-                CoverResolution::Thumb250 => img.thumbnails.s250.as_deref().unwrap_or(&img.image),
-                CoverResolution::Medium500 => img.thumbnails.s500.as_deref().unwrap_or(&img.image),
-                CoverResolution::Large1200 => img.thumbnails.s1200.as_deref().unwrap_or(&img.image),
-                CoverResolution::Original => &img.image,
-            };
-            if chosen_url.is_empty() {
-                continue;
+    let index_url = format!("https://coverartarchive.org/release/{trimmed}");
+    match agent.get(&index_url).header("User-Agent", USER_AGENT).call() {
+        Ok(resp) => {
+            let idx = resp
+                .into_body()
+                .read_json::<CaaIndexResponse>()
+                .map_err(|e| {
+                    tracing::warn!(mbid = %trimmed, error = %e, "Failed parsing Cover Art Archive index JSON");
+                    format!("Cover Art Archive index parse error: {e}")
+                })?;
+            if idx.images.is_empty() {
+                return Err("No cover art entries returned by Cover Art Archive.".to_string());
             }
-            if let Ok(art) = fetch_cover_from_url(
-                &agent,
-                chosen_url,
-                USER_AGENT,
-                caa_types_to_kind(img),
-                "Cover Art Archive download failed",
-                "Cover Art Archive read error",
-            ) {
-                covers.push(art);
+            let limit = if fetch_all { 6 } else { 1 };
+            let mut covers = Vec::new();
+            let mut last_err: Option<String> = None;
+            for img in idx.images.iter().take(limit) {
+                let chosen_url = match res {
+                    CoverResolution::Thumb250 => img.thumbnails.s250.as_deref().unwrap_or(&img.image),
+                    CoverResolution::Medium500 => img.thumbnails.s500.as_deref().unwrap_or(&img.image),
+                    CoverResolution::Large1200 => img.thumbnails.s1200.as_deref().unwrap_or(&img.image),
+                    CoverResolution::Original => &img.image,
+                };
+                if chosen_url.is_empty() {
+                    continue;
+                }
+                match fetch_cover_from_url(
+                    &agent,
+                    chosen_url,
+                    USER_AGENT,
+                    caa_types_to_kind(img),
+                    "Cover Art Archive download failed",
+                    "Cover Art Archive read error",
+                ) {
+                    Ok(art) => covers.push(art),
+                    Err(e) => {
+                        tracing::warn!(mbid = %trimmed, url = %chosen_url, error = %e, "Cover Art Archive image download failed");
+                        last_err = Some(e);
+                    }
+                }
             }
+            if !covers.is_empty() {
+                covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+                return Ok(covers);
+            }
+            return Err(last_err.unwrap_or_else(|| "No valid cover URLs in Cover Art Archive index.".to_string()));
         }
-        if !covers.is_empty() {
-            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-            return Ok(covers);
+        Err(ureq::Error::StatusCode(404)) => {
+            tracing::debug!(mbid = %trimmed, "Cover Art Archive index returned 404; trying direct /front endpoint");
+        }
+        Err(e) => {
+            tracing::warn!(mbid = %trimmed, error = %e, "Cover Art Archive index request failed");
+            return Err(format!("Cover Art Archive index request failed: {e}"));
         }
     }
 
@@ -96,7 +122,7 @@ pub fn fetch_cover_art_with_options(
         CoverResolution::Large1200 => "front-1200",
         CoverResolution::Original => "front",
     };
-    let url = format!("https://coverartarchive.org/release/{mbid}/{suffix}");
+    let url = format!("https://coverartarchive.org/release/{trimmed}/{suffix}");
     let art = fetch_cover_from_url(
         &agent,
         &url,

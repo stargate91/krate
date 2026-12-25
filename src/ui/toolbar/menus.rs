@@ -33,10 +33,6 @@ pub(super) fn show_menu_bar(
                 ui.close();
                 app.open_folder_dialog(false);
             }
-            if ui.button("Change Directory...  Ctrl+N").clicked() {
-                ui.close();
-                app.open_folder_dialog(false);
-            }
             if !app.settings.recent_folders.is_empty() {
                 ui.menu_button("Recent Folders", |ui| {
                     let recents = app.settings.recent_folders.clone();
@@ -137,17 +133,19 @@ pub(super) fn show_menu_bar(
                 app.refresh_workspace();
             }
             ui.separator();
-            if ui
-                .checkbox(&mut app.settings.use_id3v23, s.menu_id3v23)
-                .changed()
-            {
-                app.settings.sync_tag_config_from_legacy_flags();
+            let mut is_v23 = app.settings.tag_config.id3v2_encoding.is_v23();
+            if ui.checkbox(&mut is_v23, s.menu_id3v23).changed() {
+                app.settings.tag_config.id3v2_encoding = if is_v23 {
+                    crate::core::settings::Id3v2Encoding::V23Utf16
+                } else {
+                    crate::core::settings::Id3v2Encoding::V24Utf8
+                };
             }
-            if ui
-                .checkbox(&mut app.settings.remove_legacy_tags, s.menu_strip_legacy)
-                .changed()
-            {
-                app.settings.sync_tag_config_from_legacy_flags();
+            let mut strip_legacy =
+                app.settings.tag_config.remove.id3v1 && app.settings.tag_config.remove.ape;
+            if ui.checkbox(&mut strip_legacy, s.menu_strip_legacy).changed() {
+                app.settings.tag_config.remove.id3v1 = strip_legacy;
+                app.settings.tag_config.remove.ape = strip_legacy;
             }
             if ui.button(s.menu_options).clicked() {
                 ui.close();
@@ -356,6 +354,7 @@ pub(super) fn show_menu_bar(
                             if ui.add_enabled(has_tracks, egui::Button::new(lbl)).clicked() {
                                 ui.close();
                                 if let Err(e) = app.execute_action_groups(&[grp]) {
+                                    tracing::warn!(error = %e, "Failed running action group from menu");
                                     app.status_message = e;
                                 }
                             }
@@ -366,6 +365,7 @@ pub(super) fn show_menu_bar(
                     if ui.add_enabled(has_tracks, egui::Button::new(&grp.name)).clicked() {
                         ui.close();
                         if let Err(e) = app.execute_action_groups(&[grp]) {
+                            tracing::warn!(error = %e, "Failed running action group from menu");
                             app.status_message = e;
                         }
                     }
@@ -452,24 +452,6 @@ pub(super) fn show_menu_bar(
             {
                 ui.close();
                 app.open_tag_source(OnlineProvider::GnuDb, None);
-            }
-            let src_names: Vec<String> = app
-                .definitions
-                .src_scripts
-                .iter()
-                .map(|s| s.name.clone())
-                .collect();
-            if !src_names.is_empty() {
-                ui.separator();
-                for name in src_names {
-                    if ui
-                        .add_enabled(has_tracks, egui::Button::new(format!(".src: {name}")))
-                        .clicked()
-                    {
-                        ui.close();
-                        app.open_tag_source(OnlineProvider::SrcScript(name), None);
-                    }
-                }
             }
             ui.separator();
             let last_lbl = format!(

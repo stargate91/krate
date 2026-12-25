@@ -13,14 +13,31 @@ impl KrateApp {
             entries.push((tr.current_tags.clone(), covers));
         }
         let count = entries.len();
-        if let Ok(json) =
-            serde_json::to_string(&selected.iter().map(|t| &t.current_tags).collect::<Vec<_>>())
-            && let Ok(mut cb) = arboard::Clipboard::new()
+        let mut sys_cb_err: Option<String> = None;
+        match serde_json::to_string(&selected.iter().map(|t| &t.current_tags).collect::<Vec<_>>())
         {
-            let _ = cb.set_text(format!("KRATE_TAGS_V1:{json}"));
+            Ok(json) => match arboard::Clipboard::new() {
+                Ok(mut cb) => {
+                    if let Err(e) = cb.set_text(format!("KRATE_TAGS_V1:{json}")) {
+                        tracing::warn!(error = %e, "Failed writing tags to system clipboard");
+                        sys_cb_err = Some(e.to_string());
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed opening system clipboard for tag copy");
+                    sys_cb_err = Some(e.to_string());
+                }
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed serializing tags for clipboard");
+            }
         }
         self.tag_clipboard = entries;
-        self.status_message = format!("Copied tags from {count} track(s).");
+        self.status_message = if let Some(err) = sys_cb_err {
+            format!("Copied tags from {count} track(s) (system clipboard warning: {err}).")
+        } else {
+            format!("Copied tags from {count} track(s).")
+        };
     }
 
     pub fn cut_tags_selected(&mut self) {
@@ -54,13 +71,36 @@ impl KrateApp {
     pub fn paste_tags_selected(&mut self) {
         let s = self.strings();
         let mut entries = self.tag_clipboard.clone();
-        if entries.is_empty()
-            && let Ok(mut cb) = arboard::Clipboard::new()
-            && let Ok(txt) = cb.get_text()
-            && let Some(payload) = txt.strip_prefix("KRATE_TAGS_V1:")
-            && let Ok(parsed) = serde_json::from_str::<Vec<TagData>>(payload)
-        {
-            entries = parsed.into_iter().map(|t| (t, None)).collect();
+        if entries.is_empty() {
+            match arboard::Clipboard::new() {
+                Ok(mut cb) => match cb.get_text() {
+                    Ok(txt) => {
+                        if let Some(payload) = txt.strip_prefix("KRATE_TAGS_V1:") {
+                            match serde_json::from_str::<Vec<TagData>>(payload) {
+                                Ok(parsed) => {
+                                    entries = parsed.into_iter().map(|t| (t, None)).collect();
+                                }
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "Invalid KRATE_TAGS_V1 payload in clipboard");
+                                    self.status_message =
+                                        format!("Invalid clipboard tag payload: {e}");
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Failed reading text from system clipboard");
+                        self.status_message = format!("Failed reading clipboard: {e}");
+                        return;
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed opening system clipboard");
+                    self.status_message = format!("Failed opening clipboard: {e}");
+                    return;
+                }
+            }
         }
         if entries.is_empty() {
             self.status_message = "Tag clipboard is empty.".to_string();

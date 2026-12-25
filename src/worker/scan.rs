@@ -14,8 +14,13 @@ use crate::core::model::{CoverArt, CoverEdit, Track};
 use super::library::WorkerLibraryState;
 use super::{LibraryScanOptions, WorkerEvent};
 
-fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
+fn collect_audio_files(
+    paths: &[PathBuf],
+    recursive: bool,
+    cancel: &AtomicBool,
+) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
     let mut files = Vec::new();
+    let mut walk_errors = Vec::new();
     for root in paths {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -30,19 +35,33 @@ fn collect_audio_files(paths: &[PathBuf], recursive: bool, cancel: &AtomicBool) 
                 .max_depth(max_depth)
                 .follow_links(false)
                 .into_iter()
-                .flatten()
             {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let p = entry.path();
-                if p.is_file() && is_supported_audio(p) {
-                    files.push(p.to_path_buf());
+                match entry {
+                    Ok(ent) => {
+                        let p = ent.path();
+                        if p.is_file() && is_supported_audio(p) {
+                            files.push(p.to_path_buf());
+                        }
+                    }
+                    Err(e) => {
+                        let err_path = e
+                            .path()
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| root.clone());
+                        tracing::warn!(path = %err_path.display(), error = %e, "Directory walk error during scan");
+                        walk_errors.push((err_path, format!("Directory traversal error: {e}")));
+                    }
                 }
             }
+        } else if !root.exists() {
+            tracing::warn!(path = %root.display(), "Scan path does not exist");
+            walk_errors.push((root.clone(), "Path does not exist.".to_string()));
         }
     }
-    files
+    (files, walk_errors)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -57,17 +76,26 @@ pub(super) fn handle_scan(
     next_id: &AtomicU64,
     emit: &impl Fn(WorkerEvent),
 ) {
-    let files = collect_audio_files(paths, recursive, cancel);
+    let (files, walk_errors) = collect_audio_files(paths, recursive, cancel);
     let total = files.len();
     emit(WorkerEvent::ScanStarted {
         total_files: total,
         append,
     });
 
+    if !walk_errors.is_empty() {
+        emit(WorkerEvent::ScanBatch {
+            tracks: Vec::new(),
+            scanned: 0,
+            total,
+            errors: walk_errors.clone(),
+        });
+    }
+
     if cancel.load(Ordering::Relaxed) {
         emit(WorkerEvent::ScanFinished {
             total: 0,
-            errors: 0,
+            errors: walk_errors.len(),
             cancelled: true,
         });
         return;
@@ -75,17 +103,22 @@ pub(super) fn handle_scan(
 
     let use_db = library.enabled && !options.list_chapters_as_files;
     let mut lib_db = if use_db {
-        library
-            .db_path
-            .as_deref()
-            .and_then(|p| lib_state.open_or_reuse(p).ok())
+        library.db_path.as_deref().and_then(|p| {
+            match lib_state.open_or_reuse(p) {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    tracing::warn!(db_path = %p.display(), error = %e, "Failed to open library DB during scan; continuing without DB cache");
+                    None
+                }
+            }
+        })
     } else {
         None
     };
     let norm_include_dirs = LibraryDb::normalize_include_dirs(&library.include_dirs);
 
     let mut scanned = 0usize;
-    let mut errors = 0usize;
+    let mut errors = walk_errors.len();
     const CHUNK_SIZE: usize = 250;
 
     for chunk in files.chunks(CHUNK_SIZE) {
@@ -153,6 +186,7 @@ pub(super) fn handle_scan(
                     tracks.extend(ts);
                 }
                 Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "Track scan failed");
                     errors += 1;
                     batch_errors.push((path, err));
                 }
@@ -166,7 +200,9 @@ pub(super) fn handle_scan(
                 .iter()
                 .map(|(t, c)| (t, c.as_deref()))
                 .collect();
-            let _ = db.upsert_batch(&batch_refs);
+            if let Err(e) = db.upsert_batch(&batch_refs) {
+                tracing::warn!(count = batch_refs.len(), error = %e, "Failed caching scanned tracks to library DB");
+            }
         }
 
         emit(WorkerEvent::ScanBatch {
@@ -203,9 +239,15 @@ pub(super) fn handle_save(
     let total = tracks.len();
     let mut saved = 0usize;
     let mut failed = 0usize;
-    let mut lib_db = library_db_path
-        .as_deref()
-        .and_then(|p| lib_state.open_or_reuse(p).ok());
+    let mut lib_db = library_db_path.as_deref().and_then(|p| {
+        match lib_state.open_or_reuse(p) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                tracing::warn!(db_path = %p.display(), error = %e, "Failed to open library DB during save");
+                None
+            }
+        }
+    });
 
     for (idx, chunk) in tracks.chunks(32).enumerate() {
         let results: Vec<(usize, Result<(), String>)> = chunk
@@ -231,6 +273,7 @@ pub(super) fn handle_save(
                     emit(WorkerEvent::TrackSaved { track_id: tr.id });
                 }
                 Err(error) => {
+                    tracing::warn!(track_id = tr.id, path = %tr.path.display(), error = %error, "Track save failed");
                     failed += 1;
                     emit(WorkerEvent::TrackSaveError {
                         track_id: tr.id,
@@ -246,7 +289,9 @@ pub(super) fn handle_save(
                 .iter()
                 .map(|(t, c)| (t, c.as_deref()))
                 .collect();
-            let _ = db.upsert_batch(&refs);
+            if let Err(e) = db.upsert_batch(&refs) {
+                tracing::warn!(count = refs.len(), error = %e, "Failed caching saved tracks to library DB");
+            }
         }
 
         let done = ((idx + 1) * 32).min(total);

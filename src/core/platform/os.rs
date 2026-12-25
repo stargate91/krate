@@ -23,13 +23,32 @@ pub fn register_windows_explorer_menu(enable: bool) -> Result<(), String> {
                 return Err("Registry write failed.".to_string());
             }
             let cmd_key = format!(r"{key}\command");
-            let _ = Command::new("reg")
+            let st2 = Command::new("reg")
                 .args(["add", &cmd_key, "/ve", "/t", "REG_SZ", "/d", &cmd_val, "/f"])
-                .status();
+                .status()
+                .map_err(|e| format!("reg.exe command write failed: {e}"))?;
+            if !st2.success() {
+                return Err("Registry command write failed.".to_string());
+            }
         } else {
-            let _ = Command::new("reg")
-                .args(["delete", &key, "/f"])
-                .status();
+            match Command::new("reg").args(["query", &key]).output() {
+                Ok(q) if !q.status.success() => {
+                    tracing::debug!(key = %key, "Explorer context menu registry key already absent");
+                }
+                Ok(_) => {
+                    let st = Command::new("reg")
+                        .args(["delete", &key, "/f"])
+                        .status()
+                        .map_err(|e| format!("reg.exe delete failed: {e}"))?;
+                    if !st.success() {
+                        tracing::warn!(key = %key, code = ?st.code(), "Failed to delete Explorer context menu registry key");
+                        return Err("Registry key deletion failed (administrator permission may be required).".to_string());
+                    }
+                }
+                Err(e) => {
+                    return Err(format!("reg.exe query failed: {e}"));
+                }
+            }
         }
     }
     Ok(())
@@ -79,6 +98,11 @@ pub fn get_volume_label(path: &Path) -> String {
         let nul = vol_buf.iter().position(|&c| c == 0).unwrap_or(vol_buf.len());
         return String::from_utf16_lossy(&vol_buf[..nul]);
     }
+    tracing::debug!(
+        path = %path.display(),
+        error = %std::io::Error::last_os_error(),
+        "GetVolumeInformationW failed"
+    );
     String::new()
 }
 

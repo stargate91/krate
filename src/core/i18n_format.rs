@@ -69,14 +69,6 @@ impl Strings {
 
     pub fn describe_action(&self, action: &BatchAction) -> String {
         match action {
-            BatchAction::ChangeCase { target, mode } => {
-                format!(
-                    "{} ({}): {}",
-                    self.action_case_prefix,
-                    self.field_target_label(target),
-                    self.case_mode_label(*mode)
-                )
-            }
             BatchAction::ChangeCaseCustom {
                 target,
                 mode,
@@ -126,13 +118,6 @@ impl Strings {
                 "{} ({}): /{pattern}/ -> \"{replacement}\"",
                 self.action_regex_prefix,
                 self.field_target_label(target)
-            ),
-            BatchAction::FormatField {
-                target, template, ..
-            } => format!(
-                "{} ({}): {template}",
-                self.action_format_prefix,
-                self.field_label(*target)
             ),
             BatchAction::FormatAnyField {
                 field_name,

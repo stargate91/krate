@@ -141,7 +141,7 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
             }
         }
         if !app.definitions.export_templates.is_empty() {
-            ui.menu_button("User .mte Templates", |ui| {
+            ui.menu_button("User Templates", |ui| {
                 for (name, tpl) in app.definitions.export_templates.clone() {
                     if ui.button(&name).clicked() {
                         app.dialogs.export.custom_header.clear();
@@ -152,17 +152,27 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
                 }
             });
         }
-        if ui.small_button("Save .mte...").clicked() {
+        if ui.small_button("Save Template...").clicked() {
             let dir = default_export_configs_dir();
-            let _ = std::fs::create_dir_all(&dir);
-            if let Some(p) = rfd::FileDialog::new()
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                tracing::warn!(dir = %dir.display(), error = %e, "Failed creating export templates directory");
+                app.status_message = format!("Failed creating export directory: {e}");
+            } else if let Some(p) = rfd::FileDialog::new()
                 .set_directory(&dir)
-                .set_file_name("custom.mte")
-                .add_filter("Mp3tag Export Template", &["mte", "txt"])
+                .set_file_name("custom.txt")
+                .add_filter("Export Template", &["txt"])
                 .save_file()
             {
-                let _ = std::fs::write(&p, &app.dialogs.export.custom_row);
-                app.definitions.reload_export_templates();
+                match std::fs::write(&p, &app.dialogs.export.custom_row) {
+                    Ok(()) => {
+                        app.definitions.reload_export_templates();
+                        app.status_message = format!("Saved export template: {}", p.display());
+                    }
+                    Err(e) => {
+                        tracing::warn!(path = %p.display(), error = %e, "Failed saving export template");
+                        app.status_message = format!("Failed saving export template: {e}");
+                    }
+                }
             }
         }
         if ui.small_button("Reload").clicked() {
@@ -213,6 +223,7 @@ fn save_metadata_export_to_disk(app: &mut KrateApp, output: &ExportOutput) {
                     format!("Exported {} file(s) per directory/group.", written.len());
             }
             Err(e) => {
+                tracing::warn!(error = %e, "Partitioned metadata export failed");
                 app.status_message = format!("Export failed: {e}");
             }
         }
@@ -242,7 +253,8 @@ fn save_metadata_export_to_disk(app: &mut KrateApp, output: &ExportOutput) {
                 app.status_message = format!("Exported metadata: {}", save_path.display());
             }
             Err(e) => {
-                app.status_message = e;
+                tracing::warn!(path = %save_path.display(), error = %e, "Failed writing metadata export file");
+                app.status_message = format!("Export failed: {e}");
             }
         }
     }

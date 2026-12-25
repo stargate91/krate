@@ -41,8 +41,8 @@ pub fn levenshtein_chars_with_bufs(
 
 /// Decodes common named, decimal (`&#123;`), and hex (`&#x1F;`) HTML entities.
 pub fn decode_html_entities(s: &str) -> String {
-    static RE_DEC: OnceLock<Option<Regex>> = OnceLock::new();
-    static RE_HEX: OnceLock<Option<Regex>> = OnceLock::new();
+    static RE_DEC: OnceLock<Regex> = OnceLock::new();
+    static RE_HEX: OnceLock<Regex> = OnceLock::new();
 
     let mut out = s
         .replace("&amp;", "&")
@@ -52,31 +52,35 @@ pub fn decode_html_entities(s: &str) -> String {
         .replace("&#39;", "'")
         .replace("&apos;", "'")
         .replace("&nbsp;", " ");
-    if let Some(re_dec) = RE_DEC.get_or_init(|| RegexBuilder::new(r"&#(\d+);").build().ok()) {
-        out = re_dec
-            .replace_all(&out, |caps: &regex::Captures| {
-                caps[1]
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| caps[0].to_string())
-            })
-            .into_owned();
-    }
-    if let Some(re_hex) =
-        RE_HEX.get_or_init(|| RegexBuilder::new(r"&#[xX]([0-9a-fA-F]+);").build().ok())
-    {
-        out = re_hex
-            .replace_all(&out, |caps: &regex::Captures| {
-                u32::from_str_radix(&caps[1], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| caps[0].to_string())
-            })
-            .into_owned();
-    }
+    let re_dec = RE_DEC.get_or_init(|| {
+        RegexBuilder::new(r"&#(\d+);")
+            .build()
+            .expect("valid static decimal HTML entity regex")
+    });
+    out = re_dec
+        .replace_all(&out, |caps: &regex::Captures| {
+            caps[1]
+                .parse::<u32>()
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| caps[0].to_string())
+        })
+        .into_owned();
+    let re_hex = RE_HEX.get_or_init(|| {
+        RegexBuilder::new(r"&#[xX]([0-9a-fA-F]+);")
+            .build()
+            .expect("valid static hex HTML entity regex")
+    });
+    out = re_hex
+        .replace_all(&out, |caps: &regex::Captures| {
+            u32::from_str_radix(&caps[1], 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| caps[0].to_string())
+        })
+        .into_owned();
     out
 }
 

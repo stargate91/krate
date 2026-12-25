@@ -15,18 +15,25 @@ pub(super) fn read_import_text_for_track(
     idx: usize,
     total: usize,
     file_pattern: &str,
-) -> Option<String> {
+) -> Result<String, String> {
     let evaluated = format_track_template(track, idx + 1, total, file_pattern, true);
     let path = if Path::new(&evaluated).is_absolute() {
         PathBuf::from(&evaluated)
     } else if let Some(dir) = track.path.parent() {
         dir.join(&evaluated)
     } else {
-        return None;
+        tracing::warn!(track = %track.path.display(), pattern = %evaluated, "ImportTextFile track has no parent directory");
+        return Err(format!(
+            "Cannot resolve relative import path '{evaluated}' for '{}'",
+            track.path.display()
+        ));
     };
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = std::fs::read(&path).map_err(|e| {
+        tracing::warn!(path = %path.display(), error = %e, "ImportTextFile failed to read file");
+        format!("Failed to read import text file '{}': {e}", path.display())
+    })?;
     let content = decode_text_bytes_lossy(&bytes);
-    Some(content.trim_end_matches(&['\r', '\n'][..]).to_string())
+    Ok(content.trim_end_matches(&['\r', '\n'][..]).to_string())
 }
 
 /// Executes filesystem-writing batch action steps (playlist generation and metadata export).
@@ -44,7 +51,6 @@ pub(super) fn execute_io_step(tracks: &[&Track], action: &BatchAction) -> Result
                 format: *format,
                 relative_paths: *relative_paths,
                 title_template: title_template.clone(),
-                ansi_encoding_for_m3u: false,
             };
             let written = generate_playlists_with_options(
                 tracks,
@@ -70,7 +76,10 @@ pub(super) fn execute_io_step(tracks: &[&Track], action: &BatchAction) -> Result
             )?;
             Ok(written.len())
         }
-        _ => Ok(0),
+        other => {
+            tracing::warn!(action = %other.describe(), "execute_io_step called for non-IO batch action");
+            Ok(0)
+        }
     }
 }
 

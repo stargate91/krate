@@ -190,8 +190,10 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
         RowContextAction::OpenFolder(id) => {
             if let Some(tr) = app.ws.track_by_id(id)
                 && let Some(parent) = tr.path.parent()
+                && let Err(e) = open::that(parent)
             {
-                let _ = open::that(parent);
+                tracing::warn!(dir = %parent.display(), error = %e, "Failed opening track parent folder");
+                app.status_message = format!("Failed to open folder: {e}");
             }
         }
         RowContextAction::LaunchTool(id, tool_idx) => {
@@ -239,9 +241,11 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, s: &Strings, act: Ro
         }
         RowContextAction::RevertOne(id) => {
             let before = app.ws.capture_snapshots(&[id]);
-            if let Some(tr) = app.ws.track_by_id_mut(id) {
-                tr.revert_all();
-            }
+            let Some(tr) = app.ws.track_by_id_mut(id) else {
+                tracing::warn!(track_id = id, "RevertOne target track not found");
+                return;
+            };
+            tr.revert_all();
             app.ws.push_tag_history(s.hist_revert_track, before, None);
             app.editor_sync_needed = true;
             app.ws.view_dirty = true;

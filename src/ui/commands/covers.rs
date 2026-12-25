@@ -194,12 +194,17 @@ impl KrateApp {
         self.cover_cache.effective_covers(track)
     }
 
-    pub(in crate::ui) fn resolve_track_covers_with_disk_fallback(&self, track_id: u64) -> Vec<CoverArt> {
-        self.track_effective_covers(track_id).unwrap_or_else(|| {
-            self.ws
-                .track_by_id(track_id)
-                .and_then(|tr| crate::core::io::read_covers_from_disk(&tr.path).ok())
-                .unwrap_or_default()
+    pub(in crate::ui) fn resolve_track_covers_res(&self, track_id: u64) -> Result<Vec<CoverArt>, String> {
+        if let Some(cached) = self.track_effective_covers(track_id) {
+            return Ok(cached);
+        }
+        let tr = self
+            .ws
+            .track_by_id(track_id)
+            .ok_or_else(|| format!("Track ID {track_id} not found."))?;
+        crate::core::io::read_covers_from_disk(&tr.path).map_err(|e| {
+            tracing::warn!(path = %tr.path.display(), error = %e, "Failed reading disk covers");
+            e
         })
     }
 
@@ -207,18 +212,31 @@ impl KrateApp {
         let Some(&first_id) = self.ws.selected_ids.iter().next() else {
             return;
         };
-        let list = self.resolve_track_covers_with_disk_fallback(first_id);
-        self.dialogs.covers.list = list;
-        self.dialogs.covers.textures.clear();
-        self.dialogs.active = ActiveDialog::ManageCovers;
+        match self.resolve_track_covers_res(first_id) {
+            Ok(list) => {
+                self.dialogs.covers.list = list;
+                self.dialogs.covers.textures.clear();
+                self.dialogs.active = ActiveDialog::ManageCovers;
+            }
+            Err(e) => {
+                self.status_message = format!("Failed reading covers: {e}");
+            }
+        }
     }
 
     pub(in crate::ui) fn apply_managed_covers(&mut self, covers: Vec<CoverArt>, merge_mode: bool) {
         let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
         let before = self.ws.capture_snapshots(&ids);
+        let mut errors = Vec::new();
         for &id in &ids {
             let existing = if merge_mode {
-                self.resolve_track_covers_with_disk_fallback(id)
+                match self.resolve_track_covers_res(id) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        errors.push(e);
+                        continue;
+                    }
+                }
             } else {
                 Vec::new()
             };
@@ -237,6 +255,13 @@ impl KrateApp {
         self.invalidate_selection_caches();
         self.dialogs.covers.textures.clear();
         self.ws.view_dirty = true;
+        if !errors.is_empty() {
+            self.status_message = format!(
+                "Manage covers skipped {} track(s) due to cover read errors: {}",
+                errors.len(),
+                errors[0]
+            );
+        }
         self.maybe_auto_save();
     }
 
@@ -245,7 +270,13 @@ impl KrateApp {
         let Some(first_id) = self.ws.selected_ids.iter().next().copied() else {
             return;
         };
-        let covers = self.track_effective_covers(first_id).unwrap_or_default();
+        let covers = match self.resolve_track_covers_res(first_id) {
+            Ok(c) => c,
+            Err(e) => {
+                self.status_message = format!("Failed reading cover to export: {e}");
+                return;
+            }
+        };
         let Some(art) = covers
             .get(self.selected_cover_idx)
             .or_else(|| covers.first())

@@ -87,7 +87,18 @@ fn split_loop_args(raw: &str) -> (&str, Option<usize>) {
             ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
                 let key_expr = raw[..idx].trim();
-                let limit = raw[idx + 1..].trim().parse::<usize>().ok();
+                let lim_raw = raw[idx + 1..].trim();
+                let limit = if lim_raw.is_empty() {
+                    None
+                } else {
+                    match lim_raw.parse::<usize>() {
+                        Ok(n) => Some(n),
+                        Err(e) => {
+                            tracing::warn!(limit = %lim_raw, error = %e, "Invalid numeric $loop() limit; running unlimited");
+                            None
+                        }
+                    }
+                };
                 return (key_expr, limit);
             }
             _ => {}
@@ -103,21 +114,22 @@ pub fn strip_filename_directive(script: &str) -> (String, Option<String>, Export
     };
     let args_start = start + "$filename(".len();
     let Some(rel_end) = script[args_start..].find(')') else {
+        tracing::warn!("Unclosed $filename(...) directive in export script");
         return (script.to_string(), None, ExportEncoding::Utf8);
     };
     let args_end = args_start + rel_end;
     let raw_args = &script[args_start..args_end];
     let mut parts = raw_args.splitn(2, ',').map(str::trim);
     let fname = parts.next().filter(|s| !s.is_empty()).map(str::to_string);
-    let enc = match parts
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let enc_raw = parts.next().unwrap_or("");
+    let enc = match enc_raw.to_ascii_lowercase().as_str() {
+        "" | "utf-8" | "utf8" => ExportEncoding::Utf8,
         "utf-16" | "utf16" => ExportEncoding::Utf16Le,
         "utf-8-bom" | "utf8bom" => ExportEncoding::Utf8Bom,
-        _ => ExportEncoding::Utf8,
+        other => {
+            tracing::warn!(encoding = %other, "Unrecognized $filename() encoding; defaulting to UTF-8");
+            ExportEncoding::Utf8
+        }
     };
     let mut cleaned = String::with_capacity(script.len());
     cleaned.push_str(&script[..start]);
@@ -252,6 +264,7 @@ fn render_loop_block_ctx(
             }
         }
         let Some(header_end_rel) = header_end_rel else {
+            tracing::warn!("Unclosed $loop( header in export script");
             out.push_str(&rest[loop_pos..]);
             break;
         };
@@ -260,6 +273,7 @@ fn render_loop_block_ctx(
         let after_header = &rest[header_end + 1..];
 
         let Some((body_end, after_end)) = find_matching_loop_end(after_header) else {
+            tracing::warn!(header = %header_args, "Missing matching $loopend() in export script");
             out.push_str(&rest[loop_pos..]);
             break;
         };

@@ -191,6 +191,7 @@ pub(super) fn populate_generic_tag(
     {
         tag.set_date(ts);
     } else {
+        tracing::debug!(year = %year_trimmed, "Year did not parse as Timestamp; storing as raw RecordingDate");
         tag.insert_text(ItemKey::RecordingDate, year_trimmed.to_string());
     }
 
@@ -238,9 +239,10 @@ pub(super) fn populate_generic_tag(
                 if trimmed.is_empty() {
                     continue;
                 }
-                if item_key == ItemKey::IntegerBpm
-                    && let Ok(float_bpm) = trimmed.parse::<f64>()
-                {
+                if item_key == ItemKey::IntegerBpm {
+                    let float_bpm = trimmed.parse::<f64>().map_err(|e| {
+                        format!("Invalid numeric BPM '{trimmed}': {e}")
+                    })?;
                     let int_bpm = float_bpm.round() as u32;
                     tag.push(TagItem::new(
                         ItemKey::IntegerBpm,

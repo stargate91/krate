@@ -59,58 +59,63 @@ pub(super) fn find_mp4_atom<'a>(bytes: &'a [u8], target: &[u8; 4]) -> Option<(u6
 }
 
 /// Extracts Nero/MP4 `chpl` chapter entries from an MP4/M4A/M4B file by seeking over media boxes (`mdat`).
-pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
+pub fn extract_mp4_chapters(path: &Path) -> Result<Vec<ChapterInfo>, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = fs::File::open(path) else {
-        return Vec::new();
-    };
-    let file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut f = fs::File::open(path)
+        .map_err(|e| format!("Failed to open MP4 for chapters ({}): {e}", path.display()))?;
+    let file_len = f
+        .metadata()
+        .map_err(|e| format!("Failed to stat MP4 for chapters ({}): {e}", path.display()))?
+        .len();
     let mut pos = 0u64;
     let mut moov_bytes: Option<Vec<u8>> = None;
 
     while pos + 8 <= file_len {
-        if f.seek(SeekFrom::Start(pos)).is_err() {
-            break;
-        }
+        f.seek(SeekFrom::Start(pos))
+            .map_err(|e| format!("Failed seeking MP4 atom at {pos} ({}): {e}", path.display()))?;
         let mut hdr = [0u8; 8];
-        if f.read_exact(&mut hdr).is_err() {
-            break;
-        }
+        f.read_exact(&mut hdr)
+            .map_err(|e| format!("Failed reading MP4 atom header at {pos} ({}): {e}", path.display()))?;
         let sz32 = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as u64;
         let kind = [hdr[4], hdr[5], hdr[6], hdr[7]];
         let (atom_len, hdr_len) = if sz32 == 1 && pos + 16 <= file_len {
             let mut ext = [0u8; 8];
-            if f.read_exact(&mut ext).is_err() {
-                break;
-            }
+            f.read_exact(&mut ext).map_err(|e| {
+                format!("Failed reading extended MP4 atom size at {pos} ({}): {e}", path.display())
+            })?;
             (u64::from_be_bytes(ext), 16u64)
         } else if sz32 == 0 {
             (file_len - pos, 8u64)
         } else if sz32 >= 8 {
             (sz32, 8u64)
         } else {
-            break;
+            return Err(format!(
+                "Corrupt MP4 atom size {sz32} at offset {pos} ({})",
+                path.display()
+            ));
         };
         let end = pos.saturating_add(atom_len).min(file_len);
         if &kind == b"moov" {
             let payload_len = end.saturating_sub(pos + hdr_len) as usize;
             let mut buf = vec![0u8; payload_len];
-            if f.read_exact(&mut buf).is_ok() {
-                moov_bytes = Some(buf);
-            }
+            f.read_exact(&mut buf).map_err(|e| {
+                format!("Failed reading MP4 'moov' atom ({}): {e}", path.display())
+            })?;
+            moov_bytes = Some(buf);
             break;
         }
         pos = end;
     }
 
     let Some(bytes) = moov_bytes else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some((_, chpl)) = find_mp4_atom(&bytes, b"chpl") else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if chpl.len() < 9 {
-        return Vec::new();
+        tracing::warn!(path = %path.display(), len = chpl.len(), "Truncated MP4 'chpl' atom");
+        return Ok(Vec::new());
     }
     let count = chpl[8] as usize;
     let mut pos = 9usize;
@@ -140,7 +145,7 @@ pub fn extract_mp4_chapters(path: &Path) -> Vec<ChapterInfo> {
             end_ms: None,
         });
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn read_ilst_into(ilst: &Ilst, rules: &[FieldMappingRule], tags: &mut TagData) -> usize {
@@ -226,6 +231,8 @@ pub(super) fn read_ilst_into(ilst: &Ilst, rules: &[FieldMappingRule], tags: &mut
                             push_extra_unique(tags, extra_key, &v);
                         }
                     }
+                } else {
+                    tracing::debug!(fourcc = ?fourcc.as_slice(), "Skipping non-UTF-8 MP4 FourCC atom");
                 }
             }
         }
@@ -261,6 +268,7 @@ pub(super) fn build_updated_ilst(
                 } else if let Ok(n) = first.parse::<u32>() {
                     AtomData::UnsignedInteger(n)
                 } else {
+                    tracing::warn!(key = %key_name, value = %first, "MP4 numeric FourCC field has non-integer value; writing as UTF-8");
                     AtomData::UTF8(first.to_string())
                 };
                 ilst.insert(Atom::new(ident, data));

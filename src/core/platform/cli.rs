@@ -23,33 +23,26 @@ where
         let s = list[i].to_string_lossy();
         if s == "--portable" {
             out.portable = true;
-        } else if s.eq_ignore_ascii_case("/add") || s == "--append" {
+        } else if s == "--append" {
             out.append = true;
-        } else if let Some(rest) = s
-            .strip_prefix("/fp:")
-            .or_else(|| s.strip_prefix("/FP:"))
-            .or_else(|| s.strip_prefix("/fn:"))
-            .or_else(|| s.strip_prefix("/FN:"))
-        {
-            let p = PathBuf::from(rest.trim_matches('"'));
-            if p.exists() {
-                out.paths.push(p);
-            }
-        } else if (s.eq_ignore_ascii_case("/fp")
-            || s.eq_ignore_ascii_case("/fn")
-            || s == "--folder"
-            || s == "--file")
-            && i + 1 < list.len()
-        {
-            i += 1;
-            let p = PathBuf::from(&list[i]);
-            if p.exists() {
-                out.paths.push(p);
+        } else if s == "--folder" || s == "--file" {
+            if i + 1 < list.len() {
+                i += 1;
+                let p = PathBuf::from(&list[i]);
+                if p.exists() {
+                    out.paths.push(p);
+                } else {
+                    tracing::warn!(path = %p.display(), "Ignoring non-existent CLI path argument");
+                }
+            } else {
+                tracing::warn!(flag = %s, "CLI flag missing path value");
             }
         } else {
             let p = PathBuf::from(&list[i]);
             if p.exists() {
                 out.paths.push(p);
+            } else {
+                tracing::warn!(arg = %s, "Ignoring unrecognized or non-existent CLI argument");
             }
         }
         i += 1;

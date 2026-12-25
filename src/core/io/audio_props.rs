@@ -1,22 +1,51 @@
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use lofty::file::FileType;
 
-use super::inspect::id3v2_header_len;
-
 fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
-    let Ok(mut f) = fs::File::open(path) else {
-        return (None, None);
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Could not open MPEG file to inspect VBR header");
+            return (None, None);
+        }
     };
-    let mut buf = vec![0u8; 65536];
-    let Ok(n) = f.read(&mut buf) else {
-        return (None, None);
+    let mut hdr10 = [0u8; 10];
+    let n10 = match f.read(&mut hdr10) {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Could not read MPEG header bytes");
+            return (None, None);
+        }
     };
-    let slice = &buf[..n];
-    let pos = id3v2_header_len(slice);
-    let head = &slice[pos..slice.len().min(pos + 4096)];
+    let start_pos = if n10 == 10 && &hdr10[0..3] == b"ID3" {
+        let size = ((hdr10[6] as u64 & 0x7f) << 21)
+            | ((hdr10[7] as u64 & 0x7f) << 14)
+            | ((hdr10[8] as u64 & 0x7f) << 7)
+            | (hdr10[9] as u64 & 0x7f);
+        let footer = if (hdr10[5] & 0x10) != 0 { 10 } else { 0 };
+        10 + size + footer
+    } else {
+        0
+    };
+    if let Err(e) = f.seek(SeekFrom::Start(start_pos)) {
+        tracing::debug!(path = %path.display(), start_pos, error = %e, "Failed seeking past ID3v2 for MPEG VBR check");
+        return (None, None);
+    }
+    let mut head_buf = [0u8; 4096];
+    let n = match f.read(&mut head_buf) {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Could not read MPEG frame header bytes");
+            return (None, None);
+        }
+    };
+    let head = &head_buf[..n];
+    if head.is_empty() {
+        return (None, None);
+    }
     let is_vbr = if head.windows(4).any(|w| w == b"Xing" || w == b"VBRI") {
         Some(true)
     } else {

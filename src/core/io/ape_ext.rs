@@ -2,9 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::id3::v2::Id3v2Tag;
-use lofty::tag::Tag;
+use lofty::file::AudioFile;
 
 use crate::core::io::{build_id3v1_slice, read_id3v1_slice};
 use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData};
@@ -64,6 +62,8 @@ fn locate_envelope(bytes: &[u8]) -> EnvelopeSlices {
         if total >= 32 && end >= id3v2_len + total {
             ape_start = Some(end - total);
             end -= total;
+        } else {
+            tracing::warn!(total, end, id3v2_len, "Ignoring corrupt APETAGEX footer with invalid bounds");
         }
     }
 
@@ -84,10 +84,12 @@ fn parse_ape_items(
     parse_covers: bool,
 ) -> usize {
     if ape_bytes.len() < 32 {
+        tracing::warn!(len = ape_bytes.len(), "APEv2 tag buffer shorter than 32-byte footer");
         return 0;
     }
     let foot = &ape_bytes[ape_bytes.len() - 32..];
     if &foot[0..8] != b"APETAGEX" {
+        tracing::warn!("APEv2 tag buffer missing APETAGEX footer marker");
         return 0;
     }
     let flags = u32::from_le_bytes([foot[20], foot[21], foot[22], foot[23]]);
@@ -96,13 +98,15 @@ fn parse_ape_items(
     let items_start = if has_header { 32 } else { 0 };
     let items_end = ape_bytes.len() - 32;
     if items_start > items_end {
+        tracing::warn!(items_start, items_end, "Corrupt APEv2 header/footer offsets");
         return 0;
     }
 
     let mut cover_count = 0usize;
     let mut pos = items_start;
-    for _ in 0..item_count {
+    for item_idx in 0..item_count {
         if pos + 8 > items_end {
+            tracing::warn!(item_idx, pos, items_end, "Truncated APEv2 item header");
             break;
         }
         let val_len = u32::from_le_bytes([
@@ -119,18 +123,27 @@ fn parse_ape_items(
         ]);
         pos += 8;
         let Some(nul_rel) = ape_bytes[pos..items_end].iter().position(|&b| b == 0) else {
+            tracing::warn!(item_idx, pos, items_end, "Unterminated APEv2 item key");
             break;
         };
-        let key = String::from_utf8_lossy(&ape_bytes[pos..pos + nul_rel]).trim().to_string();
+        let key_bytes = &ape_bytes[pos..pos + nul_rel];
+        let key = match std::str::from_utf8(key_bytes) {
+            Ok(k) => k.trim().to_string(),
+            Err(e) => {
+                tracing::warn!(item_idx, error = %e, "Non-UTF-8 APEv2 item key");
+                String::from_utf8_lossy(key_bytes).trim().to_string()
+            }
+        };
         pos += nul_rel + 1;
         if pos + val_len > items_end {
+            tracing::warn!(item_idx, key = %key, val_len, pos, items_end, "Truncated APEv2 item value");
             break;
         }
         let val_slice = &ape_bytes[pos..pos + val_len];
         pos += val_len;
 
         let is_binary = ((item_flags >> 1) & 0x03) == 1;
-        if is_binary || key.to_ascii_lowercase().starts_with("cover art") {
+        if key.to_ascii_lowercase().starts_with("cover art") {
             if let Some(nul_pos) = val_slice.iter().position(|&b| b == 0) {
                 let img_slice = &val_slice[nul_pos + 1..];
                 if !img_slice.is_empty() {
@@ -141,7 +154,17 @@ fn parse_ape_items(
                         let mime = match image::guess_format(&img_bytes) {
                             Ok(image::ImageFormat::Png) => "image/png",
                             Ok(image::ImageFormat::WebP) => "image/webp",
-                            _ => "image/jpeg",
+                            Ok(image::ImageFormat::Gif) => "image/gif",
+                            Ok(image::ImageFormat::Bmp) => "image/bmp",
+                            Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+                            Ok(other) => {
+                                tracing::warn!(key = %key, format = ?other, "Unsupported APEv2 cover image format; labeling image/jpeg");
+                                "image/jpeg"
+                            }
+                            Err(e) => {
+                                tracing::warn!(key = %key, error = %e, "Failed to sniff APEv2 cover image format; labeling image/jpeg");
+                                "image/jpeg"
+                            }
                         };
                         let kind = if key.to_ascii_lowercase().contains("back")
                             || fname.to_ascii_lowercase().contains("back")
@@ -152,12 +175,26 @@ fn parse_ape_items(
                         };
                         covers.push(CoverArt::from_bytes_typed(kind, mime, img_bytes));
                     }
+                } else {
+                    tracing::warn!(key = %key, "Empty APEv2 cover art payload");
                 }
+            } else {
+                tracing::warn!(key = %key, "Malformed APEv2 cover art item missing NUL separator");
             }
             continue;
         }
+        if is_binary {
+            tracing::debug!(key = %key, len = val_slice.len(), "Skipping non-cover binary APEv2 item");
+            continue;
+        }
 
-        let raw_text = String::from_utf8_lossy(val_slice);
+        let raw_text = match std::str::from_utf8(val_slice) {
+            Ok(s) => std::borrow::Cow::Borrowed(s),
+            Err(e) => {
+                tracing::warn!(key = %key, error = %e, "Non-UTF-8 APEv2 item value");
+                String::from_utf8_lossy(val_slice)
+            }
+        };
         let vals: Vec<String> = raw_text
             .split('\0')
             .map(|s| s.trim().to_string())
@@ -344,14 +381,19 @@ fn read_ape_ext_tags_internal(
 ) -> Result<ApeExtScanResult, String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = fs::File::open(path).map_err(|e| format!("Failed to read file ({}): {e}", path.display()))?;
-    let file_len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let file_len = f
+        .metadata()
+        .map_err(|e| format!("Failed to stat file ({}): {e}", path.display()))?
+        .len() as usize;
 
     // Read ID3v2 prefix (10 bytes header + exact tag size)
     let mut id3_bytes = Vec::new();
     let mut id3v2_len = 0usize;
     if file_len >= 10 {
         let mut hdr = [0u8; 10];
-        if f.read_exact(&mut hdr).is_ok() && &hdr[0..3] == b"ID3" {
+        f.read_exact(&mut hdr)
+            .map_err(|e| format!("Failed reading header ({}): {e}", path.display()))?;
+        if &hdr[0..3] == b"ID3" {
             let sz = ((hdr[6] as usize & 0x7f) << 21)
                 | ((hdr[7] as usize & 0x7f) << 14)
                 | ((hdr[8] as usize & 0x7f) << 7)
@@ -361,7 +403,8 @@ fn read_ape_ext_tags_internal(
             if tag_cfg.read.id3v2 && id3v2_len >= 10 {
                 id3_bytes.resize(id3v2_len, 0);
                 id3_bytes[..10].copy_from_slice(&hdr);
-                let _ = f.read_exact(&mut id3_bytes[10..]);
+                f.read_exact(&mut id3_bytes[10..])
+                    .map_err(|e| format!("Failed reading ID3v2 tag ({}): {e}", path.display()))?;
             }
         }
     }
@@ -370,23 +413,26 @@ fn read_ape_ext_tags_internal(
     let mut id3v1_buf = [0u8; 128];
     let mut has_id3v1 = false;
     let mut tail_end = file_len;
-    if file_len >= id3v2_len + 128
-        && f.seek(SeekFrom::Start((file_len - 128) as u64)).is_ok()
-        && f.read_exact(&mut id3v1_buf).is_ok()
-        && &id3v1_buf[0..3] == b"TAG"
-    {
-        has_id3v1 = true;
-        tail_end -= 128;
+    if file_len >= id3v2_len + 128 {
+        f.seek(SeekFrom::Start((file_len - 128) as u64))
+            .map_err(|e| format!("Failed seeking ID3v1 tail ({}): {e}", path.display()))?;
+        f.read_exact(&mut id3v1_buf)
+            .map_err(|e| format!("Failed reading ID3v1 tail ({}): {e}", path.display()))?;
+        if &id3v1_buf[0..3] == b"TAG" {
+            has_id3v1 = true;
+            tail_end -= 128;
+        }
     }
 
     let mut ape_bytes = Vec::new();
     let mut has_ape = false;
     if tail_end >= id3v2_len + 32 {
         let mut foot = [0u8; 32];
-        if f.seek(SeekFrom::Start((tail_end - 32) as u64)).is_ok()
-            && f.read_exact(&mut foot).is_ok()
-            && &foot[0..8] == b"APETAGEX"
-        {
+        f.seek(SeekFrom::Start((tail_end - 32) as u64))
+            .map_err(|e| format!("Failed seeking APEv2 footer ({}): {e}", path.display()))?;
+        f.read_exact(&mut foot)
+            .map_err(|e| format!("Failed reading APEv2 footer ({}): {e}", path.display()))?;
+        if &foot[0..8] == b"APETAGEX" {
             let tag_size = u32::from_le_bytes([foot[12], foot[13], foot[14], foot[15]]) as usize;
             let flags = u32::from_le_bytes([foot[20], foot[21], foot[22], foot[23]]);
             let has_header = (flags & (1 << 31)) != 0;
@@ -395,10 +441,13 @@ fn read_ape_ext_tags_internal(
                 has_ape = true;
                 if tag_cfg.read.ape {
                     ape_bytes.resize(total, 0);
-                    if f.seek(SeekFrom::Start((tail_end - total) as u64)).is_ok() {
-                        let _ = f.read_exact(&mut ape_bytes);
-                    }
+                    f.seek(SeekFrom::Start((tail_end - total) as u64))
+                        .map_err(|e| format!("Failed seeking APEv2 body ({}): {e}", path.display()))?;
+                    f.read_exact(&mut ape_bytes)
+                        .map_err(|e| format!("Failed reading APEv2 body ({}): {e}", path.display()))?;
                 }
+            } else {
+                tracing::warn!(path = %path.display(), total, tail_end, id3v2_len, "Ignoring corrupt APEv2 footer bounds");
             }
         }
     }
@@ -424,21 +473,19 @@ fn read_ape_ext_tags_internal(
         tag_read = "APEv2".to_string();
     } else if tag_cfg.read.id3v2 && !id3_bytes.is_empty() {
         let mut cursor = std::io::Cursor::new(&id3_bytes);
-        if let Ok(mpeg) = lofty::mpeg::MpegFile::read_from(&mut cursor, lofty::config::ParseOptions::new())
-            && let Some(id3v2) = mpeg.id3v2()
-        {
-            let tag = Tag::from(id3v2.clone());
-            use lofty::tag::Accessor;
-            tags.title = tag.title().map(|s| s.into_owned()).unwrap_or_default();
-            tags.artist = tag.artist().map(|s| s.into_owned()).unwrap_or_default();
-            tags.album = tag.album().map(|s| s.into_owned()).unwrap_or_default();
-            tags.genre = tag.genre().map(|s| s.into_owned()).unwrap_or_default();
-            tags.comment = tag.comment().map(|s| s.into_owned()).unwrap_or_default();
-            tags.track = tag.track().map(|n| n.to_string()).unwrap_or_default();
-            tags.year = tag.date().map(|d| d.year.to_string()).unwrap_or_default();
+        match lofty::mpeg::MpegFile::read_from(&mut cursor, lofty::config::ParseOptions::new()) {
+            Ok(mpeg) => {
+                if let Some(id3v2) = mpeg.id3v2() {
+                    cover_count = super::id3v2::read_id3v2_into(id3v2, rules, &mut tags);
+                    tag_read = "ID3v2".to_string();
+                } else {
+                    tracing::warn!(path = %path.display(), "ID3v2 header bytes present but lofty yielded no ID3v2 tag");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed parsing embedded ID3v2 tag in APE container");
+            }
         }
-        let _ = (TaggedFileExt::primary_tag as fn(&lofty::file::TaggedFile) -> Option<&Tag>, Id3v2Tag::new());
-        tag_read = "ID3v2".to_string();
     } else if tag_cfg.read.id3v1 && has_id3v1 {
         read_id3v1_slice(&id3v1_buf, &mut tags);
         tag_read = "ID3v1".to_string();
@@ -469,9 +516,16 @@ pub fn save_ape_ext_tags(
     let covers = match cover_edit {
         CoverEdit::Modified(list) => list.clone(),
         CoverEdit::Unchanged { cover_count: 0 } => Vec::new(),
-        CoverEdit::Unchanged { .. } => read_ape_ext_tags(path, tag_cfg, rules)
-            .map(|(_, c, _, _, _)| c)
-            .unwrap_or_default(),
+        CoverEdit::Unchanged { .. } => {
+            if let Some(s) = env.ape_start {
+                let mut tmp_tags = TagData::default();
+                let mut existing_covers = Vec::new();
+                parse_ape_items(&bytes[s..env.ape_end], rules, &mut tmp_tags, &mut existing_covers, true);
+                existing_covers
+            } else {
+                Vec::new()
+            }
+        }
     };
 
     let audio_slice = &bytes[env.id3v2_len..env.audio_end];
@@ -481,6 +535,8 @@ pub fn save_ape_ext_tags(
     }
     out.extend_from_slice(audio_slice);
 
+    // Default TagConfig leaves write.ape=false (for MP3), so native APE containers still
+    // write APEv2 unless APE removal is requested or ID3v1-only writing was chosen.
     if !tag_cfg.remove.ape && (tag_cfg.write.ape || !tag_cfg.write.id3v1) {
         let ape_bytes = build_ape_tag_bytes(tags, &covers, rules);
         out.extend_from_slice(&ape_bytes);
@@ -504,7 +560,11 @@ pub fn save_ape_ext_tags(
             .map_err(|e| format!("Failed to write temp file: {e}"))?;
     }
     fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp APE file");
+        }
         format!("Failed to finalize save ({}): {e}", path.display())
     })
 }
@@ -513,5 +573,16 @@ pub fn strip_ape_ext_tags(path: &Path) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file ({}): {e}", path.display()))?;
     let env = locate_envelope(&bytes);
     let audio_slice = &bytes[env.id3v2_len..env.audio_end];
-    fs::write(path, audio_slice).map_err(|e| format!("Failed to strip tags ({}): {e}", path.display()))
+    let tmp_path = path.with_extension("krate_tmp");
+    fs::write(&tmp_path, audio_slice).map_err(|e| {
+        format!("Failed to write temp stripped file ({}): {e}", tmp_path.display())
+    })?;
+    fs::rename(&tmp_path, path).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp APE strip file");
+        }
+        format!("Failed to strip tags ({}): {e}", path.display())
+    })
 }

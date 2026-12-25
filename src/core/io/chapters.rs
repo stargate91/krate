@@ -30,11 +30,9 @@ pub fn read_tracks_with_chapters_and_covers(
     }
 
     let chapters = if is_matroska_path(path) {
-        read_matroska_tags_scan(path, &[], false, true)
-            .map(|(_, _, _, _, ch)| ch)
-            .unwrap_or_default()
+        read_matroska_tags_scan(path, &[], false, true)?.4
     } else if is_mp4_path(path) {
-        extract_mp4_chapters(path)
+        extract_mp4_chapters(path)?
     } else {
         Vec::new()
     };
@@ -59,6 +57,8 @@ pub fn read_tracks_with_chapters_and_covers(
             .unwrap_or(total_secs.saturating_mul(1000));
         if end_ms >= ch.start_ms {
             tr.properties.duration_secs = (end_ms - ch.start_ms) / 1000;
+        } else {
+            tracing::warn!(path = %path.display(), chapter = idx + 1, start_ms = ch.start_ms, end_ms, "Chapter has end_ms < start_ms");
         }
         if !ch.title.trim().is_empty() {
             tr.current_tags.title = ch.title.trim().to_string();

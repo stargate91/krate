@@ -5,15 +5,22 @@ mod ipc;
 use std::path::PathBuf;
 
 use eframe::egui;
+use krate::core::logging::init_logging;
 use krate::core::platform::{detect_portable_dir, instance_lock_path, parse_cli_args};
 use krate::ui::KrateApp;
 use krate::ui::icons::build_app_icon;
 
 fn main() -> eframe::Result<()> {
+    let _log_guard = init_logging();
     let cli = parse_cli_args(std::env::args_os().skip(1));
     let lock_path = instance_lock_path();
 
     if ipc::try_forward_to_running_instance(&lock_path, &cli.paths, cli.append) {
+        tracing::info!(
+            paths = cli.paths.len(),
+            append = cli.append,
+            "Forwarded CLI arguments to running instance"
+        );
         return Ok(());
     }
 
@@ -39,8 +46,11 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let mut app = KrateApp::new(cc);
             if let Some((rx, ctx_slot)) = ipc_bundle {
-                if let Ok(mut guard) = ctx_slot.lock() {
-                    *guard = Some(cc.egui_ctx.clone());
+                match ctx_slot.lock() {
+                    Ok(mut guard) => *guard = Some(cc.egui_ctx.clone()),
+                    Err(e) => {
+                        tracing::error!(error = %e, "Failed to lock IPC egui_ctx slot");
+                    }
                 }
                 app.ipc_rx = Some(rx);
             }
@@ -52,12 +62,21 @@ fn main() -> eframe::Result<()> {
                 let p = PathBuf::from(last);
                 if p.exists() {
                     app.scan_paths(vec![p], false);
+                } else {
+                    tracing::warn!(path = %p.display(), "Configured last_folder does not exist on startup");
                 }
             }
             Ok(Box::new(app))
         }),
     );
 
-    let _ = std::fs::remove_file(&lock_path);
+    if let Err(e) = &res {
+        tracing::error!(error = %e, "eframe::run_native exited with error");
+    }
+    if let Err(e) = std::fs::remove_file(&lock_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %lock_path.display(), error = %e, "Failed to remove instance lock file");
+    }
     res
 }

@@ -116,85 +116,8 @@ fn phase5_online_parsers_websources_acoustid_cddb_work() {
 
 
 #[test]
-fn mp3tag_parity_phase5_src_script_html_and_json_plus_discogs_credits() {
-    // 1. HTML .src script test
-    let html_src = r#"
-[Name]=SampleHTML
-[BasedOn]=https://example.com
-[IndexUrl]=https://example.com/search?q=%s
-[AlbumUrl]=https://example.com/album/
-[IndexFormat]=%_url%|%album%|%artist%|%year%
-[ParserScriptIndex]=
-findline "<div class=\"row\">"
-do
-    findinline "href=\""
-    sayuntil "\""
-    say "|"
-    findinline ">"
-    sayuntil "<"
-    say "|Some Artist|2025"
-    saynewline
-    moveline 1
-while "<div class=\"row\">"
-
-[ParserScriptAlbum]=
-outputto "ALBUM"
-findline "<h1>"
-findinline "<h1>"
-sayuntil "</h1>"
-killtag "*"
-outputto "ARTIST"
-say "Some Artist"
-outputto "TRACKS"
-findline "<li>"
-do
-    findinline "<li>"
-    sayuntil "</li>"
-    say "|"
-    moveline 1
-while "<li>"
-"#;
-    let def_html = parse_src_file(html_src).unwrap();
-    let idx_body = "<div class=\"row\"><a href=\"rel1\">Test Album</a></div>\n<div class=\"row\"><a href=\"rel2\">Second</a></div>\n";
-    let results = parse_src_index_output(&def_html, idx_body);
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].id, "rel1");
-    assert_eq!(results[0].title, "Test Album");
-
-    let alb_body = "<h1>Test <b>Album</b></h1>\n<ul>\n<li>Track One</li>\n<li>Track Two</li>\n</ul>";
-    let (detail, _) = parse_src_album_output(&def_html, "rel1", alb_body);
-    assert_eq!(detail.title, "Test Album");
-    assert_eq!(detail.tracks.len(), 2);
-    assert_eq!(detail.tracks[0].title, "Track One");
-    assert_eq!(detail.tracks[1].title, "Track Two");
-
-    // 2. JSON .src script test
-    let json_src = r#"
-[Name]=SampleJSON
-[ParserScriptAlbum]=
-json "ON"
-outputto "ALBUM"
-json_select "album"
-outputto "YEAR"
-json_select "year"
-outputto "COVERURL"
-json_select "cover"
-json_foreach "tracks"
-outputto "TRACKS"
-json_select "title"
-say "|"
-json_foreach_end
-"#;
-    let def_json = parse_src_file(json_src).unwrap();
-    let json_body = r#"{"album":"JSON LP","year":2022,"cover":"https://example.com/c.jpg","tracks":[{"title":"Alpha"},{"title":"Beta"}]}"#;
-    let (jdet, jcov) = parse_src_album_output(&def_json, "j1", json_body);
-    assert_eq!(jdet.title, "JSON LP");
-    assert_eq!(jdet.year, "2022");
-    assert_eq!(jcov.as_deref(), Some("https://example.com/c.jpg"));
-    assert_eq!(jdet.tracks.len(), 2);
-    assert_eq!(jdet.tracks[1].title, "Beta");
-
-    // 3. Discogs extraartists -> credits
+fn discogs_credits_parsing_works() {
+    // Discogs extraartists -> credits
     let dc_json = r#"{
         "id": 99,
         "title": "Credited LP",
@@ -210,8 +133,6 @@ json_foreach_end
 
 #[test]
 fn tag_sources_full_parity_tests() {
-    use std::collections::HashMap;
-
     use krate::core::bandcamp::{
         BandcampDateFormat, BandcampSearchOptions, build_bandcamp_search_url,
         parse_bandcamp_release_html, parse_bandcamp_search_html,
@@ -221,9 +142,6 @@ fn tag_sources_full_parity_tests() {
     };
     use krate::core::discogs::{
         DiscogsSearchMode, build_discogs_search_url, clean_discogs_release_id,
-    };
-    use krate::core::src_script::{
-        load_src_scripts, parse_src_album_output_with_settings, parse_src_file_with_dir,
     };
     use krate::core::itunes::{
         ITUNES_COUNTRIES, ItunesSearchOptions, build_itunes_search_url, parse_itunes_release_json,
@@ -373,26 +291,6 @@ fn tag_sources_full_parity_tests() {
             .unwrap();
     assert_eq!(bc_yr.year, "2013");
     assert!(bc_cov_std.unwrap().ends_with("_10.jpg"));
-
-    // 5. .src [Include] recursive loading + [Settings] substitution
-    let dir = tempfile::tempdir().expect("tempdir");
-    let inc_path = dir.path().join("common.inc");
-    fs::write(
-        &inc_path,
-        "[ParserScriptAlbum]=...\noutputto \"COUNTRY\"\nsay \"#COUNTRY#\"\noutputto \"ALBUM\"\nsay \"Included Album\"\n",
-    )
-    .unwrap();
-    let main_src = "[Name]=AppleScriptTest\n[Include]=common.inc\n[Settings]\nCOUNTRY=US\n";
-    let main_path = dir.path().join("apple.src");
-    fs::write(&main_path, main_src).unwrap();
-    let parsed = parse_src_file_with_dir(main_src, Some(dir.path())).unwrap();
-    let mut ov = HashMap::new();
-    ov.insert("COUNTRY".to_string(), "HU".to_string());
-    let (sdet, _) = parse_src_album_output_with_settings(&parsed, "id1", "", &ov);
-    assert_eq!(sdet.title, "Included Album");
-    assert_eq!(sdet.country, "HU");
-    let loaded = load_src_scripts(dir.path());
-    assert_eq!(loaded.len(), 1);
 }
 
 #[test]
@@ -429,53 +327,9 @@ fn parse_discogs_search_json_extracts_artist_title_and_metadata() {
 }
 
 #[test]
-fn extended_src_script_commands_and_title_auto_align_work() {
+fn title_auto_align_works() {
     use krate::core::online_match::auto_align_by_title;
     use krate::core::online_types::MbTrackEntry;
-    use krate::core::src_script::execute_src_script_with_debug;
-    use std::collections::HashMap;
-
-    let dir = tempfile::tempdir().expect("tempdir");
-
-    let full_src = r#"
-[Name]=TestExt
-[IndexFormat]=%title%|%url%
-[Settings]
-Quality=Best
-[ParserScriptIndex]=...
-json "ON"
-json_select_object "meta"
-json_select "title"
-saynext
-saynchars 4
-set "TITLE_COPY" "Hello"
-ifgreater 5
-  set "COND" "YES"
-endif
-json_unselect_object
-"#;
-    let parsed_src = parse_src_file(full_src).unwrap();
-    assert_eq!(parsed_src.settings_defs.len(), 1);
-    assert_eq!(parsed_src.settings_defs[0].0, "Quality");
-
-    let script = r#"
-json "ON"
-json_select_object "meta"
-outputto "TITLE"
-json_select "count"
-ifgreater 5
-  set "COND" "YES"
-endif
-json_unselect_object
-outputto "ALBUM"
-say "Album X"
-"#;
-    let json_input = r#"{"meta": {"count": 10}}"#;
-    let dbg_dir = dir.path().join("src_dbg");
-    let res: HashMap<String, String> =
-        execute_src_script_with_debug(script, json_input, Some(&dbg_dir));
-    assert_eq!(res.get("ALBUM").map(String::as_str), Some("Album X"));
-    assert_eq!(res.get("COND").map(String::as_str), Some("YES"));
 
     let l1 = make_track(10, "a.flac", "Second Song", "", "");
     let l2 = make_track(11, "b.flac", "First Song", "", "");

@@ -199,7 +199,10 @@ pub fn render_metadata_export_with_context(
                     }
                 })
                 .collect();
-            serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string())
+            serde_json::to_string_pretty(&rows).unwrap_or_else(|e| {
+                tracing::error!(error = %e, rows = rows.len(), "Failed serializing JSON metadata export");
+                "[]".to_string()
+            })
         }
         ExportFormat::Txt => {
             let mut out = String::new();

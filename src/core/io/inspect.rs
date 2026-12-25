@@ -41,15 +41,24 @@ pub struct TagSizeBreakdown {
 }
 
 pub fn compute_tag_size_breakdown(path: &Path) -> TagSizeBreakdown {
-    let Ok(mut f) = fs::File::open(path) else {
-        return TagSizeBreakdown::default();
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Failed to open file for tag size breakdown");
+            return TagSizeBreakdown::default();
+        }
     };
-    let Ok(meta) = f.metadata() else {
-        return TagSizeBreakdown::default();
+    let meta = match f.metadata() {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Failed to stat file for tag size breakdown");
+            return TagSizeBreakdown::default();
+        }
     };
     let file_len = meta.len();
     let mut head = vec![0u8; file_len.min(262_144) as usize];
-    if f.read_exact(&mut head).is_err() {
+    if let Err(e) = f.read_exact(&mut head) {
+        tracing::debug!(path = %path.display(), error = %e, "Failed to read header bytes for tag size breakdown");
         return TagSizeBreakdown::default();
     }
 
