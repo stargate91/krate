@@ -21,25 +21,8 @@ fn ensure_cover_texture(
     app: &mut KrateApp,
     ctx: &egui::Context,
     art: &CoverArt,
-    cache_key_id: u64,
 ) -> Option<egui::TextureId> {
-    let data_len = art.data.len();
-    if let Some((id, len, tex)) = &app.cover_texture
-        && *id == cache_key_id
-        && *len == data_len
-    {
-        return Some(tex.id());
-    }
-
-    let tex = load_cover_texture_from_bytes(
-        ctx,
-        format!("cover_preview_{cache_key_id}_{data_len}"),
-        &art.data,
-        Some(360),
-    )?;
-    let tex_id = tex.id();
-    app.cover_texture = Some((cache_key_id, data_len, tex));
-    Some(tex_id)
+    app.cover_thumb_cache.get_or_upload(ctx, &art.data)
 }
 
 fn ensure_cover_zoom_texture(
@@ -171,9 +154,7 @@ pub(super) fn render_cover_section(
                 }
                 let cover_idx = app.selected_cover_idx;
                 let art = &arts[cover_idx];
-                let first_id = app.ws.selected_ids.iter().next().copied().unwrap_or(0);
-                let cache_id = first_id.wrapping_mul(31).wrapping_add(cover_idx as u64);
-                if let Some(tex_id) = ensure_cover_texture(app, &ctx, art, cache_id) {
+                if let Some(tex_id) = ensure_cover_texture(app, &ctx, art) {
                     let img_resp = ui
                         .add(
                             egui::Image::new((tex_id, egui::vec2(preview_size, preview_size)))
@@ -208,12 +189,12 @@ pub(super) fn render_cover_section(
                             } else {
                                 cover_idx - 1
                             };
-                            app.cover_texture = None;
+                            app.cover_zoom_texture = None;
                         }
                         ui.label(format!("{}/{}", cover_idx + 1, arts.len()));
                         if ui.small_button(">").clicked() {
                             app.selected_cover_idx = (cover_idx + 1) % arts.len();
-                            app.cover_texture = None;
+                            app.cover_zoom_texture = None;
                         }
                     });
                 }
@@ -363,7 +344,8 @@ pub(super) fn render_cover_section(
             }
             app.ws.push_tag_history(s.hist_cover_revert, before, None);
             app.selected_cover_idx = 0;
-            app.cover_texture = None;
+            app.cover_zoom_texture = None;
+            app.cached_cover_summary = None;
             app.ws.view_dirty = true;
         }
     });

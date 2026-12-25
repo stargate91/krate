@@ -44,41 +44,61 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             return;
         }
 
-        let visible_col_indices: Vec<usize> = app
+        struct VisibleCol {
+            col_i: usize,
+            edit_field_upper: Option<String>,
+        }
+
+        let visible_cols: Vec<VisibleCol> = app
             .settings
             .column_defs
             .iter()
             .enumerate()
             .filter(|(_, c)| c.visible)
-            .map(|(i, _)| i)
+            .map(|(col_i, c)| VisibleCol {
+                col_i,
+                edit_field_upper: c
+                    .edit_field
+                    .as_deref()
+                    .map(|f| f.trim().to_ascii_uppercase())
+                    .filter(|f| !f.is_empty()),
+            })
             .collect();
 
-        if visible_col_indices.is_empty() {
+        if visible_cols.is_empty() {
             ui.label(s.table_all_cols_hidden);
             return;
         }
 
         let row_count = app.ws.visible_indices.len();
+        let mut pressed_row: Option<(usize, u64, bool, bool, Option<String>)> = None;
         let mut clicked_row: Option<(usize, u64, bool, bool, Option<String>)> = None;
         let mut double_clicked_id: Option<u64> = None;
         let mut context_action: Option<RowContextAction> = None;
         let mut new_sort_col_idx: Option<usize> = None;
 
         let wants_kb = ui.ctx().egui_wants_keyboard_input();
-        let (ctrl_held, shift_held, arrow_move) = ui.ctx().input(|i| {
-            let arrow = if !wants_kb && app.inline_edit.is_none() && !i.modifiers.command {
-                if i.key_pressed(egui::Key::ArrowDown) {
-                    Some((1isize, i.modifiers.shift))
-                } else if i.key_pressed(egui::Key::ArrowUp) {
-                    Some((-1isize, i.modifiers.shift))
+        let (ctrl_held, shift_held, primary_pressed, primary_released, arrow_move) =
+            ui.ctx().input(|i| {
+                let arrow = if !wants_kb && app.inline_edit.is_none() && !i.modifiers.command {
+                    if i.key_pressed(egui::Key::ArrowDown) {
+                        Some((1isize, i.modifiers.shift))
+                    } else if i.key_pressed(egui::Key::ArrowUp) {
+                        Some((-1isize, i.modifiers.shift))
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                }
-            } else {
-                None
-            };
-            (i.modifiers.command, i.modifiers.shift, arrow)
-        });
+                };
+                (
+                    i.modifiers.command,
+                    i.modifiers.shift,
+                    i.pointer.button_pressed(egui::PointerButton::Primary),
+                    i.pointer.button_released(egui::PointerButton::Primary),
+                    arrow,
+                )
+            });
 
         if let Some((delta, shift_arrow)) = arrow_move {
             let prev_sel = (app.settings.auto_save_on_selection_change && !app.worker_status.saving)
@@ -88,6 +108,8 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.on_selection_changed(&prev);
                 }
                 app.invalidate_selection_caches();
+                app.ensure_selected_covers_loaded();
+                ui.ctx().request_repaint();
             }
         }
 
@@ -102,9 +124,9 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             table = table.scroll_to_row(scroll_row, None);
         }
 
-        let col_count = visible_col_indices.len();
-        for (idx, &col_i) in visible_col_indices.iter().enumerate() {
-            let col_def = &app.settings.column_defs[col_i];
+        let col_count = visible_cols.len();
+        for (idx, vc) in visible_cols.iter().enumerate() {
+            let col_def = &app.settings.column_defs[vc.col_i];
             let is_last = idx + 1 == col_count;
             let col = if col_def.builtin_id == Some(ColumnId::Dirty) {
                 Column::exact(col_def.width).clip(true)
@@ -123,10 +145,12 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let mut resized_widths: Vec<(usize, f32)> = Vec::new();
         let column_defs = &app.settings.column_defs;
         let external_tools = &app.settings.external_tools;
+        let was_pressed_on_down = app.row_pressed_on_down;
 
         table
             .header(24.0, |mut header| {
-                for (c_idx, &col_i) in visible_col_indices.iter().enumerate() {
+                for (c_idx, vc) in visible_cols.iter().enumerate() {
+                    let col_i = vc.col_i;
                     let col_def = &column_defs[col_i];
                     let (col_rect, _) = header.col(|ui| {
                         let arrow = if !app.ws.manual_order_mode {
@@ -182,19 +206,15 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     let is_selected = app.ws.selected_ids.contains(&track_id);
                     row.set_selected(is_selected);
 
-                    let mut clicked_col_field: Option<String> = None;
+                    let mut hovered_col_field: Option<&str> = None;
 
-                    for &col_i in &visible_col_indices {
-                        let col_def = &column_defs[col_i];
-                        let edit_field_upper = col_def
-                            .edit_field
-                            .as_deref()
-                            .map(|f| f.trim().to_ascii_uppercase())
-                            .filter(|f| !f.is_empty());
+                    for vc in &visible_cols {
+                        let col_def = &column_defs[vc.col_i];
+                        let edit_field_upper = vc.edit_field_upper.as_deref();
                         let col_resp = row.col(|ui| {
                             if let Some(edit) = inline_edit.as_mut()
                                 && edit.track_id == track_id
-                                && edit_field_upper.as_deref() == Some(edit.field_name.as_str())
+                                && edit_field_upper == Some(edit.field_name.as_str())
                             {
                                 let te = ui.add(
                                     egui::TextEdit::singleline(&mut edit.buffer)
@@ -227,18 +247,26 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         if col_resp.1.hovered()
                             && let Some(ef) = edit_field_upper
                         {
-                            clicked_col_field = Some(ef);
+                            hovered_col_field = Some(ef);
                         }
                     }
 
                     let resp = row.response();
-                    if resp.clicked() {
+                    if primary_pressed && resp.is_pointer_button_down_on() {
+                        pressed_row = Some((
+                            vis_idx,
+                            track_id,
+                            ctrl_held,
+                            shift_held,
+                            hovered_col_field.map(str::to_string),
+                        ));
+                    } else if !was_pressed_on_down && resp.clicked() {
                         clicked_row = Some((
                             vis_idx,
                             track_id,
                             ctrl_held,
                             shift_held,
-                            clicked_col_field,
+                            hovered_col_field.map(str::to_string),
                         ));
                     }
                     if resp.double_clicked() {
@@ -276,17 +304,30 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.ws.push_sort_column(&col_def, shift_held);
         }
 
-        if let Some((vis_idx, track_id, ctrl, shift, col_field)) = clicked_row {
+        if let Some((vis_idx, track_id, ctrl, shift, col_field)) = pressed_row {
+            app.row_pressed_on_down = !primary_released;
             if let Some(fk) = col_field {
                 app.last_clicked_edit_field = fk;
             }
-            handle_row_selection(app, vis_idx, track_id, ctrl, shift);
+            handle_row_selection(app, ui.ctx(), vis_idx, track_id, ctrl, shift);
+        } else {
+            if primary_released {
+                app.row_pressed_on_down = false;
+            }
+            if let Some((vis_idx, track_id, ctrl, shift, col_field)) = clicked_row {
+                if let Some(fk) = col_field {
+                    app.last_clicked_edit_field = fk;
+                }
+                handle_row_selection(app, ui.ctx(), vis_idx, track_id, ctrl, shift);
+            }
         }
 
         if let Some(id) = double_clicked_id {
             app.ws.selected_ids.clear();
             app.ws.selected_ids.insert(id);
             app.invalidate_selection_caches();
+            app.ensure_selected_covers_loaded();
+            ui.ctx().request_repaint();
             app.preview_selected_internally();
         }
 
@@ -298,6 +339,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
 fn handle_row_selection(
     app: &mut KrateApp,
+    ctx: &egui::Context,
     vis_idx: usize,
     track_id: u64,
     ctrl: bool,
@@ -311,5 +353,7 @@ fn handle_row_selection(
         app.on_selection_changed(&prev);
     }
     app.invalidate_selection_caches();
+    app.ensure_selected_covers_loaded();
+    ctx.request_repaint();
 }
 

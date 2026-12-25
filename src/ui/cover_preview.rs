@@ -1,8 +1,72 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use eframe::egui;
 
-use crate::core::model::CoverArt;
+use crate::core::model::{CoverArt, DecodedThumb, cover_content_key, decode_cover_thumbnail};
+
+const COVER_THUMB_LRU_CAP: usize = 24;
+const PREDECODED_THUMB_CAP: usize = 12;
+
+/// Content-keyed LRU cache for editor cover preview GPU textures and worker-decoded thumbnails.
+#[derive(Default)]
+pub struct CoverThumbCache {
+    textures: Vec<((usize, u64), egui::TextureHandle)>,
+    predecoded: VecDeque<DecodedThumb>,
+}
+
+impl CoverThumbCache {
+    pub fn clear(&mut self) {
+        self.textures.clear();
+        self.predecoded.clear();
+    }
+
+    pub fn push_predecoded(&mut self, thumb: DecodedThumb) {
+        if self.textures.iter().any(|(k, _)| *k == thumb.key)
+            || self.predecoded.iter().any(|t| t.key == thumb.key)
+        {
+            return;
+        }
+        if self.predecoded.len() >= PREDECODED_THUMB_CAP {
+            self.predecoded.pop_front();
+        }
+        self.predecoded.push_back(thumb);
+    }
+
+    pub fn get_or_upload(
+        &mut self,
+        ctx: &egui::Context,
+        bytes: &[u8],
+    ) -> Option<egui::TextureId> {
+        let key = cover_content_key(bytes);
+        if let Some(pos) = self.textures.iter().position(|(k, _)| *k == key) {
+            if pos + 1 < self.textures.len() {
+                let entry = self.textures.remove(pos);
+                self.textures.push(entry);
+            }
+            return self.textures.last().map(|(_, tex)| tex.id());
+        }
+
+        let thumb = if let Some(pos) = self.predecoded.iter().position(|t| t.key == key) {
+            self.predecoded.remove(pos)
+        } else {
+            decode_cover_thumbnail(bytes, 360)
+        }?;
+
+        let size = [thumb.width as usize, thumb.height as usize];
+        let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &thumb.rgba);
+        let tex = ctx.load_texture(
+            format!("cover_preview_{}_{}", key.0, key.1),
+            color_image,
+            egui::TextureOptions::LINEAR,
+        );
+        let tex_id = tex.id();
+        if self.textures.len() >= COVER_THUMB_LRU_CAP {
+            let _ = self.textures.remove(0);
+        }
+        self.textures.push((key, tex));
+        Some(tex_id)
+    }
+}
 
 pub fn load_cover_texture_from_bytes(
     ctx: &egui::Context,

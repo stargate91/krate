@@ -28,7 +28,8 @@ impl KrateApp {
                 cover_only_mode,
             );
             self.ws.push_tag_history(s.hist_online_tag, before, None);
-            self.cover_texture = None;
+            self.cover_zoom_texture = None;
+            self.cached_cover_summary = None;
             self.editor_sync_needed = true;
             self.ws.view_dirty = true;
             self.ws.sort_needed = true;

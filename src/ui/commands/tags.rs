@@ -43,7 +43,8 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_cut_tags, before, None);
-        self.cover_texture = None;
+        self.cover_zoom_texture = None;
+        self.cached_cover_summary = None;
         self.editor_sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
@@ -85,7 +86,8 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_paste_tags, before, None);
-        self.cover_texture = None;
+        self.cover_zoom_texture = None;
+        self.cached_cover_summary = None;
         self.editor_sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;

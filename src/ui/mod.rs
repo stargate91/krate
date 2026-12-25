@@ -141,13 +141,15 @@ pub struct KrateApp {
     pub cover_cache: CoverCache,
     pub cached_cover_summary: Option<MultiCoverSummary>,
     pub pending_cover_history: Option<(String, Vec<TrackSnapshot>)>,
-    pub cover_texture: Option<(u64, usize, egui::TextureHandle)>,
+    pub cover_thumb_cache: cover_preview::CoverThumbCache,
     pub cover_zoom_texture: Option<(u64, usize, egui::TextureHandle)>,
     pub app_logo_texture: Option<egui::TextureHandle>,
     pub selected_cover_idx: usize,
     pub cover_drop_rect: Option<egui::Rect>,
 
     pub frame_dirty_count: usize,
+    pub cached_dirty_count: (u64, usize),
+    pub row_pressed_on_down: bool,
     pub ui_rev: u64,
 
     pub last_scan_paths: Vec<PathBuf>,
@@ -205,12 +207,14 @@ impl KrateApp {
             cover_cache: CoverCache::default(),
             cached_cover_summary: None,
             pending_cover_history: None,
-            cover_texture: None,
+            cover_thumb_cache: cover_preview::CoverThumbCache::default(),
             cover_zoom_texture: None,
             app_logo_texture: crate::ui::icons::load_app_logo_texture(&cc.egui_ctx),
             selected_cover_idx: 0,
             cover_drop_rect: None,
             frame_dirty_count: 0,
+            cached_dirty_count: (0, 0),
+            row_pressed_on_down: false,
             ui_rev: 1,
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
@@ -233,12 +237,82 @@ impl KrateApp {
     }
 
     pub fn invalidate_selection_caches(&mut self) {
-        self.cover_texture = None;
         self.cover_zoom_texture = None;
         self.cached_cover_summary = None;
         self.editor_sync_needed = true;
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
+}
+
+fn set_widget_colors(
+    w: &mut egui::style::WidgetVisuals,
+    bg: egui::Color32,
+    weak_bg: egui::Color32,
+    border: egui::Color32,
+    fg: egui::Color32,
+    fg_width: f32,
+) {
+    w.bg_fill = bg;
+    w.weak_bg_fill = weak_bg;
+    w.bg_stroke = egui::Stroke::new(1.0, border);
+    w.fg_stroke = egui::Stroke::new(fg_width, fg);
+}
+
+/// Applies a deep blue-tinted obsidian dark palette matching the Krate branding.
+fn apply_midnight_dark_visuals(v: &mut egui::Visuals) {
+    v.extreme_bg_color = egui::Color32::from_rgb(8, 12, 20);
+    v.faint_bg_color = egui::Color32::from_rgb(15, 21, 33);
+    v.panel_fill = egui::Color32::from_rgb(12, 17, 27);
+    v.window_fill = egui::Color32::from_rgb(16, 22, 35);
+    v.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 52, 78));
+    v.weak_text_color = Some(egui::Color32::from_rgb(126, 145, 174));
+    v.hyperlink_color = egui::Color32::from_rgb(90, 172, 255);
+    v.warn_fg_color = egui::Color32::from_rgb(235, 175, 72);
+    v.error_fg_color = egui::Color32::from_rgb(235, 92, 96);
+
+    v.selection.bg_fill = egui::Color32::from_rgb(36, 88, 160);
+    v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(96, 170, 255));
+
+    set_widget_colors(
+        &mut v.widgets.noninteractive,
+        egui::Color32::from_rgb(15, 21, 33),
+        egui::Color32::from_rgb(15, 21, 33),
+        egui::Color32::from_rgb(32, 44, 67),
+        egui::Color32::from_rgb(198, 211, 230),
+        1.0,
+    );
+    set_widget_colors(
+        &mut v.widgets.inactive,
+        egui::Color32::from_rgb(24, 33, 50),
+        egui::Color32::from_rgb(20, 28, 44),
+        egui::Color32::from_rgb(40, 56, 84),
+        egui::Color32::from_rgb(212, 223, 240),
+        1.0,
+    );
+    set_widget_colors(
+        &mut v.widgets.hovered,
+        egui::Color32::from_rgb(34, 48, 74),
+        egui::Color32::from_rgb(29, 41, 64),
+        egui::Color32::from_rgb(76, 134, 212),
+        egui::Color32::from_rgb(238, 245, 255),
+        1.5,
+    );
+    set_widget_colors(
+        &mut v.widgets.active,
+        egui::Color32::from_rgb(42, 64, 102),
+        egui::Color32::from_rgb(36, 54, 86),
+        egui::Color32::from_rgb(104, 174, 250),
+        egui::Color32::from_rgb(248, 251, 255),
+        2.0,
+    );
+    set_widget_colors(
+        &mut v.widgets.open,
+        egui::Color32::from_rgb(28, 40, 62),
+        egui::Color32::from_rgb(24, 35, 55),
+        egui::Color32::from_rgb(66, 114, 182),
+        egui::Color32::from_rgb(232, 241, 255),
+        1.0,
+    );
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
@@ -250,9 +324,7 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     ctx.set_theme(pref);
 
     ctx.style_mut_of(egui::Theme::Dark, |style| {
-        style.visuals.selection.bg_fill = egui::Color32::from_rgb(46, 98, 158);
-        style.visuals.selection.stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(100, 165, 235));
+        apply_midnight_dark_visuals(&mut style.visuals);
         style.spacing.item_spacing = egui::vec2(6.0, 5.0);
         style.spacing.button_padding = egui::vec2(7.0, 3.5);
     });
@@ -296,7 +368,10 @@ impl eframe::App for KrateApp {
                 .refresh_visible_view(&self.settings, self.worker_status.scanning);
         }
         self.ensure_selected_covers_loaded();
-        self.frame_dirty_count = self.ws.dirty_count();
+        if self.cached_dirty_count.0 != self.ui_rev {
+            self.cached_dirty_count = (self.ui_rev, self.ws.dirty_count());
+        }
+        self.frame_dirty_count = self.cached_dirty_count.1;
 
         toolbar::show_toolbar(self, ui);
         status::show_status_bar(self, ui);

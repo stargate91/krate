@@ -68,7 +68,8 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     app.editor_sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
-    app.cover_texture = None;
+    app.cover_zoom_texture = None;
+    app.cached_cover_summary = None;
     app.status_message = format!("Updated extended tags on {} track(s).", ids.len());
     app.maybe_auto_save();
 }

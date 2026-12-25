@@ -193,6 +193,7 @@ pub enum WorkerEvent {
     CoversLoaded {
         track_id: u64,
         covers: Result<Vec<CoverArt>, String>,
+        first_thumb: Option<crate::core::model::DecodedThumb>,
     },
     CoverBatchTrackUpdated {
         track_id: u64,
@@ -384,7 +385,16 @@ fn dispatch_command(
         }
         WorkerCommand::LoadCovers { track_id, path } => {
             let covers = lib_state.load_covers(&path);
-            emit(WorkerEvent::CoversLoaded { track_id, covers });
+            let first_thumb = covers
+                .as_ref()
+                .ok()
+                .and_then(|list| list.first())
+                .and_then(|art| crate::core::model::decode_cover_thumbnail(&art.data, 360));
+            emit(WorkerEvent::CoversLoaded {
+                track_id,
+                covers,
+                first_thumb,
+            });
         }
         WorkerCommand::RunCoverBatch { tracks, action } => {
             let res = run_cover_batch(&tracks, action, &mut |track_id, covers| {

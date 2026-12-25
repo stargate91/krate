@@ -119,7 +119,6 @@ impl KrateApp {
             self.selected_cover_idx = self.selected_cover_idx.saturating_sub(1);
         }
         if clear_tex {
-            self.cover_texture = None;
             self.cover_zoom_texture = None;
         }
         self.cached_cover_summary = None;

@@ -233,6 +233,38 @@ impl CoverArt {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DecodedThumb {
+    pub key: (usize, u64),
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Fast content fingerprint for deduplicating and caching cover art thumbnails.
+pub fn cover_content_key(bytes: &[u8]) -> (usize, u64) {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    (bytes.len(), hash)
+}
+
+/// Decodes and resizes cover image bytes to a thumbnail RGBA buffer (safe to call off UI thread).
+pub fn decode_cover_thumbnail(bytes: &[u8], max_dim: u32) -> Option<DecodedThumb> {
+    let key = cover_content_key(bytes);
+    let img = image::load_from_memory(bytes).ok()?;
+    let rgba = img.thumbnail(max_dim, max_dim).to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(DecodedThumb {
+        key,
+        width,
+        height,
+        rgba: rgba.into_raw(),
+    })
+}
+
 /// Memory-efficient cover state so scanning 50,000 tracks does not retain 50,000 cover buffers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoverEdit {

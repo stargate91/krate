@@ -15,6 +15,7 @@ impl KrateApp {
                     if !append {
                         self.ws.clear_for_scan();
                         self.cover_cache.clear();
+                        self.cover_thumb_cache.clear();
                         self.invalidate_selection_caches();
                         self.inline_edit = None;
                         self.scan_error_log.clear();
@@ -160,11 +161,19 @@ impl KrateApp {
                         format!("Renamed {renamed} folder(s), {failed} failed.")
                     };
                 }
-                WorkerEvent::CoversLoaded { track_id, covers } => {
+                WorkerEvent::CoversLoaded {
+                    track_id,
+                    covers,
+                    first_thumb,
+                } => {
+                    if let Some(thumb) = first_thumb {
+                        self.cover_thumb_cache.push_predecoded(thumb);
+                    }
                     self.cover_cache.finish_load(track_id, covers.ok());
-                    self.cover_texture = None;
-                    self.cover_zoom_texture = None;
-                    self.cached_cover_summary = None;
+                    if self.ws.selected_ids.contains(&track_id) {
+                        self.cover_zoom_texture = None;
+                        self.cached_cover_summary = None;
+                    }
                 }
                 WorkerEvent::CoverBatchTrackUpdated { track_id, covers } => {
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {

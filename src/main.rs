@@ -22,7 +22,7 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Krate — Audio Tag Editor")
+            .with_title("Krate")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([860.0, 560.0])
             .with_icon(build_app_icon())
