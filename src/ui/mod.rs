@@ -143,6 +143,7 @@ pub struct KrateApp {
     pub pending_cover_history: Option<(String, Vec<TrackSnapshot>)>,
     pub cover_texture: Option<(u64, usize, egui::TextureHandle)>,
     pub cover_zoom_texture: Option<(u64, usize, egui::TextureHandle)>,
+    pub app_logo_texture: Option<egui::TextureHandle>,
     pub selected_cover_idx: usize,
     pub cover_drop_rect: Option<egui::Rect>,
 
@@ -206,6 +207,7 @@ impl KrateApp {
             pending_cover_history: None,
             cover_texture: None,
             cover_zoom_texture: None,
+            app_logo_texture: crate::ui::icons::load_app_logo_texture(&cc.egui_ctx),
             selected_cover_idx: 0,
             cover_drop_rect: None,
             frame_dirty_count: 0,

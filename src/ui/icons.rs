@@ -1,40 +1,28 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 
+const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/krate-128.png");
+const APP_LOGO_PNG: &[u8] = include_bytes!("../../assets/krate.png");
+
+/// Decode the embedded application icon for the OS window and taskbar.
 pub fn build_app_icon() -> egui::IconData {
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let in_border = x < 2 || x >= size - 2 || y < 2 || y >= size - 2;
-            let is_k = ((7..=10).contains(&x) && (7..=24).contains(&y))
-                || ((11..=23).contains(&x)
-                    && ((x as isize - 11 - (15 - y as isize)).abs() <= 1 && y <= 16))
-                || ((11..=23).contains(&x)
-                    && ((x as isize - 11 - (y as isize - 15)).abs() <= 1 && y >= 15));
-            if in_border {
-                rgba[idx] = 68;
-                rgba[idx + 1] = 132;
-                rgba[idx + 2] = 208;
-                rgba[idx + 3] = 255;
-            } else if is_k {
-                rgba[idx] = 240;
-                rgba[idx + 1] = 244;
-                rgba[idx + 2] = 250;
-                rgba[idx + 3] = 255;
-            } else {
-                rgba[idx] = 26;
-                rgba[idx + 1] = 34;
-                rgba[idx + 2] = 48;
-                rgba[idx + 3] = 255;
-            }
-        }
-    }
+    let img = image::load_from_memory(APP_ICON_PNG).expect("embedded krate-128.png must decode");
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
     egui::IconData {
-        rgba,
-        width: size as u32,
-        height: size as u32,
+        rgba: rgba.into_raw(),
+        width,
+        height,
     }
+}
+
+/// Load the high-resolution application logo texture for in-app branding.
+pub fn load_app_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(APP_LOGO_PNG).ok()?;
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba.as_raw());
+    Some(ctx.load_texture("krate_app_logo", color_image, egui::TextureOptions::LINEAR))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

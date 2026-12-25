@@ -26,7 +26,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         if app.ws.tracks.is_empty() && !app.worker_status.scanning {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(60.0);
+                    ui.add_space(48.0);
+                    if let Some(logo) = &app.app_logo_texture {
+                        ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(84.0, 84.0)));
+                        ui.add_space(16.0);
+                    }
                     ui.heading(s.table_empty_heading);
                     ui.add_space(8.0);
                     ui.label(s.table_empty_body);

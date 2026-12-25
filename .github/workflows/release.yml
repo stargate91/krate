@@ -77,9 +77,10 @@ jobs:
       - name: Verify Wayland and X11 linkage & desktop entry
         run: |
           ldd target/release/krate
-          mkdir -p dist/krate-linux-x86_64/bin dist/krate-linux-x86_64/share/applications
+          mkdir -p dist/krate-linux-x86_64/bin dist/krate-linux-x86_64/share/applications dist/krate-linux-x86_64/share/icons/hicolor/256x256/apps
           cp target/release/krate dist/krate-linux-x86_64/bin/krate
           cp packaging/linux/krate.desktop dist/krate-linux-x86_64/share/applications/krate.desktop
+          cp assets/krate.png dist/krate-linux-x86_64/share/icons/hicolor/256x256/apps/krate.png
           cp README.md dist/krate-linux-x86_64/README.md
           tar -czvf krate-linux-x86_64.tar.gz -C dist krate-linux-x86_64
       - uses: actions/upload-artifact@v4

@@ -5,6 +5,7 @@ GenericName=Audio Tag Editor
 Comment=Fast cross-platform audio metadata and cover art editor
 Exec=krate %F
 Terminal=false
+Icon=krate
 Categories=AudioVideo;Audio;Utility;
 MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/mp4;audio/wav;audio/x-wav;
 Keywords=mp3;flac;tag;metadata;music;id3;vorbis;
