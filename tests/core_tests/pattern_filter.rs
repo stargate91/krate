@@ -593,3 +593,194 @@ fn workspace_state_filter_sort_manual_order_remove_and_history_work() {
     assert_eq!(ws.dirty_count(), 0);
 }
 
+#[test]
+fn scripting_functions_placeholders_rename_rules_and_natural_sort_work() {
+    use krate::core::date::format_unix_date;
+    use krate::core::export::{ExportRenderContext, render_export_script_with_context};
+    use krate::core::fs_ops::move_companion_files_between_dirs;
+    use krate::core::io::compute_tag_size_breakdown;
+    use krate::core::pattern::{
+        TemplateContext, decode_text_bytes_lossy, eval_template_ctx, levenshtein_distance,
+        preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
+        sanitize_segment_with_rules,
+    };
+    use krate::core::sort::compare_tracks_multi_with_options;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    assert_eq!(levenshtein_distance("kitten", "sitting"), 3);
+    assert_eq!(
+        format_unix_date("%Y-%m-%d %H:%M", 1_700_000_000),
+        "2023-11-14 22:13"
+    );
+
+    let mp3_p1 = dir.path().join("sub").join("01_track.mp3");
+    fs::create_dir_all(mp3_p1.parent().unwrap()).unwrap();
+    write_minimal_mp3(&mp3_p1);
+    let mut tr_p1 = read_track(&mp3_p1, 1).unwrap();
+    tr_p1.current_tags.title = "Hello World".to_string();
+    tr_p1.current_tags.artist = "Artist X".to_string();
+    tr_p1.current_tags.set_any("CUSTOM_A", "ValA".to_string());
+    tr_p1.current_tags.set_any("_HIDDEN_TAG", "Skip".to_string());
+    save_track_with_options(
+        &tr_p1,
+        SaveOptions {
+            tag_config: TagConfig {
+                write: TagFamilyFlags {
+                    id3v1: true,
+                    id3v2: true,
+                    ape: false,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let tr_p1 = read_track(&mp3_p1, 1).unwrap();
+    let sb = compute_tag_size_breakdown(&mp3_p1);
+    assert!(sb.prepended > 0, "ID3v2 should count as prepended");
+    assert_eq!(sb.appended, 128, "ID3v1 should be 128 bytes appended");
+
+    let cols = vec!["TitleCol".to_string(), "ArtistCol".to_string()];
+    let col_vals = vec!["Hello World".to_string(), "Artist X".to_string()];
+    let ctx = TemplateContext::from_track(&tr_p1, 1, 1, false)
+        .with_working_dir(Some(dir.path()))
+        .with_export_dir(Some(dir.path()))
+        .with_columns(&cols, &col_vals);
+
+    assert!(eval_template_ctx(ctx, "%_app%").contains("Krate"));
+    assert_eq!(eval_template_ctx(ctx, "%_mode%"), "Stereo");
+    assert_eq!(
+        eval_template_ctx(ctx, "%_filename_rel%").replace('\\', "/"),
+        "sub/01_track.mp3"
+    );
+    assert_eq!(
+        eval_template_ctx(ctx, "%_workingdir%"),
+        dir.path().file_name().unwrap().to_string_lossy()
+    );
+    assert_eq!(eval_template_ctx(ctx, "%_tag_size_appended%"), "128");
+    assert_eq!(
+        eval_template_ctx(ctx, "%_tag_size_prepended%"),
+        sb.prepended.to_string()
+    );
+    assert!(!eval_template_ctx(ctx, "%_date%").is_empty());
+    assert!(!eval_template_ctx(ctx, "%_datetime%").is_empty());
+    assert_eq!(eval_template_ctx(ctx, "$substr(abcdef,2,3)"), "bcd");
+    assert_eq!(eval_template_ctx(ctx, "$distance(abc,axc)"), "1");
+    assert_eq!(
+        eval_template_ctx(ctx, "$fmtDate(yyyy-MM-dd,1700000000)"),
+        "2023-11-14"
+    );
+    assert_eq!(
+        eval_template_ctx(ctx, "$fmtDate('%Y-%m-%d',1700000000)"),
+        "2023-11-14"
+    );
+    let r = eval_template_ctx(ctx, "$rand()")
+        .parse::<u32>()
+        .expect("numeric rand");
+    assert!(r <= 100_000_000);
+    assert_eq!(eval_template_ctx(ctx, "$sub(20,5,3,2)"), "10");
+    assert_eq!(
+        eval_template_ctx(ctx, "$columnNames(<th>,</th>)"),
+        "<th>TitleCol</th><th>ArtistCol</th>"
+    );
+    assert_eq!(
+        eval_template_ctx(ctx, "$columnValues(<,>)"),
+        "<Hello World><Artist X>"
+    );
+    let list_filtered = eval_template_ctx(ctx, "$list('',=,|,3)");
+    assert!(list_filtered.contains("CUSTOM_A=Val...|"));
+    assert!(!list_filtered.contains("_HIDDEN_TAG"));
+
+    let export_out = render_export_script_with_context(
+        &[&tr_p1],
+        "$loop(%_path%)$columnValues('',;) - %_filename_rel%\n$loopend()",
+        &ExportRenderContext {
+            working_dir: Some(dir.path()),
+            export_target_dir: Some(dir.path()),
+            column_headers: vec!["T".to_string()],
+            column_patterns: vec!["%title%".to_string()],
+        },
+    );
+    assert!(
+        export_out
+            .content
+            .replace('\\', "/")
+            .contains("Hello World; - sub/01_track.mp3")
+    );
+
+    // Custom illegal char replacement, companion files move, %1..%9 F2F
+    let rules = vec![(":".to_string(), " -".to_string())];
+    assert_eq!(sanitize_segment_with_rules("A:B?", &rules), "A -B_");
+    let mut tr_r = tr_p1.clone();
+    tr_r.current_tags.title = "Part 1: Intro".to_string();
+    let r_prev = preview_tag_to_filename_with_rules(&[&tr_r], "%title%", false, &rules);
+    assert!(r_prev[0].new_name.ends_with("Part 1 - Intro.mp3"));
+
+    let comp_src = dir.path().join("comp_src");
+    let comp_dst = dir.path().join("comp_dst");
+    fs::create_dir_all(&comp_src).unwrap();
+    fs::create_dir_all(&comp_dst).unwrap();
+    fs::write(comp_src.join("folder.jpg"), b"JPEG").unwrap();
+    fs::write(comp_src.join("album.cue"), b"CUE").unwrap();
+    let moved_count = move_companion_files_between_dirs(&[(comp_src.clone(), comp_dst.clone())]);
+    assert_eq!(moved_count, 2);
+    assert!(comp_dst.join("folder.jpg").exists());
+    assert!(comp_dst.join("album.cue").exists());
+
+    let mut f2f_tr = make_track(5, "03 - Artist Nine - Song Title.flac", "", "", "");
+    f2f_tr.path = dir.path().join("03 - Artist Nine - Song Title.flac");
+    let f2f_prev =
+        preview_filename_to_filename(&[&f2f_tr], "%1 - %2 - %3", "%2 - %1 - %3").unwrap();
+    assert!(
+        f2f_prev[0]
+            .new_name
+            .starts_with("Artist Nine - 03 - Song Title")
+    );
+
+    let folder_track_dir = dir.path().join("ArtistOne");
+    fs::create_dir_all(&folder_track_dir).unwrap();
+    let mut f2f_folder_tr = make_track(22, "01 - TrackName.flac", "", "", "");
+    f2f_folder_tr.path = folder_track_dir.join("01 - TrackName.flac");
+    let f2f_folder_prev = preview_filename_to_filename_with_rules(
+        &[&f2f_folder_tr],
+        "%1/%2 - %3",
+        "%2:%1 - %3",
+        &rules,
+    )
+    .unwrap();
+    assert_eq!(f2f_folder_prev[0].new_name, "01 -ArtistOne - TrackName.flac");
+
+    // decode_text_bytes_lossy: UTF-8 BOM, UTF-16LE BOM, UTF-16BE BOM, Windows-1252
+    assert_eq!(decode_text_bytes_lossy(b"\xEF\xBB\xBFhello"), "hello");
+    assert_eq!(
+        decode_text_bytes_lossy(&[0xFF, 0xFE, b'A', 0x00, 0xE9, 0x00]),
+        "Aé"
+    );
+    assert_eq!(
+        decode_text_bytes_lossy(&[0xFE, 0xFF, 0x00, b'B', 0x00, 0xE9]),
+        "Bé"
+    );
+    assert_eq!(decode_text_bytes_lossy(&[b'X', 0x80, 0xE9]), "X€é");
+
+    // Natural sorting option
+    let t_2 = make_track(20, "Track 2.flac", "Track 2", "", "");
+    let t_10 = make_track(21, "Track 10.flac", "Track 10", "", "");
+    let sort_spec = vec![SortColumnSpec {
+        column_id: String::new(),
+        builtin: Some(ColumnId::FileName),
+        sort_pattern: None,
+        numeric: false,
+        ascending: true,
+    }];
+    assert_eq!(
+        compare_tracks_multi_with_options(&t_2, &t_10, &sort_spec, &[], false),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        compare_tracks_multi_with_options(&t_2, &t_10, &sort_spec, &[], true),
+        std::cmp::Ordering::Less
+    );
+}
+

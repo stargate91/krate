@@ -76,14 +76,7 @@ impl KrateApp {
     }
 
     fn needs_disk_cover_read(&self, ids: &[u64]) -> bool {
-        ids.iter().any(|id| {
-            self.ws.track_by_id(*id).is_some_and(|tr| {
-                matches!(
-                    tr.cover_edit,
-                    CoverEdit::Unchanged { cover_count } if cover_count > 0
-                ) && !self.loaded_covers.contains_key(id)
-            })
-        })
+        self.cover_cache.needs_disk_read(&self.ws, ids)
     }
 
     fn modify_selected_covers(
@@ -199,11 +192,7 @@ impl KrateApp {
 
     pub fn track_effective_covers(&self, track_id: u64) -> Option<Vec<CoverArt>> {
         let track = self.ws.track_by_id(track_id)?;
-        match &track.cover_edit {
-            CoverEdit::Modified(list) => Some(list.clone()),
-            CoverEdit::Unchanged { cover_count: 0 } => Some(Vec::new()),
-            CoverEdit::Unchanged { .. } => self.loaded_covers.get(&track_id).cloned(),
-        }
+        self.cover_cache.effective_covers(track)
     }
 
     pub(in crate::ui) fn resolve_track_covers_with_disk_fallback(&self, track_id: u64) -> Vec<CoverArt> {
@@ -289,105 +278,16 @@ impl KrateApp {
     }
 
     pub fn ensure_selected_covers_loaded(&mut self) {
-        let mut queued = 0usize;
-        for &id in self.ws.selected_ids.iter().take(32) {
-            let Some(track) = self.ws.track_by_id(id) else {
-                continue;
-            };
-            if let CoverEdit::Unchanged { cover_count } = track.cover_edit
-                && cover_count > 0
-                && !self.loaded_covers.contains_key(&id)
-                && !self.pending_cover_loads.contains(&id)
-            {
-                self.pending_cover_loads.insert(id);
-                self.worker.send(WorkerCommand::LoadCovers {
-                    track_id: id,
-                    path: track.path.clone(),
-                });
-                queued += 1;
-                if queued >= 8 {
-                    break;
-                }
-            }
+        for (id, path) in self.cover_cache.queue_pending_disk_loads(&self.ws, 32, 8) {
+            self.worker.send(WorkerCommand::LoadCovers {
+                track_id: id,
+                path,
+            });
         }
     }
 
     pub fn summarize_selected_cover(&self) -> MultiCoverSummary {
-        if self.ws.selected_ids.is_empty() {
-            return MultiCoverSummary::Empty;
-        }
-        let mut has_any = false;
-        let mut has_none = false;
-        let mut sample_arts: Option<Vec<CoverArt>> = None;
-        let mut has_unloaded_disk_cover = false;
-
-        for &id in &self.ws.selected_ids {
-            let Some(track) = self.ws.track_by_id(id) else {
-                continue;
-            };
-            match &track.cover_edit {
-                CoverEdit::Modified(list) if list.is_empty() => {
-                    has_none = true;
-                    if has_any {
-                        return MultiCoverSummary::Mixed;
-                    }
-                }
-                CoverEdit::Modified(list) => {
-                    has_any = true;
-                    if has_none {
-                        return MultiCoverSummary::Mixed;
-                    }
-                    if let Some(prev) = &sample_arts {
-                        if prev != list {
-                            return MultiCoverSummary::Mixed;
-                        }
-                    } else if has_unloaded_disk_cover {
-                        return MultiCoverSummary::Mixed;
-                    } else {
-                        sample_arts = Some(list.clone());
-                    }
-                }
-                CoverEdit::Unchanged { cover_count: 0 } => {
-                    has_none = true;
-                    if has_any {
-                        return MultiCoverSummary::Mixed;
-                    }
-                }
-                CoverEdit::Unchanged { .. } => {
-                    has_any = true;
-                    if has_none {
-                        return MultiCoverSummary::Mixed;
-                    }
-                    if let Some(list) = self.loaded_covers.get(&id) {
-                        if list.is_empty() {
-                            has_none = true;
-                            if sample_arts.is_some() {
-                                return MultiCoverSummary::Mixed;
-                            }
-                        } else if let Some(prev) = &sample_arts {
-                            if prev != list {
-                                return MultiCoverSummary::Mixed;
-                            }
-                        } else {
-                            sample_arts = Some(list.clone());
-                        }
-                    } else {
-                        has_unloaded_disk_cover = true;
-                    }
-                }
-            }
-        }
-
-        if has_any && has_none {
-            return MultiCoverSummary::Mixed;
-        }
-        if has_unloaded_disk_cover {
-            MultiCoverSummary::SingleOnDisk
-        } else if let Some(arts) = sample_arts {
-            MultiCoverSummary::SingleLoaded(arts)
-        } else {
-            MultiCoverSummary::None
-        }
+        self.cover_cache.summarize_selected(&self.ws)
     }
 }
 

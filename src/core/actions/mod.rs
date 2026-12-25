@@ -11,8 +11,8 @@ pub use cover::{
 };
 
 pub use engine::{
-    TagToTagPreviewRow, apply_action_group, apply_batch_action, preview_action_group,
-    preview_batch_action, preview_tag_to_tag,
+    apply_action_group, apply_batch_action, apply_in_memory_batch_action, preview_action_group,
+    preview_batch_action,
 };
 pub use paths::{
     collect_directory_renames, collect_filename_renames, resolve_directory_target,

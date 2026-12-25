@@ -4,8 +4,8 @@ use eframe::egui;
 
 use crate::core::export::{
     ExportFormat, ExportOutput, ExportRenderContext, default_export_configs_dir,
-    export_metadata_partitioned, export_script_presets, load_export_templates,
-    render_metadata_export_output, write_export_output_to_path,
+    export_metadata_partitioned, export_script_presets, render_metadata_export_output,
+    write_export_output_to_path,
 };
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
@@ -96,9 +96,9 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
                 app.dialogs.export.custom_row = script.to_string();
             }
         }
-        if !app.dialogs.export_templates.is_empty() {
+        if !app.definitions.export_templates.is_empty() {
             ui.menu_button("User .mte Templates", |ui| {
-                for (name, tpl) in app.dialogs.export_templates.clone() {
+                for (name, tpl) in app.definitions.export_templates.clone() {
                     if ui.button(&name).clicked() {
                         app.dialogs.export.custom_header.clear();
                         app.dialogs.export.custom_footer.clear();
@@ -118,11 +118,11 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
                 .save_file()
             {
                 let _ = std::fs::write(&p, &app.dialogs.export.custom_row);
-                app.dialogs.export_templates = load_export_templates(None);
+                app.definitions.reload_export_templates();
             }
         }
         if ui.small_button("Reload").clicked() {
-            app.dialogs.export_templates = load_export_templates(None);
+            app.definitions.reload_export_templates();
         }
     });
     ui.horizontal(|ui| {

@@ -1,19 +1,14 @@
 use crate::core::config_backup::{export_full_config_zip, import_full_config_zip};
-use crate::core::export::load_export_templates;
 use crate::core::settings::AppSettings;
-use crate::core::src_script::load_src_scripts;
-use crate::core::websources::{default_websources_dir, load_web_sources};
 use crate::ui::KrateApp;
 
 impl KrateApp {
     pub fn reload_web_sources_and_scripts(&mut self) {
-        self.dialogs.web_sources = load_web_sources(None);
-        self.dialogs.src_scripts = load_src_scripts(&default_websources_dir());
+        self.definitions.reload_web_sources();
     }
 
     pub fn reload_external_definitions(&mut self) {
-        self.dialogs.export_templates = load_export_templates(None);
-        self.reload_web_sources_and_scripts();
+        self.definitions.reload_all();
     }
 
     pub fn export_settings_json_dialog(&mut self) {

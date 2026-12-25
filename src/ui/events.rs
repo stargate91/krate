@@ -14,8 +14,7 @@ impl KrateApp {
                 WorkerEvent::ScanStarted { total_files, append } => {
                     if !append {
                         self.ws.clear_for_scan();
-                        self.loaded_covers.clear();
-                        self.pending_cover_loads.clear();
+                        self.cover_cache.clear();
                         self.cover_texture = None;
                         self.inline_edit = None;
                         self.scan_error_log.clear();
@@ -81,7 +80,7 @@ impl KrateApp {
                 WorkerEvent::TrackSaved { track_id } => {
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.mark_saved();
-                        self.loaded_covers.remove(&track_id);
+                        self.cover_cache.invalidate_track(track_id);
                     }
                     self.editor_sync_needed = true;
                     self.ws.view_dirty = true;
@@ -178,10 +177,7 @@ impl KrateApp {
                     };
                 }
                 WorkerEvent::CoversLoaded { track_id, covers } => {
-                    self.pending_cover_loads.remove(&track_id);
-                    if let Ok(list) = covers {
-                        self.loaded_covers.insert(track_id, list);
-                    }
+                    self.cover_cache.finish_load(track_id, covers.ok());
                     self.cover_texture = None;
                 }
                 WorkerEvent::CoverBatchTrackUpdated { track_id, covers } => {
@@ -216,7 +212,7 @@ impl KrateApp {
                         tr.original_cover_count = 0;
                         tr.cover_edit = CoverEdit::Unchanged { cover_count: 0 };
                         tr.tag_summary = tag_summary;
-                        self.loaded_covers.remove(&track_id);
+                        self.cover_cache.invalidate_track(track_id);
                     }
                     self.cover_texture = None;
                     self.editor_sync_needed = true;
@@ -246,10 +242,7 @@ impl KrateApp {
                     let del_set: HashSet<u64> = deleted_ids.iter().copied().collect();
                     if !del_set.is_empty() {
                         self.ws.retain_tracks(&del_set);
-                        for id in &del_set {
-                            self.loaded_covers.remove(id);
-                            self.pending_cover_loads.remove(id);
-                        }
+                        self.cover_cache.remove_tracks(&del_set);
                         self.cover_texture = None;
                         self.editor_sync_needed = true;
                     }

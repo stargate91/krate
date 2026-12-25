@@ -265,7 +265,7 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
                 "inline_step",
                 step_draft,
                 &mut app.dialogs.batch.editing_step_custom_target,
-                &app.dialogs.export_templates,
+                &app.definitions.export_templates,
                 Some(PatternFieldCtx {
                     history: &app.settings.pattern_history,
                     favorites: &mut app.settings.favorite_patterns,

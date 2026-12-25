@@ -6,16 +6,15 @@ use crate::core::i18n::Strings;
 use crate::core::itunes::ITUNES_COUNTRIES;
 use crate::core::online_types::{CoverResolution, OnlineProvider};
 use crate::core::settings::AppSettings;
-use crate::core::src_script::{SrcScriptDef, load_src_scripts};
-use crate::core::websources::{WebSourceDef, default_websources_dir, load_web_sources};
+use crate::core::websources::default_websources_dir;
+use crate::ui::definitions::ExternalDefinitions;
 
 use super::OnlineSearchDialogState;
 
 pub(super) fn render_provider_options(
     online: &mut OnlineSearchDialogState,
     settings: &mut AppSettings,
-    web_sources: &mut Vec<WebSourceDef>,
-    src_scripts: &mut Vec<SrcScriptDef>,
+    definitions: &mut ExternalDefinitions,
     s: &Strings,
     ui: &mut egui::Ui,
 ) {
@@ -155,7 +154,7 @@ pub(super) fn render_provider_options(
         OnlineProvider::WebSource(_) | OnlineProvider::SrcScript(_) => {
             ui.horizontal_wrapped(|ui| {
                 if let OnlineProvider::SrcScript(ref sname) = online.provider
-                    && let Some(def) = src_scripts.iter().find(|d| &d.name == sname)
+                    && let Some(def) = definitions.src_scripts.iter().find(|d| &d.name == sname)
                 {
                     if !def.search_by.is_empty() {
                         if online.src_search_by_idx >= def.search_by.len() {
@@ -185,8 +184,7 @@ pub(super) fn render_provider_options(
                     }
                 }
                 if ui.small_button("Reload Web Sources").clicked() {
-                    *web_sources = load_web_sources(None);
-                    *src_scripts = load_src_scripts(&default_websources_dir());
+                    definitions.reload_web_sources();
                 }
                 if ui.small_button("Open Folder").clicked() {
                     let dir = default_websources_dir();

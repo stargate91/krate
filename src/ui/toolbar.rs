@@ -447,7 +447,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.open_tag_source(OnlineProvider::GnuDb, None);
                 }
                 let src_names: Vec<String> = app
-                    .dialogs
+                    .definitions
                     .src_scripts
                     .iter()
                     .map(|s| s.name.clone())

@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod cover_preview;
+pub mod definitions;
 pub mod dialogs;
 pub mod editor;
 pub mod events;
@@ -10,22 +11,21 @@ pub mod table;
 pub mod toolbar;
 pub mod view_state;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::core::export::load_export_templates;
+use crate::core::cover_cache::CoverCache;
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, TagData, TrackSnapshot};
 use crate::core::numbering::NumberingOptions;
 use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
-use crate::core::src_script::{SrcScriptDef, load_src_scripts};
-use crate::core::websources::{WebSourceDef, default_websources_dir, load_web_sources};
 use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
+use definitions::ExternalDefinitions;
 
 pub use crate::core::platform::split_command_args;
 
@@ -34,8 +34,9 @@ pub use dialogs::{
     ManageCoversDialogState, OnlineSearchDialogState, OptionsDialogState,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ActiveDialog {
+    #[default]
     None,
     TagToFilename,
     FilenameToTag,
@@ -65,6 +66,7 @@ pub struct InlineCellEdit {
     pub just_started: bool,
 }
 
+#[derive(Default)]
 pub struct DialogState {
     pub active: ActiveDialog,
     pub numbering: NumberingOptions,
@@ -77,30 +79,6 @@ pub struct DialogState {
     pub covers: ManageCoversDialogState,
     pub text_to_tag_content: String,
     pub cover_zoom_open: bool,
-    pub export_templates: Vec<(String, String)>,
-    pub web_sources: Vec<WebSourceDef>,
-    pub src_scripts: Vec<SrcScriptDef>,
-}
-
-impl Default for DialogState {
-    fn default() -> Self {
-        Self {
-            active: ActiveDialog::None,
-            numbering: NumberingOptions::default(),
-            batch: BatchDialogState::default(),
-            extended: ExtendedTagsDialogState::default(),
-            export: ExportDialogState::default(),
-            online: OnlineSearchDialogState::default(),
-            options: OptionsDialogState::default(),
-            columns: ColumnsDialogState::default(),
-            covers: ManageCoversDialogState::default(),
-            text_to_tag_content: String::new(),
-            cover_zoom_open: false,
-            export_templates: load_export_templates(None),
-            web_sources: load_web_sources(None),
-            src_scripts: load_src_scripts(&default_websources_dir()),
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -128,8 +106,7 @@ pub struct KrateApp {
     pub editor_keep: HashMap<String, bool>,
     pub editor_sync_needed: bool,
 
-    pub loaded_covers: HashMap<u64, Vec<CoverArt>>,
-    pub pending_cover_loads: HashSet<u64>,
+    pub cover_cache: CoverCache,
     pub pending_cover_history: Option<(String, Vec<TrackSnapshot>)>,
     pub cover_texture: Option<(u64, usize, egui::TextureHandle)>,
     pub selected_cover_idx: usize,
@@ -149,6 +126,7 @@ pub struct KrateApp {
     pub worker_status: WorkerStatus,
     pub status_message: String,
     pub dialogs: DialogState,
+    pub definitions: ExternalDefinitions,
     pub ipc_rx: Option<std::sync::mpsc::Receiver<(Vec<PathBuf>, bool)>>,
 }
 
@@ -184,8 +162,7 @@ impl KrateApp {
             editor_buffers: HashMap::new(),
             editor_keep: HashMap::new(),
             editor_sync_needed: true,
-            loaded_covers: HashMap::new(),
-            pending_cover_loads: HashSet::new(),
+            cover_cache: CoverCache::default(),
             pending_cover_history: None,
             cover_texture: None,
             selected_cover_idx: 0,
@@ -201,6 +178,7 @@ impl KrateApp {
             worker_status: WorkerStatus::default(),
             status_message: initial_msg,
             dialogs,
+            definitions: ExternalDefinitions::load_from_disk(),
             ipc_rx: None,
         }
     }

@@ -1,6 +1,9 @@
-mod panel_mappings_tab;
+mod genres_tab;
+mod library_tab;
+mod mappings_tab;
+mod tag_panel_tab;
 mod tags_tab;
-mod tools_library_tab;
+mod tools_backup_tab;
 
 use eframe::egui;
 
@@ -9,9 +12,12 @@ use crate::core::settings::{FieldSize, TagFamily, TagInputKind};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
-use panel_mappings_tab::{show_genres_tab, show_mappings_tab, show_tag_panel_tab};
+use genres_tab::show_genres_tab;
+use library_tab::show_library_tab;
+use mappings_tab::show_mappings_tab;
+use tag_panel_tab::show_tag_panel_tab;
 use tags_tab::show_tags_tab;
-use tools_library_tab::{show_library_tab, show_tools_backup_tab};
+use tools_backup_tab::show_tools_backup_tab;
 
 pub struct OptionsDialogState {
     pub tab: usize,

@@ -135,3 +135,26 @@ pub fn write_minimal_mp3(path: &Path) {
     fs::write(path, bytes).expect("write minimal mp3");
 }
 
+/// Builds a synthetic Matroska / EBML element with minimal big-endian ID and VINT size.
+pub fn build_ebml(id: u32, body: &[u8]) -> Vec<u8> {
+    let mut out = if id <= 0xFF {
+        vec![id as u8]
+    } else if id <= 0xFFFF {
+        (id as u16).to_be_bytes().to_vec()
+    } else if id <= 0xFF_FFFF {
+        let b = id.to_be_bytes();
+        vec![b[1], b[2], b[3]]
+    } else {
+        id.to_be_bytes().to_vec()
+    };
+    let len = body.len() as u64;
+    if len < 0x7F {
+        out.push(0x80 | (len as u8));
+    } else {
+        let v = 0x4000u16 | (len as u16);
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+

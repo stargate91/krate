@@ -1,13 +1,10 @@
 use eframe::egui;
 
 use crate::core::i18n::Locale;
-use crate::core::platform::{
-    default_library_db_path, detect_portable_dir, register_windows_explorer_menu,
-};
+use crate::core::platform::{detect_portable_dir, register_windows_explorer_menu};
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::worker::WorkerCommand;
 
 pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.strong("External Tools (Ctrl+1 .. Ctrl+0):");
@@ -126,69 +123,6 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
         if ui.button("Import Full Config (.zip)...").clicked() {
             app.import_full_config_zip_dialog();
-        }
-    });
-}
-
-pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    let db_path = default_library_db_path();
-    ui.checkbox(
-        &mut app.settings.library_enabled,
-        "Enable SQLite Library Database Cache (faster loading & lower RAM on large collections)",
-    );
-    ui.label(
-        egui::RichText::new(format!("Database file: {}", db_path.display()))
-            .small()
-            .color(ui.visuals().weak_text_color()),
-    );
-    if let Some(st) = &app.dialogs.options.library_stats {
-        let size_kb = st.db_size_bytes as f64 / 1024.0;
-        ui.label(format!(
-            "Cached files: {}   |   Deduplicated covers: {}   |   Size: {:.1} KB",
-            st.file_count, st.cover_count, size_kb
-        ));
-    }
-    ui.add_space(6.0);
-    ui.strong("Include Directories (leave empty to cache all scanned folders):");
-    let mut rm_dir: Option<usize> = None;
-    egui::ScrollArea::vertical()
-        .id_salt("lib_include_dirs_scroll")
-        .max_height(140.0)
-        .show(ui, |ui| {
-            for (idx, d) in app.settings.library_include_dirs.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(d.display().to_string());
-                    if small_icon_button(ui, IconKind::Clear, true)
-                        .on_hover_text("Remove folder")
-                        .clicked()
-                    {
-                        rm_dir = Some(idx);
-                    }
-                });
-            }
-        });
-    if let Some(idx) = rm_dir {
-        app.settings.library_include_dirs.remove(idx);
-    }
-    ui.horizontal(|ui| {
-        if ui.button("+ Add Folder...").clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            && !app.settings.library_include_dirs.contains(&dir)
-        {
-            app.settings.library_include_dirs.push(dir);
-        }
-        if ui.button("Cleanup (Remove Missing)").clicked() {
-            app.worker.send(WorkerCommand::LibraryCleanup {
-                db_path: db_path.clone(),
-            });
-        }
-        if ui.button("Clear Cache").clicked() {
-            app.worker.send(WorkerCommand::LibraryClear {
-                db_path: db_path.clone(),
-            });
-        }
-        if ui.button("Refresh Stats").clicked() {
-            app.worker.send(WorkerCommand::LibraryRefreshStats { db_path });
         }
     });
 }

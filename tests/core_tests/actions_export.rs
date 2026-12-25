@@ -637,8 +637,8 @@ fn extracted_core_helpers_cue_online_and_cover_modify() {
 fn preview_tag_to_tag_and_folder_grouping_work() {
     use krate::core::actions::{
         ActionGroup, BatchAction, CaseMode, FieldTarget, group_action_groups_by_folder,
-        preview_tag_to_tag,
     };
+    use krate::core::pattern::preview_tag_to_tag;
 
     let mut t1 = make_track(1, "01.flac", "Song One", "Artist A", "Album X");
     t1.path = std::path::PathBuf::from("/music/Artist/01.flac");
@@ -690,6 +690,474 @@ fn preview_tag_to_tag_and_folder_grouping_work() {
     assert_eq!(grouped.folders.get("Cleanup").map(Vec::len), Some(2));
     assert_eq!(grouped.root_groups.len(), 1);
     assert_eq!(grouped.root_groups[0].name, "Standalone");
+}
+
+#[test]
+fn case_options_mta_sync_zip_backup_and_cli_parsing_work() {
+    use krate::core::actions::{
+        ActionGroup, delete_action_group_mta, load_mta_action_groups_from_dir,
+        preview_action_group, sync_action_group_mta, to_sentence_case_with_options,
+        to_title_case_with_options,
+    };
+    use krate::core::platform::parse_cli_args;
+    use krate::core::zip_io::{read_zip_entries, write_zip_stored};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    assert_eq!(
+        to_title_case_with_options("dj tiesto in USA", "", true),
+        "Dj Tiesto In USA"
+    );
+    assert_eq!(
+        to_sentence_case_with_options("hello. world", true),
+        "Hello. world"
+    );
+    let broken_utf8 = String::from_utf8(
+        "Árvíztűrő"
+            .as_bytes()
+            .iter()
+            .flat_map(|&b| char::from(b).to_string().into_bytes())
+            .collect::<Vec<u8>>(),
+    )
+    .unwrap();
+    assert_eq!(
+        convert_codepage_str(&broken_utf8, "utf-8-double").unwrap(),
+        "Árvíztűrő"
+    );
+
+    let grp = ActionGroup {
+        name: "Clean & Trim".to_string(),
+        enabled: true,
+        disabled_steps: Vec::new(),
+        actions: vec![
+            BatchAction::TrimWhitespace {
+                target: FieldTarget::Single(FieldKey::Title),
+                collapse_inner: true,
+            },
+            BatchAction::ChangeCaseCustom {
+                target: FieldTarget::Single(FieldKey::Title),
+                mode: CaseMode::TitleCase,
+                word_delimiters: String::new(),
+                preserve_uppercase: true,
+                sentence_first_only: false,
+            },
+        ],
+    };
+    let dirty_tr = make_track(6, "dirty.flac", "  hello USA  ", "artist", "album");
+    let grp_changes = preview_action_group(&[&dirty_tr], &grp).unwrap();
+    assert!(!grp_changes.is_empty());
+    assert_eq!(grp_changes.last().unwrap().new_value, "Hello USA");
+
+    let actions_dir = dir.path().join("actions");
+    sync_action_group_mta(&actions_dir, &grp);
+    let loaded_grps = load_mta_action_groups_from_dir(&actions_dir);
+    assert_eq!(loaded_grps.len(), 1);
+    assert_eq!(loaded_grps[0].name, "Clean & Trim");
+    delete_action_group_mta(&actions_dir, &grp.name);
+    assert!(load_mta_action_groups_from_dir(&actions_dir).is_empty());
+
+    let entries = vec![
+        ("krate_settings.json".to_string(), b"{\"ok\":true}".to_vec()),
+        ("actions/demo.mta".to_string(), b"[#0]\nT=1\n".to_vec()),
+    ];
+    let zip_bytes = write_zip_stored(&entries);
+    let parsed_entries = read_zip_entries(&zip_bytes).unwrap();
+    assert_eq!(parsed_entries, entries);
+
+    let cli_file = dir.path().join("sample.flac");
+    fs::write(&cli_file, b"fLaC").unwrap();
+    let cli = parse_cli_args([
+        "--portable".to_string(),
+        "/add".to_string(),
+        format!("/fp:{}", dir.path().display()),
+        format!("/fn:{}", cli_file.display()),
+    ]);
+    assert!(cli.portable);
+    assert!(cli.append);
+    assert_eq!(cli.paths, vec![dir.path().to_path_buf(), cli_file]);
+}
+
+#[test]
+fn quick_actions_full_parity_tests() {
+    use krate::core::actions::{
+        ActionGroup, BatchAction, CoverBatchAction, CoverExportOverwrite, FieldTarget,
+        apply_batch_action, convert_codepage_str, format_mta_ini, parse_mta_ini,
+        preview_batch_action,
+    };
+    use krate::core::cover_ops::{
+        CoverTargetFormat, adjust_cover_image_with_budget, resolve_cover_import_path,
+    };
+    use krate::core::export::{
+        PlaylistFormat, PlaylistOptions, export_metadata_with_options,
+        generate_playlists_with_options,
+    };
+    use krate::core::model::{CoverArt, CoverEdit, CoverKind, FieldKey};
+    use krate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let mut tr = make_track(1, "01.flac", "featuring the theater", "the band", "Album");
+    let rx_whole = BatchAction::RegexReplace {
+        target: FieldTarget::Single(FieldKey::Title),
+        pattern: "the".to_string(),
+        replacement: "A".to_string(),
+        case_insensitive: true,
+        whole_words: true,
+    };
+    let mut sel = HashSet::new();
+    sel.insert(1);
+    apply_batch_action(std::slice::from_mut(&mut tr), &sel, &rx_whole).unwrap();
+    assert_eq!(tr.current_tags.title, "featuring A theater");
+
+    tr.current_tags
+        .set_any("GENRE", r"Rock\\Pop\\rock\\Jazz".to_string());
+    let merge_dedup = BatchAction::MergeDuplicateFields {
+        field_name: "GENRE".to_string(),
+        separator: "; ".to_string(),
+        remove_duplicates: true,
+    };
+    apply_batch_action(std::slice::from_mut(&mut tr), &sel, &merge_dedup).unwrap();
+    assert_eq!(tr.current_tags.genre, "Rock; Pop; Jazz");
+
+    let lrc_path = dir.path().join("lyrics.txt");
+    let mut utf16_bytes = vec![0xFFu8, 0xFE];
+    for cu in "Árvíztűrő sor".encode_utf16() {
+        utf16_bytes.extend_from_slice(&cu.to_le_bytes());
+    }
+    fs::write(&lrc_path, utf16_bytes).unwrap();
+    tr.path = dir.path().join("01.flac");
+    apply_batch_action(
+        std::slice::from_mut(&mut tr),
+        &sel,
+        &BatchAction::ImportTextFile {
+            target_field: "UNSYNCEDLYRICS".to_string(),
+            file_pattern: "lyrics.txt".to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(tr.current_tags.get_any("UNSYNCEDLYRICS"), "Árvíztűrő sor");
+
+    assert!(convert_codepage_str("hello", "system-ansi").is_ok());
+    assert!(convert_codepage_str("hello", "gbk").is_ok());
+
+    let tiny_img = image::DynamicImage::new_rgb8(16, 16);
+    let mut png_bytes = Vec::new();
+    tiny_img
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .unwrap();
+    let art = CoverArt {
+        pic_type: CoverKind::Front,
+        mime_type: "image/png".to_string(),
+        description: "Orig".to_string(),
+        data: Arc::new(png_bytes),
+        width: Some(16),
+        height: Some(16),
+    };
+    tr.cover_edit = CoverEdit::Modified(vec![art.clone()]);
+    apply_batch_action(
+        std::slice::from_mut(&mut tr),
+        &sel,
+        &BatchAction::RemoveFieldsExcept {
+            keep_fields: vec!["TITLE".to_string(), "PICTURE".to_string()],
+        },
+    )
+    .unwrap();
+    assert_eq!(tr.current_tags.artist, "");
+    assert!(matches!(&tr.cover_edit, CoverEdit::Modified(v) if v.len() == 1));
+
+    let prev_pic = preview_batch_action(
+        &[&tr],
+        &BatchAction::RemoveFieldsExcept {
+            keep_fields: vec!["TITLE".to_string()],
+        },
+    )
+    .unwrap();
+    assert!(prev_pic.iter().any(|c| c.field_name == "PICTURE"));
+    apply_batch_action(
+        std::slice::from_mut(&mut tr),
+        &sel,
+        &BatchAction::RemoveFieldsExcept {
+            keep_fields: vec!["TITLE".to_string()],
+        },
+    )
+    .unwrap();
+    assert!(matches!(&tr.cover_edit, CoverEdit::Modified(v) if v.is_empty()));
+
+    tr.cover_edit = CoverEdit::Modified(vec![art.clone()]);
+    apply_batch_action(
+        std::slice::from_mut(&mut tr),
+        &sel,
+        &BatchAction::RemoveFields {
+            fields: vec!["PICTURE".to_string()],
+        },
+    )
+    .unwrap();
+    assert!(matches!(&tr.cover_edit, CoverEdit::Modified(v) if v.is_empty()));
+
+    let noisy_img = image::ImageBuffer::from_fn(256, 256, |x, y| {
+        image::Rgb([(x * 7 % 255) as u8, (y * 11 % 255) as u8, ((x + y) % 255) as u8])
+    });
+    let mut big_png = Vec::new();
+    image::DynamicImage::ImageRgb8(noisy_img)
+        .write_to(&mut std::io::Cursor::new(&mut big_png), image::ImageFormat::Png)
+        .unwrap();
+    let big_art = CoverArt {
+        pic_type: CoverKind::Front,
+        mime_type: "image/png".to_string(),
+        description: String::new(),
+        data: Arc::new(big_png),
+        width: Some(256),
+        height: Some(256),
+    };
+    let budgeted = adjust_cover_image_with_budget(
+        &big_art,
+        None,
+        CoverTargetFormat::KeepOriginal,
+        95,
+        Some(8),
+    )
+    .unwrap();
+    assert!(budgeted.data.len() <= 8 * 1024);
+
+    let cov_dir = dir.path().join("covers");
+    fs::create_dir_all(&cov_dir).unwrap();
+    let front_jpg = cov_dir.join("00_front.jpg");
+    fs::write(&front_jpg, b"FAKEIMG").unwrap();
+    assert_eq!(
+        resolve_cover_import_path(&cov_dir, "0?_front*.jpg"),
+        Some(front_jpg.clone())
+    );
+
+    let worker = WorkerHandle::spawn(Arc::new(|| {}));
+    let mut w_tr = make_track(50, "c.flac", "Track C", "Artist C", "My Album");
+    w_tr.path = cov_dir.join("c.flac");
+    w_tr.cover_edit = CoverEdit::Modified(vec![
+        CoverArt {
+            pic_type: CoverKind::Front,
+            ..art.clone()
+        },
+        CoverArt {
+            pic_type: CoverKind::Back,
+            ..art.clone()
+        },
+    ]);
+    worker.send(WorkerCommand::RunCoverBatch {
+        tracks: vec![w_tr.clone()],
+        action: CoverBatchAction::SetCoverProperties {
+            pic_type: CoverKind::Artist,
+            description: Some("Cover: %album%".to_string()),
+            update_type: false,
+            filter_kind: Some(CoverKind::Front),
+        },
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut updated_covers = None;
+    while Instant::now() < deadline {
+        if let Some(ev) = worker.try_recv() {
+            match ev {
+                WorkerEvent::CoverBatchTrackUpdated { covers, .. } => {
+                    updated_covers = Some(covers);
+                }
+                WorkerEvent::CoverBatchFinished { .. } => break,
+                _ => {}
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let updated_covers = updated_covers.expect("cover props update");
+    assert_eq!(updated_covers[0].pic_type, CoverKind::Front);
+    assert_eq!(updated_covers[0].description, "Cover: My Album");
+    assert_eq!(updated_covers[1].description, "Orig");
+
+    let mut w_tr2 = w_tr.clone();
+    w_tr2.cover_edit = CoverEdit::Modified(vec![art.clone(), art.clone()]);
+    worker.send(WorkerCommand::RunCoverBatch {
+        tracks: vec![w_tr2],
+        action: CoverBatchAction::ExportToFile {
+            pattern: "dup_out".to_string(),
+            filter_kind: None,
+            export_all: true,
+            overwrite_mode: CoverExportOverwrite::Skip,
+            skip_duplicates: true,
+        },
+    });
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline2 {
+        if let Some(WorkerEvent::CoverBatchFinished { .. }) = worker.try_recv() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(cov_dir.join("dup_out_1.png").exists());
+    assert!(!cov_dir.join("dup_out_2.png").exists());
+
+    let exp_dir = dir.path().join("exp_album");
+    fs::create_dir_all(&exp_dir).unwrap();
+    let mut e1 = make_track(60, "b.flac", "Beta", "Art", "Alb");
+    e1.current_tags.track = "2".to_string();
+    e1.path = exp_dir.join("b.flac");
+    let mut e2 = make_track(61, "a.flac", "Alpha", "Art", "Alb");
+    e2.current_tags.track = "10".to_string();
+    e2.path = exp_dir.join("a.flac");
+
+    let exp_res = export_metadata_with_options(
+        &[&e1, &e2],
+        "$loop(%_filename%)%title%\n$loopend()",
+        "C:\\ignored\\album_info.txt",
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(exp_res[0].0, exp_dir.join("album_info.txt"));
+
+    let missing_pl = dir.path().join("does_not_exist").join("list.m3u8");
+    let skipped = generate_playlists_with_options(
+        &[&e1, &e2],
+        &missing_pl.display().to_string(),
+        &PlaylistOptions::default(),
+        "%track%",
+        true,
+    )
+    .unwrap();
+    assert!(skipped.is_empty());
+
+    let sorted_pl = exp_dir.join("sorted.m3u8");
+    generate_playlists_with_options(
+        &[&e2, &e1],
+        &sorted_pl.display().to_string(),
+        &PlaylistOptions {
+            format: PlaylistFormat::M3u8,
+            relative_paths: true,
+            title_template: "%track%:%title%".to_string(),
+            ansi_encoding_for_m3u: false,
+        },
+        "%track%",
+        false,
+    )
+    .unwrap();
+    let pl_text = fs::read_to_string(&sorted_pl).unwrap();
+    let pos_2 = pl_text.find("2:Beta").unwrap();
+    let pos_10 = pl_text.find("10:Alpha").unwrap();
+    assert!(pos_2 < pos_10);
+
+    let grp = ActionGroup {
+        name: "ExtMta".to_string(),
+        enabled: true,
+        disabled_steps: Vec::new(),
+        actions: vec![
+            BatchAction::RegexReplace {
+                target: FieldTarget::Single(FieldKey::Title),
+                pattern: "foo".to_string(),
+                replacement: "bar".to_string(),
+                case_insensitive: true,
+                whole_words: true,
+            },
+            BatchAction::Cover(CoverBatchAction::SetCoverProperties {
+                pic_type: CoverKind::Back,
+                description: Some("%album%".to_string()),
+                update_type: true,
+                filter_kind: None,
+            }),
+        ],
+    };
+    let ini = format_mta_ini(&grp);
+    let reparsed = parse_mta_ini("ExtMta", &ini).unwrap();
+    assert_eq!(reparsed.actions, grp.actions);
+}
+
+#[test]
+fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
+    use krate::core::actions::{
+        ActionGroup, BatchAction, CaseMode, FieldTarget, apply_action_group,
+        preview_action_group,
+    };
+    use krate::core::model::{
+        CoverArt, CoverEdit, CoverKind, FieldKey, HistoryEntry, HistoryPayload, TrackSnapshot,
+        UndoHistory,
+    };
+    use krate::core::numbering::{NumberingOptions, preview_track_numbering};
+    use krate::core::settings::AppSettings;
+
+    let legacy_json = r#"{"name":"Legacy","actions":[{"TrimWhitespace":{"target":{"Single":"Title"},"collapse_inner":true}}],"enabled":true}"#;
+    let legacy_grp: ActionGroup = serde_json::from_str(legacy_json).unwrap();
+    assert!(legacy_grp.disabled_steps.is_empty());
+
+    let grp = ActionGroup {
+        name: "Cleanup#TwoSteps".to_string(),
+        enabled: true,
+        disabled_steps: vec![1],
+        actions: vec![
+            BatchAction::TrimWhitespace {
+                target: FieldTarget::Single(FieldKey::Title),
+                collapse_inner: true,
+            },
+            BatchAction::ChangeCase {
+                target: FieldTarget::Single(FieldKey::Title),
+                mode: CaseMode::Upper,
+            },
+        ],
+    };
+    let mut tr = make_track(1, "a.flac", "  hello   world ", "artist", "album");
+    let prev = preview_action_group(&[&tr], &grp).unwrap();
+    assert_eq!(prev.len(), 1);
+    assert_eq!(prev[0].new_value, "hello world");
+
+    let mut sel = HashSet::new();
+    sel.insert(1);
+    apply_action_group(std::slice::from_mut(&mut tr), &sel, &grp).unwrap();
+    assert_eq!(tr.current_tags.title, "hello world");
+
+    let big_tracks: Vec<_> = (1..=105u64)
+        .map(|i| make_track(i, &format!("{i}.flac"), "T", "A", "Alb"))
+        .collect();
+    let big_refs: Vec<_> = big_tracks.iter().collect();
+    let num_opts = NumberingOptions {
+        enable_track: true,
+        start_at: 1,
+        zero_pad: 2,
+        auto_pad_by_total: true,
+        save_total: true,
+        reset_per_folder: true,
+        ..Default::default()
+    };
+    let rows = preview_track_numbering(&big_refs, &num_opts);
+    assert_eq!(rows[0].new_track, "001");
+    assert_eq!(rows[0].new_total, "105");
+    assert_eq!(rows[99].new_track, "100");
+
+    let cfg_default = AppSettings::default();
+    assert_eq!(cfg_default.numbering_options.zero_pad, 2);
+
+    let tiny_img = image::DynamicImage::new_rgb8(8, 8);
+    let mut png = Vec::new();
+    tiny_img
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let cov = CoverArt {
+        pic_type: CoverKind::Front,
+        mime_type: "image/png".to_string(),
+        description: "Front".to_string(),
+        data: Arc::new(png),
+        width: Some(8),
+        height: Some(8),
+    };
+    let mut t_ext = make_track(5, "x.flac", "Title", "Artist", "Album");
+    t_ext.current_tags.set_any("GENRE", r"Synth\\Pop".to_string());
+    let before = vec![TrackSnapshot::from_track(&t_ext)];
+    t_ext.cover_edit = CoverEdit::Modified(vec![cov]);
+    t_ext
+        .current_tags
+        .set_any("GENRE", r"Synth\\Pop\\Synth".to_string());
+    let after = vec![TrackSnapshot::from_track(&t_ext)];
+
+    let mut hist = UndoHistory::default();
+    hist.push(HistoryEntry {
+        label: "Extended Tags".to_string(),
+        payload: HistoryPayload::Tags { before, after },
+        coalesce_tag: None,
+    });
+    assert!(hist.can_undo());
 }
 
 

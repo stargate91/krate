@@ -7,6 +7,7 @@ mod numbering;
 mod online_search;
 mod options;
 mod patterns;
+mod scan_errors;
 mod widgets;
 
 pub use batch::{BatchDialogState, BatchTab};
@@ -38,7 +39,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::MusicBrainz => online_search::show_online_search_dialog(app, ctx),
         ActiveDialog::Columns => columns::show_columns_dialog(app, ctx),
         ActiveDialog::Options => options::show_options_dialog(app, ctx),
-        ActiveDialog::ScanErrors => columns::show_scan_errors_dialog(app, ctx),
+        ActiveDialog::ScanErrors => scan_errors::show_scan_errors_dialog(app, ctx),
         ActiveDialog::ManageCovers => covers::show_manage_covers_dialog(app, ctx),
         ActiveDialog::ConfirmClose => show_confirm_close_dialog(app, ctx),
         ActiveDialog::ConfirmDelete => show_confirm_delete_dialog(app, ctx),

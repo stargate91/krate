@@ -274,44 +274,23 @@ fn phase6_asf_matroska_flac_id3v2_wav_and_chapters_work() {
     // 2. Synthetic Matroska (.mka) with EBML header + Segment + Chapters + Tags roundtrip
     let mka_path = dir.join("album.mka");
     {
-        fn ebml(id: u32, body: &[u8]) -> Vec<u8> {
-            let mut out = if id <= 0xFF {
-                vec![id as u8]
-            } else if id <= 0xFFFF {
-                (id as u16).to_be_bytes().to_vec()
-            } else if id <= 0xFF_FFFF {
-                let b = id.to_be_bytes();
-                vec![b[1], b[2], b[3]]
-            } else {
-                id.to_be_bytes().to_vec()
-            };
-            let len = body.len() as u64;
-            if len < 0x7F {
-                out.push(0x80 | (len as u8));
-            } else {
-                let v = 0x4000u16 | (len as u16);
-                out.extend_from_slice(&v.to_be_bytes());
-            }
-            out.extend_from_slice(body);
-            out
-        }
         // Chapters element: EditionEntry (0x45B9) -> two ChapterAtom (0xB6)
         let ch1 = [
-            ebml(0x91, &0u64.to_be_bytes()),
-            ebml(0x92, &60_000_000_000u64.to_be_bytes()),
-            ebml(0x80, &ebml(0x85, b"Opening")),
+            build_ebml(0x91, &0u64.to_be_bytes()),
+            build_ebml(0x92, &60_000_000_000u64.to_be_bytes()),
+            build_ebml(0x80, &build_ebml(0x85, b"Opening")),
         ]
         .concat();
         let ch2 = [
-            ebml(0x91, &60_000_000_000u64.to_be_bytes()),
-            ebml(0x92, &150_000_000_000u64.to_be_bytes()),
-            ebml(0x80, &ebml(0x85, b"Finale")),
+            build_ebml(0x91, &60_000_000_000u64.to_be_bytes()),
+            build_ebml(0x92, &150_000_000_000u64.to_be_bytes()),
+            build_ebml(0x80, &build_ebml(0x85, b"Finale")),
         ]
         .concat();
-        let edition = ebml(0x45B9, &[ebml(0xB6, &ch1), ebml(0xB6, &ch2)].concat());
-        let chapters = ebml(0x1043A770, &edition);
-        let segment = ebml(0x18538067, &chapters);
-        let header = ebml(0x1A45DFA3, &ebml(0x4282, b"matroska"));
+        let edition = build_ebml(0x45B9, &[build_ebml(0xB6, &ch1), build_ebml(0xB6, &ch2)].concat());
+        let chapters = build_ebml(0x1043A770, &edition);
+        let segment = build_ebml(0x18538067, &chapters);
+        let header = build_ebml(0x1A45DFA3, &build_ebml(0x4282, b"matroska"));
         std::fs::write(&mka_path, [header, segment].concat()).unwrap();
 
         let mka_tags = TagData {
@@ -573,5 +552,152 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
     assert_eq!(rc, 1);
     assert_eq!(db.stats(&db_path).file_count, 0);
     assert_eq!(db.stats(&db_path).cover_count, 0);
+}
+
+#[test]
+fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
+    use krate::core::fs_ops::optimize_flac_file;
+    use krate::core::io::ape_ext::{
+        is_ape_ext_path, read_ape_ext_tags, save_ape_ext_tags, strip_ape_ext_tags,
+    };
+    use krate::core::io::asf::{read_asf_tags_with_mappings, save_asf_tags_with_mappings};
+    use krate::core::io::matroska::{
+        read_matroska_tags_with_mappings, save_matroska_tags_with_mappings,
+    };
+    use krate::core::io::{ID3V1_GENRES, compute_tag_size_breakdown, id3v1_truncation_warnings};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    for ext in ["tak", "tta", "ofr", "ofs", "webm", "m4v", "aifc", "mp1", "mp2"] {
+        assert!(
+            is_supported_audio(Path::new(&format!("track.{ext}"))),
+            "expected {ext} supported"
+        );
+    }
+
+    let tak_path = dir.path().join("lossless.tak");
+    fs::write(&tak_path, b"tBaK\x00\x00\x00\x00DUMMYAUDIOBYTES").unwrap();
+    assert!(is_ape_ext_path(&tak_path));
+    let mut tak_tags = TagData::default();
+    tak_tags.title = "TAK Song".to_string();
+    tak_tags.artist = "TAK Artist".to_string();
+    save_ape_ext_tags(
+        &tak_path,
+        &tak_tags,
+        &CoverEdit::Unchanged { cover_count: 0 },
+        &TagConfig::default(),
+        &[],
+    )
+    .unwrap();
+    let (tak_read, _, tak_props, tak_summary, _) =
+        read_ape_ext_tags(&tak_path, &TagConfig::default(), &[]).unwrap();
+    assert_eq!(tak_props.format_name, "TAK");
+    assert_eq!(tak_summary, "APEv2");
+    assert_eq!(tak_read.title, "TAK Song");
+    strip_ape_ext_tags(&tak_path).unwrap();
+    let (tak_cleared, _, _, _, _) =
+        read_ape_ext_tags(&tak_path, &TagConfig::default(), &[]).unwrap();
+    assert!(tak_cleared.title.is_empty());
+
+    let flac_opt = dir.path().join("opt.flac");
+    write_minimal_flac(&flac_opt);
+    let _ = optimize_flac_file(&flac_opt, 4096).unwrap();
+    let flac_sb = compute_tag_size_breakdown(&flac_opt);
+    assert!(flac_sb.padding >= 4096);
+
+    assert_eq!(ID3V1_GENRES.len(), 192);
+    let mut warn_track = make_track(98, "warn.mp3", &"A".repeat(35), "Artist", "Album");
+    warn_track.path = dir.path().join("warn.mp3");
+    assert!(!id3v1_truncation_warnings(&warn_track).is_empty());
+
+    // ID3v2 WXXX + multi-language USLT + COMM + UFID
+    let mp3_adv = dir.path().join("adv_id3v2.mp3");
+    write_minimal_mp3(&mp3_adv);
+    let mut adv_tr = read_track(&mp3_adv, 99).unwrap();
+    adv_tr
+        .current_tags
+        .set_any("WXXX:BANDCAMP", "https://artist.bandcamp.com".to_string());
+    adv_tr
+        .current_tags
+        .set_any("UNSYNCEDLYRICS:HUN:VERS", "Magyar sor".to_string());
+    adv_tr
+        .current_tags
+        .set_any("COMMENT:DEU:NOTE", "Deutsch Note".to_string());
+    adv_tr
+        .current_tags
+        .set_any("UFID:HTTP://MUSICBRAINZ.ORG", "mbid-1234".to_string());
+    save_track(&adv_tr).unwrap();
+    let adv_reloaded = read_track(&mp3_adv, 99).unwrap();
+    assert_eq!(
+        adv_reloaded.current_tags.get_any("WXXX:BANDCAMP"),
+        "https://artist.bandcamp.com"
+    );
+    assert_eq!(
+        adv_reloaded.current_tags.get_any("UNSYNCEDLYRICS:HUN:VERS"),
+        "Magyar sor"
+    );
+    assert_eq!(
+        adv_reloaded.current_tags.get_any("COMMENT:DEU:NOTE"),
+        "Deutsch Note"
+    );
+    assert_eq!(
+        adv_reloaded
+            .current_tags
+            .get_any("UFID:HTTP://MUSICBRAINZ.ORG"),
+        "mbid-1234"
+    );
+
+    // ASF & Matroska FieldMappingRule
+    let asf_path = dir.path().join("mapped.wma");
+    {
+        let mut asf = Vec::new();
+        asf.extend_from_slice(&[
+            0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62,
+            0xCE, 0x6C,
+        ]);
+        asf.extend_from_slice(&30u64.to_le_bytes());
+        asf.extend_from_slice(&0u32.to_le_bytes());
+        asf.extend_from_slice(&[0x01, 0x02]);
+        fs::write(&asf_path, asf).unwrap();
+    }
+    let asf_rules = vec![FieldMappingRule {
+        tag_family: TagFamily::Asf,
+        source_field: "WM/Mood".to_string(),
+        target_field: "MY_MOOD".to_string(),
+    }];
+    let mut asf_tags = TagData::default();
+    asf_tags.title = "WMA Song".to_string();
+    asf_tags.set_any("MY_MOOD", "Chill".to_string());
+    save_asf_tags_with_mappings(
+        &asf_path,
+        &asf_tags,
+        &CoverEdit::Unchanged { cover_count: 0 },
+        &asf_rules,
+    )
+    .unwrap();
+    let (asf_read, _, _) = read_asf_tags_with_mappings(&asf_path, &asf_rules).unwrap();
+    assert_eq!(asf_read.get_any("MY_MOOD"), "Chill");
+
+    let mkv_path = dir.path().join("mapped.mka");
+    let header = build_ebml(0x1A45DFA3, &build_ebml(0x4282, b"matroska"));
+    let segment = build_ebml(0x18538067, &[]);
+    fs::write(&mkv_path, [header, segment].concat()).unwrap();
+    let mkv_rules = vec![FieldMappingRule {
+        tag_family: TagFamily::Matroska,
+        source_field: "MKV_NOTE".to_string(),
+        target_field: "MAPPED_NOTE".to_string(),
+    }];
+    let mut mkv_tags = TagData::default();
+    mkv_tags.title = "MKA Mapped".to_string();
+    mkv_tags.set_any("MAPPED_NOTE", "Note123".to_string());
+    save_matroska_tags_with_mappings(
+        &mkv_path,
+        &mkv_tags,
+        &CoverEdit::Unchanged { cover_count: 0 },
+        &mkv_rules,
+    )
+    .unwrap();
+    let (mkv_read, _, _, _) = read_matroska_tags_with_mappings(&mkv_path, &mkv_rules).unwrap();
+    assert_eq!(mkv_read.get_any("MAPPED_NOTE"), "Note123");
 }
 

@@ -2,6 +2,7 @@ pub mod acoustid;
 pub mod actions;
 pub mod bandcamp;
 pub mod config_backup;
+pub mod cover_cache;
 pub mod cover_ops;
 pub mod cue;
 pub mod date;

@@ -181,7 +181,7 @@ fn render_single_action_tab_body(app: &mut KrateApp, s: &Strings, ui: &mut egui:
         });
     }
 
-    let export_templates = &app.dialogs.export_templates;
+    let export_templates = &app.definitions.export_templates;
     let b = &mut app.dialogs.batch;
     let custom_buf = &mut b.custom_target;
     let act: &mut BatchAction = match tab {

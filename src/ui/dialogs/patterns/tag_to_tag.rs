@@ -1,8 +1,7 @@
 use eframe::egui;
 
-use crate::core::actions::preview_tag_to_tag;
 use crate::core::model::FieldKey;
-use crate::core::pattern::preview_tag_to_filename_with_rules;
+use crate::core::pattern::{preview_tag_to_filename_with_rules, preview_tag_to_tag};
 use crate::ui::dialogs::{common_extended_field_suggestions, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 

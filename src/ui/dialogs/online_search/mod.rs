@@ -114,7 +114,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 app.dialogs.online.last_provider = prov;
                             }
                         }
-                        for ws in &app.dialogs.web_sources {
+                        for ws in &app.definitions.web_sources {
                             if ws.name == "iTunes Store" {
                                 continue;
                             }
@@ -127,7 +127,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 app.dialogs.online.last_provider = prov;
                             }
                         }
-                        for ss in &app.dialogs.src_scripts {
+                        for ss in &app.definitions.src_scripts {
                             let prov = OnlineProvider::SrcScript(ss.name.clone());
                             let lbl = prov.label();
                             if ui
@@ -212,8 +212,8 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         acoustid_api_key: app.settings.acoustid_api_key.clone(),
                         sample_path,
                         track_durations_secs,
-                        web_sources: app.dialogs.web_sources.clone(),
-                        src_scripts: app.dialogs.src_scripts.clone(),
+                        web_sources: app.definitions.web_sources.clone(),
+                        src_scripts: app.definitions.src_scripts.clone(),
                         src_settings: app.dialogs.online.src_settings.clone(),
                         src_search_by_idx: app.dialogs.online.src_search_by_idx,
                     });
@@ -223,8 +223,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             render_provider_options(
                 &mut app.dialogs.online,
                 &mut app.settings,
-                &mut app.dialogs.web_sources,
-                &mut app.dialogs.src_scripts,
+                &mut app.definitions,
                 s,
                 ui,
             );
@@ -284,8 +283,8 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 discogs_multi_cover: app.settings.discogs_fetch_all_covers,
                                 itunes_opts: app.dialogs.online.itunes_opts.clone(),
                                 bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
-                                web_sources: app.dialogs.web_sources.clone(),
-                                src_scripts: app.dialogs.src_scripts.clone(),
+                                web_sources: app.definitions.web_sources.clone(),
+                                src_scripts: app.definitions.src_scripts.clone(),
                                 src_settings: app.dialogs.online.src_settings.clone(),
                             });
                         }

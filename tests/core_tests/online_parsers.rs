@@ -428,3 +428,82 @@ fn parse_discogs_search_json_extracts_artist_title_and_metadata() {
     assert_eq!(res[1].score, 97);
 }
 
+#[test]
+fn extended_src_script_commands_and_title_auto_align_work() {
+    use krate::core::online_match::auto_align_by_title;
+    use krate::core::online_types::MbTrackEntry;
+    use krate::core::src_script::execute_src_script_with_debug;
+    use std::collections::HashMap;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let full_src = r#"
+[Name]=TestExt
+[IndexFormat]=%title%|%url%
+[Settings]
+Quality=Best
+[ParserScriptIndex]=...
+json "ON"
+json_select_object "meta"
+json_select "title"
+saynext
+saynchars 4
+set "TITLE_COPY" "Hello"
+ifgreater 5
+  set "COND" "YES"
+endif
+json_unselect_object
+"#;
+    let parsed_src = parse_src_file(full_src).unwrap();
+    assert_eq!(parsed_src.settings_defs.len(), 1);
+    assert_eq!(parsed_src.settings_defs[0].0, "Quality");
+
+    let script = r#"
+json "ON"
+json_select_object "meta"
+outputto "TITLE"
+json_select "count"
+ifgreater 5
+  set "COND" "YES"
+endif
+json_unselect_object
+outputto "ALBUM"
+say "Album X"
+"#;
+    let json_input = r#"{"meta": {"count": 10}}"#;
+    let dbg_dir = dir.path().join("src_dbg");
+    let res: HashMap<String, String> =
+        execute_src_script_with_debug(script, json_input, Some(&dbg_dir));
+    assert_eq!(res.get("ALBUM").map(String::as_str), Some("Album X"));
+    assert_eq!(res.get("COND").map(String::as_str), Some("YES"));
+
+    let l1 = make_track(10, "a.flac", "Second Song", "", "");
+    let l2 = make_track(11, "b.flac", "First Song", "", "");
+    let mb = vec![
+        MbTrackEntry {
+            disc: 1,
+            position: 1,
+            total_in_disc: 2,
+            title: "First Song!".to_string(),
+            artist: "A".to_string(),
+            length_ms: Some(120_000),
+            recording_id: String::new(),
+            track_mbid: String::new(),
+            isrc: String::new(),
+        },
+        MbTrackEntry {
+            disc: 1,
+            position: 2,
+            total_in_disc: 2,
+            title: "Second Song".to_string(),
+            artist: "A".to_string(),
+            length_ms: Some(120_000),
+            recording_id: String::new(),
+            track_mbid: String::new(),
+            isrc: String::new(),
+        },
+    ];
+    let aligned = auto_align_by_title(&[&l1, &l2], &mb);
+    assert_eq!(aligned, vec![11, 10]);
+}
+
