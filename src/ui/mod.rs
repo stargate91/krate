@@ -16,6 +16,8 @@ use crate::core::actions::{
     NumberingOptions, apply_action_group, apply_batch_action, collect_directory_renames,
     collect_filename_renames,
 };
+use crate::core::bandcamp::BandcampSearchOptions;
+use crate::core::discogs::DiscogsSearchMode;
 use crate::core::export::{
     ExportFormat, PlaylistFormat, PlaylistOptions, generate_playlists_per_folder,
     load_export_templates, parse_cue_sheet, parse_playlist_or_cue_paths,
@@ -40,7 +42,9 @@ use crate::core::settings::{
     AppSettings, ColumnDef, FieldSize, TagFamily, TagInputKind, ThemeMode,
 };
 use crate::core::src_script::{SrcScriptDef, load_src_scripts};
-use crate::core::websources::{WebSourceDef, default_websources_dir, load_web_sources};
+use crate::core::websources::{
+    ItunesSearchOptions, WebSourceDef, default_websources_dir, load_web_sources,
+};
 use crate::worker::{CoverModifyOp, WorkerCommand, WorkerEvent, WorkerHandle};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +215,7 @@ pub struct DialogState {
     pub group_preview_open: bool,
     pub draft_group_name: String,
     pub draft_group_actions: Vec<BatchAction>,
+    pub draft_disabled_steps: Vec<usize>,
     pub text_to_tag_content: String,
     pub extended_tab: usize,
     pub extended_target_ids: Vec<u64>,
@@ -221,6 +226,16 @@ pub struct DialogState {
     pub extended_new_value: String,
     pub extended_lyrics: String,
     pub extended_lyrics_keep: bool,
+    pub extended_show_empty_standard: bool,
+    pub extended_edit_popup_orig_key: Option<String>,
+    pub extended_edit_popup_name: String,
+    pub extended_edit_popup_value: String,
+    pub extended_covers: Vec<CoverArt>,
+    pub extended_covers_keep: bool,
+    pub extended_covers_dirty: bool,
+    pub extended_cover_idx: usize,
+    pub extended_cover_textures: HashMap<String, egui::TextureHandle>,
+    pub extended_header_title: String,
     pub export_tab: usize,
     pub export_playlist_opts: PlaylistOptions,
     pub export_format: ExportFormat,
@@ -249,6 +264,11 @@ pub struct DialogState {
     pub mb_cover_only_mode: bool,
     pub mb_cover_zoom_open: bool,
     pub mb_src_search_by_idx: usize,
+    pub mb_discogs_mode: DiscogsSearchMode,
+    pub mb_itunes_opts: ItunesSearchOptions,
+    pub mb_bandcamp_opts: BandcampSearchOptions,
+    pub mb_src_settings: HashMap<String, String>,
+    pub mb_last_provider: OnlineProvider,
     pub mb_import_fields: OnlineImportFields,
     pub mb_error: Option<String>,
     pub mb_local_track_ids: Vec<Option<u64>>,
@@ -350,6 +370,7 @@ impl Default for DialogState {
             group_preview_open: false,
             draft_group_name: String::new(),
             draft_group_actions: Vec::new(),
+            draft_disabled_steps: Vec::new(),
             text_to_tag_content: String::new(),
             extended_tab: 0,
             extended_target_ids: Vec::new(),
@@ -360,6 +381,16 @@ impl Default for DialogState {
             extended_new_value: String::new(),
             extended_lyrics: String::new(),
             extended_lyrics_keep: false,
+            extended_show_empty_standard: false,
+            extended_edit_popup_orig_key: None,
+            extended_edit_popup_name: String::new(),
+            extended_edit_popup_value: String::new(),
+            extended_covers: Vec::new(),
+            extended_covers_keep: false,
+            extended_covers_dirty: false,
+            extended_cover_idx: 0,
+            extended_cover_textures: HashMap::new(),
+            extended_header_title: String::new(),
             export_tab: 0,
             export_playlist_opts: PlaylistOptions::default(),
             export_format: ExportFormat::Csv,
@@ -388,6 +419,11 @@ impl Default for DialogState {
             mb_cover_only_mode: false,
             mb_cover_zoom_open: false,
             mb_src_search_by_idx: 0,
+            mb_discogs_mode: DiscogsSearchMode::ArtistAlbum,
+            mb_itunes_opts: ItunesSearchOptions::default(),
+            mb_bandcamp_opts: BandcampSearchOptions::default(),
+            mb_src_settings: HashMap::new(),
+            mb_last_provider: OnlineProvider::MusicBrainz,
             mb_import_fields: OnlineImportFields::default(),
             mb_error: None,
             mb_local_track_ids: Vec::new(),
@@ -664,6 +700,10 @@ impl KrateApp {
         }));
 
         let initial_msg = settings.locale.strings().ready_hint.to_string();
+        let dialogs = DialogState {
+            numbering: settings.numbering_options.clone(),
+            ..Default::default()
+        };
 
         Self {
             settings,
@@ -703,7 +743,7 @@ impl KrateApp {
             worker,
             worker_status: WorkerStatus::default(),
             status_message: initial_msg,
-            dialogs: DialogState::default(),
+            dialogs,
             ipc_rx: None,
         }
     }
@@ -937,7 +977,10 @@ impl KrateApp {
         let mut total_count = 0usize;
 
         for group in groups {
-            for act in &group.actions {
+            for (step_idx, act) in group.actions.iter().enumerate() {
+                if group.disabled_steps.contains(&step_idx) {
+                    continue;
+                }
                 match act {
                     BatchAction::Cover(c_act) => {
                         let cover_tracks: Vec<Track> = target_ids
@@ -1666,6 +1709,7 @@ impl KrateApp {
     }
 
     pub fn open_musicbrainz_dialog(&mut self) {
+        self.dialogs.mb_provider = self.dialogs.mb_last_provider.clone();
         self.open_musicbrainz_dialog_mode(false);
     }
 
@@ -1673,14 +1717,34 @@ impl KrateApp {
         self.open_musicbrainz_dialog_mode(true);
     }
 
+    pub fn open_tag_source(
+        &mut self,
+        provider: OnlineProvider,
+        discogs_mode: Option<DiscogsSearchMode>,
+    ) {
+        self.dialogs.mb_provider = provider.clone();
+        self.dialogs.mb_last_provider = provider;
+        if let Some(m) = discogs_mode {
+            self.dialogs.mb_discogs_mode = m;
+        }
+        self.open_musicbrainz_dialog_mode(false);
+    }
+
     fn open_musicbrainz_dialog_mode(&mut self, cover_only: bool) {
         let targets = self.target_tracks_for_tool();
         let ids: Vec<Option<u64>> = targets.iter().map(|t| Some(t.id)).collect();
         let initial = targets.first().map(|first| {
-            (
-                first.current_tags.artist.clone(),
-                first.current_tags.album.clone(),
-            )
+            let secondary = if self.dialogs.mb_provider == OnlineProvider::Discogs {
+                match self.dialogs.mb_discogs_mode {
+                    DiscogsSearchMode::ArtistAlbum => first.current_tags.album.clone(),
+                    DiscogsSearchMode::ArtistTitle => first.current_tags.title.clone(),
+                    DiscogsSearchMode::ArtistYear => first.current_tags.year.clone(),
+                    DiscogsSearchMode::ReleaseId => String::new(),
+                }
+            } else {
+                first.current_tags.album.clone()
+            };
+            (first.current_tags.artist.clone(), secondary)
         });
         if let Some((artist, album)) = initial {
             self.dialogs.mb_artist_query = artist;
@@ -1722,6 +1786,18 @@ impl KrateApp {
             return;
         }
         let ids: Vec<u64> = targets.iter().map(|t| t.id).collect();
+        self.load_extended_tags_for_ids(ids);
+        self.dialogs.active = ActiveDialog::ExtendedTags;
+    }
+
+    pub fn load_extended_tags_for_ids(&mut self, ids: Vec<u64>) {
+        let targets: Vec<&Track> = ids
+            .iter()
+            .filter_map(|id| self.track_index_by_id.get(id).map(|&i| &self.tracks[i]))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
 
         let mut all_keys: Vec<String> = Vec::new();
         for key in FieldKey::ALL {
@@ -1756,6 +1832,30 @@ impl KrateApp {
             .iter()
             .all(|t| t.current_tags.get_any("UNSYNCEDLYRICS") == first_lyrics);
 
+        let cover_lists: Vec<Vec<CoverArt>> = ids
+            .iter()
+            .map(|id| {
+                self.track_effective_covers(*id).unwrap_or_else(|| {
+                    self.track_index_by_id
+                        .get(id)
+                        .and_then(|&i| crate::core::io::read_covers_from_disk(&self.tracks[i].path).ok())
+                        .unwrap_or_default()
+                })
+            })
+            .collect();
+        let first_covers = cover_lists.first().cloned().unwrap_or_default();
+        let covers_same = cover_lists.iter().all(|c| c == &first_covers);
+
+        self.dialogs.extended_header_title = if targets.len() == 1 {
+            let t = targets[0];
+            if t.tag_summary.is_empty() {
+                format!("{} — {}", t.properties.format_name, t.file_name)
+            } else {
+                format!("{} ({}) — {}", t.properties.format_name, t.tag_summary, t.file_name)
+            }
+        } else {
+            format!("{} file(s)", targets.len())
+        };
         self.dialogs.extended_tab = 0;
         self.dialogs.extended_target_ids = ids;
         self.dialogs.extended_buffers = buffers;
@@ -1763,13 +1863,49 @@ impl KrateApp {
         self.dialogs.extended_removed.clear();
         self.dialogs.extended_new_field.clear();
         self.dialogs.extended_new_value.clear();
+        self.dialogs.extended_edit_popup_orig_key = None;
+        self.dialogs.extended_edit_popup_name.clear();
+        self.dialogs.extended_edit_popup_value.clear();
         self.dialogs.extended_lyrics = if lyrics_same {
             first_lyrics
         } else {
             String::new()
         };
         self.dialogs.extended_lyrics_keep = !lyrics_same;
-        self.dialogs.active = ActiveDialog::ExtendedTags;
+        self.dialogs.extended_covers = first_covers;
+        self.dialogs.extended_covers_keep = !covers_same;
+        self.dialogs.extended_covers_dirty = false;
+        self.dialogs.extended_cover_idx = 0;
+        self.dialogs.extended_cover_textures.clear();
+    }
+
+    pub fn step_extended_tags_target(&mut self, delta: isize) {
+        if self.visible_indices.is_empty() {
+            return;
+        }
+        let anchor_id = self
+            .dialogs
+            .extended_target_ids
+            .first()
+            .copied()
+            .unwrap_or_else(|| self.tracks[self.visible_indices[0]].id);
+        let cur_vis = self
+            .visible_indices
+            .iter()
+            .position(|&idx| self.tracks[idx].id == anchor_id)
+            .unwrap_or(0);
+        let next_vis = if delta >= 0 {
+            (cur_vis + delta as usize).min(self.visible_indices.len() - 1)
+        } else {
+            cur_vis.saturating_sub((-delta) as usize)
+        };
+        let next_id = self.tracks[self.visible_indices[next_vis]].id;
+        self.selected_ids.clear();
+        self.selected_ids.insert(next_id);
+        self.selection_anchor_vis_idx = Some(next_vis);
+        self.scroll_to_vis_idx = Some(next_vis);
+        self.editor_sync_needed = true;
+        self.load_extended_tags_for_ids(vec![next_id]);
     }
 
     pub fn strip_all_tags_selected(&mut self) {

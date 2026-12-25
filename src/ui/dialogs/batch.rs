@@ -953,6 +953,14 @@ fn show_action_groups_tab(
                     }
                 }
             }
+            if ui.small_button("New +").clicked() {
+                app.dialogs.editing_group_idx = None;
+                app.dialogs.editing_step_idx = None;
+                app.dialogs.editing_step_draft = None;
+                app.dialogs.draft_group_name = "New Action Group".to_string();
+                app.dialogs.draft_group_actions.clear();
+                app.dialogs.draft_disabled_steps.clear();
+            }
             if ui
                 .add_enabled(groups_len > 0, egui::Button::new("Edit"))
                 .clicked()
@@ -960,8 +968,66 @@ fn show_action_groups_tab(
                 let g = &app.settings.action_groups[app.dialogs.selected_group_idx];
                 app.dialogs.draft_group_name = g.name.clone();
                 app.dialogs.draft_group_actions = g.actions.clone();
+                app.dialogs.draft_disabled_steps = g.disabled_steps.clone();
                 app.dialogs.editing_group_idx = Some(app.dialogs.selected_group_idx);
             }
+            if ui
+                .add_enabled(groups_len > 0, egui::Button::new("Duplicate"))
+                .clicked()
+            {
+                let mut copy = app.settings.action_groups[app.dialogs.selected_group_idx].clone();
+                copy.name = format!("{} (Copy)", copy.name);
+                sync_action_group_mta(&default_actions_dir(), &copy);
+                app.settings.action_groups.push(copy);
+                app.dialogs.selected_group_idx = app.settings.action_groups.len() - 1;
+            }
+            if small_icon_button(ui, IconKind::ArrowUp, groups_len > 1 && app.dialogs.selected_group_idx > 0)
+                .on_hover_text("Move group up")
+                .clicked()
+            {
+                let idx = app.dialogs.selected_group_idx;
+                app.settings.action_groups.swap(idx, idx - 1);
+                app.dialogs.selected_group_idx = idx - 1;
+            }
+            if small_icon_button(
+                ui,
+                IconKind::ArrowDown,
+                groups_len > 1 && app.dialogs.selected_group_idx + 1 < groups_len,
+            )
+            .on_hover_text("Move group down")
+            .clicked()
+            {
+                let idx = app.dialogs.selected_group_idx;
+                app.settings.action_groups.swap(idx, idx + 1);
+                app.dialogs.selected_group_idx = idx + 1;
+            }
+            ui.menu_button("Utils", |ui| {
+                if ui.button("Check all").clicked() {
+                    for g in &mut app.settings.action_groups {
+                        g.enabled = true;
+                    }
+                    ui.close();
+                }
+                if ui.button("Uncheck all").clicked() {
+                    for g in &mut app.settings.action_groups {
+                        g.enabled = false;
+                    }
+                    ui.close();
+                }
+                if ui.button("Invert selection").clicked() {
+                    for g in &mut app.settings.action_groups {
+                        g.enabled = !g.enabled;
+                    }
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(s.grp_defaults).clicked() {
+                    app.settings.action_groups = default_action_groups();
+                    app.dialogs.selected_group_idx = 0;
+                    app.dialogs.editing_group_idx = None;
+                    ui.close();
+                }
+            });
             if ui
                 .add_enabled(groups_len > 1, egui::Button::new(s.grp_delete))
                 .clicked()
@@ -983,11 +1049,6 @@ fn show_action_groups_tab(
             }
             if ui.small_button("Preview Group").clicked() {
                 app.dialogs.group_preview_open = !app.dialogs.group_preview_open;
-            }
-            if ui.small_button(s.grp_defaults).clicked() {
-                app.settings.action_groups = default_action_groups();
-                app.dialogs.selected_group_idx = 0;
-                app.dialogs.editing_group_idx = None;
             }
             if ui.small_button("Export .mta / .json").clicked()
                 && let Some(path) = rfd::FileDialog::new()
@@ -1042,17 +1103,52 @@ fn show_action_groups_tab(
             }
         }
         cols[1].separator();
-        cols[1].label(egui::RichText::new(s.grp_draft_steps).small());
+        cols[1].horizontal(|ui| {
+            ui.label(egui::RichText::new(s.grp_draft_steps).small());
+            ui.menu_button("+ Add action", |ui| {
+                for choice in QuickActionChoice::ALL {
+                    if ui.button(choice.label()).clicked() {
+                        let new_act = default_action_for_choice(choice);
+                        app.dialogs.draft_group_actions.push(new_act.clone());
+                        let new_idx = app.dialogs.draft_group_actions.len() - 1;
+                        app.dialogs.editing_step_idx = Some(new_idx);
+                        app.dialogs.editing_step_draft = Some(new_act);
+                        ui.close();
+                    }
+                }
+            });
+        });
         let mut remove_draft_idx: Option<usize> = None;
+        let mut dup_draft_idx: Option<usize> = None;
         let mut swap_draft: Option<(usize, usize)> = None;
         let mut start_edit_step: Option<usize> = None;
         let draft_len = app.dialogs.draft_group_actions.len();
         for (i, act) in app.dialogs.draft_group_actions.iter().enumerate() {
+            let mut step_enabled = !app.dialogs.draft_disabled_steps.contains(&i);
             cols[1].horizontal(|ui| {
-                ui.label(format!("{}. {}", i + 1, s.describe_action(act)));
+                if ui.checkbox(&mut step_enabled, "").changed() {
+                    if step_enabled {
+                        app.dialogs.draft_disabled_steps.retain(|&x| x != i);
+                    } else if !app.dialogs.draft_disabled_steps.contains(&i) {
+                        app.dialogs.draft_disabled_steps.push(i);
+                    }
+                }
+                let lbl_text = format!("{}. {}", i + 1, s.describe_action(act));
+                if step_enabled {
+                    ui.label(lbl_text);
+                } else {
+                    ui.label(
+                        egui::RichText::new(lbl_text)
+                            .strikethrough()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if small_icon_button(ui, IconKind::Clear, true).clicked() {
                         remove_draft_idx = Some(i);
+                    }
+                    if ui.small_button("Dup").on_hover_text("Duplicate step").clicked() {
+                        dup_draft_idx = Some(i);
                     }
                     if ui.small_button("Edit").clicked() {
                         start_edit_step = Some(i);
@@ -1065,6 +1161,11 @@ fn show_action_groups_tab(
                     }
                 });
             });
+        }
+        if let Some(idx) = dup_draft_idx
+            && let Some(act) = app.dialogs.draft_group_actions.get(idx).cloned()
+        {
+            app.dialogs.draft_group_actions.insert(idx + 1, act);
         }
         if let Some(idx) = start_edit_step
             && let Some(act) = app.dialogs.draft_group_actions.get(idx).cloned()
@@ -1079,6 +1180,12 @@ fn show_action_groups_tab(
         }
         if let Some(idx) = remove_draft_idx {
             app.dialogs.draft_group_actions.remove(idx);
+            app.dialogs.draft_disabled_steps.retain(|&x| x != idx);
+            for d in &mut app.dialogs.draft_disabled_steps {
+                if *d > idx {
+                    *d -= 1;
+                }
+            }
             if app.dialogs.editing_step_idx == Some(idx) {
                 app.dialogs.editing_step_idx = None;
                 app.dialogs.editing_step_draft = None;
@@ -1140,6 +1247,7 @@ fn show_action_groups_tab(
                     name: app.dialogs.draft_group_name.trim().to_string(),
                     actions: std::mem::take(&mut app.dialogs.draft_group_actions),
                     enabled: true,
+                    disabled_steps: std::mem::take(&mut app.dialogs.draft_disabled_steps),
                 };
                 sync_action_group_mta(&default_actions_dir(), &grp);
                 app.dialogs.draft_group_name.clear();
@@ -1215,6 +1323,116 @@ fn show_action_groups_tab(
 
     if let Some(err) = &app.dialogs.batch_error {
         ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+    }
+}
+
+fn default_action_for_choice(choice: QuickActionChoice) -> BatchAction {
+    match choice {
+        QuickActionChoice::AdjustCover => BatchAction::Cover(CoverBatchAction::AdjustCover {
+            max_dim: Some(1000),
+            target_format: CoverTargetFormat::Jpeg,
+            quality: 90,
+            max_size_kb: None,
+            filter_kind: None,
+        }),
+        QuickActionChoice::CaseConversion => BatchAction::ChangeCase {
+            target: FieldTarget::AllTextFields,
+            mode: CaseMode::TitleCase,
+        },
+        QuickActionChoice::ConvertCodepage => BatchAction::ConvertCodepage {
+            target: FieldTarget::AllTextFields,
+            codepage: "windows-1250".to_string(),
+        },
+        QuickActionChoice::Export => BatchAction::ExportStep {
+            script: "%track%\t%artist%\t%title%\n".to_string(),
+            output_path_pattern: "export.txt".to_string(),
+            append: false,
+            one_file_per_dir: false,
+        },
+        QuickActionChoice::ExportCoverToFile => BatchAction::Cover(CoverBatchAction::ExportToFile {
+            pattern: "folder".to_string(),
+            filter_kind: None,
+            export_all: false,
+            overwrite_mode: CoverExportOverwrite::Rename,
+            skip_duplicates: false,
+        }),
+        QuickActionChoice::FormatValue => BatchAction::FormatAnyField {
+            field_name: "ALBUMARTIST".to_string(),
+            template: "%artist%".to_string(),
+            pad_track: true,
+        },
+        QuickActionChoice::GeneratePlaylists => BatchAction::GeneratePlaylistStep {
+            template_path: "%album%.m3u8".to_string(),
+            format: PlaylistFormat::M3u8,
+            relative_paths: true,
+            title_template: "%artist% - %title%".to_string(),
+            sort_pattern: String::new(),
+            no_create_dirs: false,
+        },
+        QuickActionChoice::GuessValues => BatchAction::GuessValues {
+            source_template: "%title%".to_string(),
+            target_pattern: "%artist% - %title%".to_string(),
+        },
+        QuickActionChoice::ImportCoverFromFile => {
+            BatchAction::Cover(CoverBatchAction::ImportFromFile {
+                pattern: "folder.jpg".to_string(),
+                pic_type: CoverKind::Front,
+                delete_existing: false,
+            })
+        }
+        QuickActionChoice::ImportTextFile => BatchAction::ImportTextFile {
+            target_field: "UNSYNCEDLYRICS".to_string(),
+            file_pattern: "%artist% - %title%.txt".to_string(),
+        },
+        QuickActionChoice::MergeDuplicateFields => BatchAction::MergeDuplicateFields {
+            field_name: "GENRE".to_string(),
+            separator: "; ".to_string(),
+            remove_duplicates: true,
+        },
+        QuickActionChoice::RemoveDuplicateFields => BatchAction::RemoveDuplicateFields {
+            field_name: None,
+        },
+        QuickActionChoice::RemoveFields => BatchAction::RemoveFields {
+            fields: vec!["COMMENT".to_string()],
+        },
+        QuickActionChoice::RemoveFieldsExcept => BatchAction::RemoveFieldsExcept {
+            keep_fields: vec![
+                "TITLE".to_string(),
+                "ARTIST".to_string(),
+                "ALBUM".to_string(),
+                "PICTURE".to_string(),
+            ],
+        },
+        QuickActionChoice::Replace => BatchAction::SimpleReplace {
+            target: FieldTarget::AllTextFields,
+            find: String::new(),
+            replace: String::new(),
+            case_sensitive: false,
+            whole_words: false,
+        },
+        QuickActionChoice::ReplaceWithRegex => BatchAction::RegexReplace {
+            target: FieldTarget::AllTextFields,
+            pattern: String::new(),
+            replacement: String::new(),
+            case_insensitive: true,
+            whole_words: false,
+        },
+        QuickActionChoice::SetCoverProperties => {
+            BatchAction::Cover(CoverBatchAction::SetCoverProperties {
+                pic_type: CoverKind::Front,
+                description: None,
+                update_type: true,
+                filter_kind: None,
+            })
+        }
+        QuickActionChoice::SplitFieldBySeparator => BatchAction::SplitFieldBySeparator {
+            field_name: "GENRE".to_string(),
+            separator: ";".to_string(),
+        },
+        QuickActionChoice::TrimWhitespace => BatchAction::TrimWhitespace {
+            target: FieldTarget::AllTextFields,
+            collapse_inner: true,
+        },
     }
 }
 

@@ -32,6 +32,10 @@ static LAST_MB_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 pub enum OnlineProvider {
     MusicBrainz,
     Discogs,
+    AppleMusic,
+    Itunes,
+    Deezer,
+    Bandcamp,
     AcoustId,
     GnuDb,
     WebSource(String),
@@ -43,6 +47,10 @@ impl OnlineProvider {
         match self {
             OnlineProvider::MusicBrainz => "MusicBrainz + Cover Art Archive".to_string(),
             OnlineProvider::Discogs => "Discogs".to_string(),
+            OnlineProvider::AppleMusic => "Apple Music (Countries)".to_string(),
+            OnlineProvider::Itunes => "iTunes Store (Countries)".to_string(),
+            OnlineProvider::Deezer => "Deezer".to_string(),
+            OnlineProvider::Bandcamp => "Bandcamp".to_string(),
             OnlineProvider::AcoustId => "AcoustID (Audio Fingerprint)".to_string(),
             OnlineProvider::GnuDb => "GnuDB / Freedb (TOC)".to_string(),
             OnlineProvider::WebSource(name) => format!("Web Source: {name}"),

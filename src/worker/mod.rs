@@ -9,8 +9,10 @@ use walkdir::WalkDir;
 
 use crate::core::acoustid::{fetch_gnudb_release, lookup_acoustid, search_gnudb};
 use crate::core::actions::{CoverBatchAction, CoverExportOverwrite};
+use crate::core::bandcamp::{BandcampSearchOptions, fetch_bandcamp_release, search_bandcamp};
+use crate::core::deezer::{fetch_deezer_release, search_deezer};
 use crate::core::discogs::{
-    fetch_discogs_covers, fetch_discogs_release, search_discogs,
+    DiscogsSearchMode, fetch_discogs_covers, fetch_discogs_release, search_discogs_with_mode,
 };
 use crate::core::io::{
     ReadOptions, SaveOptions, adjust_cover_image_with_budget, copy_track_to_dir, delete_track_file,
@@ -26,8 +28,13 @@ use crate::core::musicbrainz::{
     fetch_cover_art_with_options, fetch_release_detail, search_releases,
 };
 use crate::core::pattern::format_track_template;
-use crate::core::src_script::{SrcScriptDef, fetch_src_release, search_src_script};
-use crate::core::websources::{WebSourceDef, fetch_websource_release, search_websource};
+use crate::core::src_script::{
+    SrcScriptDef, fetch_src_release_with_settings, search_src_script_with_settings,
+};
+use crate::core::websources::{
+    ItunesSearchOptions, WebSourceDef, fetch_itunes_release_with_options, fetch_websource_release,
+    search_itunes_with_options, search_websource,
+};
 
 #[derive(Debug, Clone)]
 pub enum CoverModifyOp {
@@ -90,12 +97,16 @@ pub enum WorkerCommand {
         provider: OnlineProvider,
         artist: String,
         album: String,
+        discogs_mode: DiscogsSearchMode,
         discogs_token: String,
+        itunes_opts: ItunesSearchOptions,
+        bandcamp_opts: BandcampSearchOptions,
         acoustid_api_key: String,
         sample_path: Option<PathBuf>,
         track_durations_secs: Vec<u64>,
         web_sources: Vec<WebSourceDef>,
         src_scripts: Vec<SrcScriptDef>,
+        src_settings: HashMap<String, String>,
     },
     FetchOnlineRelease {
         provider: OnlineProvider,
@@ -105,8 +116,11 @@ pub enum WorkerCommand {
         mb_fetch_all_covers: bool,
         discogs_token: String,
         discogs_multi_cover: bool,
+        itunes_opts: ItunesSearchOptions,
+        bandcamp_opts: BandcampSearchOptions,
         web_sources: Vec<WebSourceDef>,
         src_scripts: Vec<SrcScriptDef>,
+        src_settings: HashMap<String, String>,
     },
     LibraryCleanup {
         db_path: PathBuf,
@@ -367,17 +381,39 @@ impl WorkerHandle {
                             provider,
                             artist,
                             album,
+                            discogs_mode,
                             discogs_token,
+                            itunes_opts,
+                            bandcamp_opts,
                             acoustid_api_key,
                             sample_path,
                             track_durations_secs,
                             web_sources,
                             src_scripts,
+                            src_settings,
                         } => {
                             let res = match provider {
                                 OnlineProvider::MusicBrainz => search_releases(&artist, &album),
-                                OnlineProvider::Discogs => {
-                                    search_discogs(&artist, &album, &discogs_token)
+                                OnlineProvider::Discogs => search_discogs_with_mode(
+                                    &artist,
+                                    &album,
+                                    discogs_mode,
+                                    &discogs_token,
+                                ),
+                                OnlineProvider::AppleMusic => search_itunes_with_options(
+                                    &artist,
+                                    &album,
+                                    &ItunesSearchOptions {
+                                        apple_music_mode: true,
+                                        ..itunes_opts
+                                    },
+                                ),
+                                OnlineProvider::Itunes => {
+                                    search_itunes_with_options(&artist, &album, &itunes_opts)
+                                }
+                                OnlineProvider::Deezer => search_deezer(&artist, &album),
+                                OnlineProvider::Bandcamp => {
+                                    search_bandcamp(&artist, &album, &bandcamp_opts)
                                 }
                                 OnlineProvider::AcoustId => match sample_path {
                                     Some(p) => lookup_acoustid(&p, &acoustid_api_key),
@@ -394,7 +430,7 @@ impl WorkerHandle {
                                 OnlineProvider::SrcScript(ref name) => {
                                     if let Some(def) = src_scripts.iter().find(|s| &s.name == name) {
                                         let q = format!("{} {}", artist.trim(), album.trim()).trim().to_string();
-                                        search_src_script(def, &q)
+                                        search_src_script_with_settings(def, &q, &src_settings)
                                     } else {
                                         Err(format!(".src script '{name}' not found."))
                                     }
@@ -410,8 +446,11 @@ impl WorkerHandle {
                             mb_fetch_all_covers,
                             discogs_token,
                             discogs_multi_cover,
+                            itunes_opts,
+                            bandcamp_opts,
                             web_sources,
                             src_scripts,
+                            src_settings,
                         } => {
                             let (detail, covers) = match provider {
                                 OnlineProvider::MusicBrainz | OnlineProvider::AcoustId => {
@@ -437,6 +476,34 @@ impl WorkerHandle {
                                     };
                                     (d, c)
                                 }
+                                OnlineProvider::AppleMusic => {
+                                    let (d, c_opt) = fetch_itunes_release_with_options(
+                                        &id,
+                                        fetch_cover,
+                                        &ItunesSearchOptions {
+                                            apple_music_mode: true,
+                                            ..itunes_opts
+                                        },
+                                    );
+                                    (d, c_opt.map(|r| r.map(|art| vec![art])))
+                                }
+                                OnlineProvider::Itunes => {
+                                    let (d, c_opt) = fetch_itunes_release_with_options(
+                                        &id,
+                                        fetch_cover,
+                                        &itunes_opts,
+                                    );
+                                    (d, c_opt.map(|r| r.map(|art| vec![art])))
+                                }
+                                OnlineProvider::Deezer => {
+                                    let (d, c_opt) = fetch_deezer_release(&id, fetch_cover);
+                                    (d, c_opt.map(|r| r.map(|art| vec![art])))
+                                }
+                                OnlineProvider::Bandcamp => {
+                                    let (d, c_opt) =
+                                        fetch_bandcamp_release(&id, fetch_cover, &bandcamp_opts);
+                                    (d, c_opt.map(|r| r.map(|art| vec![art])))
+                                }
                                 OnlineProvider::GnuDb => (fetch_gnudb_release(&id), None),
                                 OnlineProvider::WebSource(ref name) => {
                                     if let Some(def) = web_sources.iter().find(|w| &w.name == name) {
@@ -449,7 +516,12 @@ impl WorkerHandle {
                                 }
                                 OnlineProvider::SrcScript(ref name) => {
                                     if let Some(def) = src_scripts.iter().find(|s| &s.name == name) {
-                                        let (d, c_opt) = fetch_src_release(def, &id, fetch_cover);
+                                        let (d, c_opt) = fetch_src_release_with_settings(
+                                            def,
+                                            &id,
+                                            fetch_cover,
+                                            &src_settings,
+                                        );
                                         (d, c_opt.map(|r| r.map(|art| vec![art])))
                                     } else {
                                         (Err(format!(".src script '{name}' not found.")), None)

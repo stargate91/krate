@@ -342,7 +342,34 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
                 ui.menu_button("Run Action Group", |ui| {
                     let groups = app.settings.action_groups.clone();
+                    let mut root_groups = Vec::new();
+                    let mut folders: std::collections::BTreeMap<
+                        String,
+                        Vec<(String, crate::core::actions::ActionGroup)>,
+                    > = std::collections::BTreeMap::new();
                     for grp in groups {
+                        if let Some((folder, sub)) = grp.name.split_once('#') {
+                            folders
+                                .entry(folder.trim().to_string())
+                                .or_default()
+                                .push((sub.trim().to_string(), grp));
+                        } else {
+                            root_groups.push(grp);
+                        }
+                    }
+                    for (folder, items) in folders {
+                        ui.menu_button(folder, |ui| {
+                            for (lbl, grp) in items {
+                                if ui.add_enabled(has_tracks, egui::Button::new(lbl)).clicked() {
+                                    ui.close();
+                                    if let Err(e) = app.execute_action_groups(&[grp]) {
+                                        app.status_message = e;
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    for grp in root_groups {
                         if ui.add_enabled(has_tracks, egui::Button::new(&grp.name)).clicked() {
                             ui.close();
                             if let Err(e) = app.execute_action_groups(&[grp]) {
@@ -369,8 +396,95 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             });
 
             ui.menu_button(s.menu_online, |ui| {
+                use crate::core::discogs::DiscogsSearchMode;
+                use crate::core::musicbrainz::OnlineProvider;
+
                 if ui
-                    .add_enabled(has_tracks, egui::Button::new(s.menu_musicbrainz))
+                    .add_enabled(has_tracks, egui::Button::new("MusicBrainz..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::MusicBrainz, None);
+                }
+                ui.menu_button("Discogs", |ui| {
+                    for mode in DiscogsSearchMode::ALL {
+                        if ui
+                            .add_enabled(has_tracks, egui::Button::new(mode.label()))
+                            .clicked()
+                        {
+                            ui.close();
+                            app.open_tag_source(OnlineProvider::Discogs, Some(mode));
+                        }
+                    }
+                });
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Apple Music (Countries)..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::AppleMusic, None);
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("iTunes Store (Countries)..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::Itunes, None);
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Bandcamp..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::Bandcamp, None);
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("Deezer..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::Deezer, None);
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("AcoustID (Fingerprint)..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::AcoustId, None);
+                }
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new("GnuDB / Freedb (TOC)..."))
+                    .clicked()
+                {
+                    ui.close();
+                    app.open_tag_source(OnlineProvider::GnuDb, None);
+                }
+                let src_names: Vec<String> = app
+                    .dialogs
+                    .src_scripts
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect();
+                if !src_names.is_empty() {
+                    ui.separator();
+                    for name in src_names {
+                        if ui
+                            .add_enabled(has_tracks, egui::Button::new(format!(".src: {name}")))
+                            .clicked()
+                        {
+                            ui.close();
+                            app.open_tag_source(OnlineProvider::SrcScript(name), None);
+                        }
+                    }
+                }
+                ui.separator();
+                let last_lbl = format!(
+                    "Repeat last ({})  Ctrl+I",
+                    app.dialogs.mb_last_provider.label()
+                );
+                if ui
+                    .add_enabled(has_tracks, egui::Button::new(last_lbl))
                     .clicked()
                 {
                     ui.close();

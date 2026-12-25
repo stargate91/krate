@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::actions::{ActionGroup, default_action_groups};
+use crate::core::actions::{ActionGroup, NumberingOptions, default_action_groups};
 use crate::core::i18n::Locale;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -522,6 +522,8 @@ pub struct AppSettings {
     pub playlist_batch_pattern: String,
     pub locale: Locale,
     pub action_groups: Vec<ActionGroup>,
+    #[serde(default)]
+    pub numbering_options: NumberingOptions,
 }
 
 impl Default for AppSettings {
@@ -587,6 +589,7 @@ impl Default for AppSettings {
             playlist_batch_pattern: "%album%.m3u8".to_string(),
             locale: Locale::En,
             action_groups: default_action_groups(),
+            numbering_options: NumberingOptions::default(),
         }
     }
 }

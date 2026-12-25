@@ -13,11 +13,13 @@ use crate::core::io::CoverTargetFormat;
 use crate::core::model::{CoverEdit, CoverKind, FieldKey, Track};
 use crate::core::pattern::{GenericPatternParser, decode_text_bytes_lossy, format_track_template};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NumberingOptions {
     pub enable_track: bool,
     pub start_at: u32,
     pub zero_pad: usize,
+    pub auto_pad_by_total: bool,
     pub save_total: bool,
     pub reset_per_folder: bool,
     pub reset_per_disc: bool,
@@ -37,6 +39,7 @@ impl Default for NumberingOptions {
             enable_track: true,
             start_at: 1,
             zero_pad: 2,
+            auto_pad_by_total: false,
             save_total: true,
             reset_per_folder: true,
             reset_per_disc: false,
@@ -185,14 +188,20 @@ pub fn preview_track_numbering(tracks: &[&Track], opts: &NumberingOptions) -> Ve
         .iter()
         .zip(steps)
         .map(|(t, st)| {
+            let grp_total = track_totals.get(&st.track_group).copied().unwrap_or(0);
+            let eff_t_pad = if opts.auto_pad_by_total {
+                let max_num = grp_total.max(st.track_num);
+                t_pad.max(max_num.to_string().len())
+            } else {
+                t_pad
+            };
             let new_track = if opts.enable_track {
-                format!("{:0width$}", st.track_num, width = t_pad)
+                format!("{:0width$}", st.track_num, width = eff_t_pad)
             } else {
                 t.current_tags.track.clone()
             };
             let new_total = if opts.enable_track && opts.save_total {
-                let total = track_totals.get(&st.track_group).copied().unwrap_or(0);
-                format!("{total:0width$}", width = t_pad)
+                format!("{grp_total:0width$}", width = eff_t_pad)
             } else {
                 t.current_tags.track_total.clone()
             };
@@ -1342,6 +1351,8 @@ pub struct ActionGroup {
     pub actions: Vec<BatchAction>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub disabled_steps: Vec<usize>,
 }
 
 impl BatchAction {
@@ -1466,6 +1477,7 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
         ActionGroup {
             name: "Standard Cleanup (Trim + Title Case + Album Artist)".to_string(),
             enabled: true,
+            disabled_steps: Vec::new(),
             actions: vec![
                 BatchAction::TrimWhitespace {
                     target: FieldTarget::AllTextFields,
@@ -1485,6 +1497,7 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
         ActionGroup {
             name: "Strip Featuring from Title".to_string(),
             enabled: true,
+            disabled_steps: Vec::new(),
             actions: vec![
                 BatchAction::RegexReplace {
                     target: FieldTarget::Single(FieldKey::Title),
@@ -1508,7 +1521,10 @@ pub fn apply_action_group(
     group: &ActionGroup,
 ) -> Result<usize, String> {
     let mut total_changes = 0usize;
-    for action in &group.actions {
+    for (idx, action) in group.actions.iter().enumerate() {
+        if group.disabled_steps.contains(&idx) {
+            continue;
+        }
         total_changes += apply_batch_action(tracks, selected_ids, action)?;
     }
     Ok(total_changes)
@@ -1520,7 +1536,10 @@ pub fn preview_action_group(
 ) -> Result<Vec<BatchPreviewChange>, String> {
     let mut sim: Vec<Track> = tracks.iter().map(|&t| t.clone()).collect();
     let ids: HashSet<u64> = sim.iter().map(|t| t.id).collect();
-    for action in &group.actions {
+    for (idx, action) in group.actions.iter().enumerate() {
+        if group.disabled_steps.contains(&idx) {
+            continue;
+        }
         match action {
             BatchAction::GeneratePlaylistStep { .. }
             | BatchAction::ExportStep { .. }
@@ -1870,6 +1889,7 @@ pub fn parse_mta_ini(name: &str, content: &str) -> Result<ActionGroup, String> {
         name: name.to_string(),
         actions,
         enabled: true,
+        disabled_steps: Vec::new(),
     })
 }
 

@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use regex::RegexBuilder;
 use serde_json::Value;
@@ -25,6 +25,48 @@ pub struct SrcScriptDef {
 }
 
 pub fn parse_src_file(content: &str) -> Result<SrcScriptDef, String> {
+    parse_src_file_with_dir(content, None)
+}
+
+pub fn parse_src_file_with_dir(content: &str, base_dir: Option<&Path>) -> Result<SrcScriptDef, String> {
+    let mut visited = HashSet::new();
+    let expanded = expand_src_includes(content, base_dir, &mut visited);
+    parse_src_expanded(&expanded)
+}
+
+fn expand_src_includes(
+    content: &str,
+    base_dir: Option<&Path>,
+    visited: &mut HashSet<PathBuf>,
+) -> String {
+    let mut out = String::with_capacity(content.len());
+    for raw in content.lines() {
+        let trimmed = raw.trim().trim_start_matches('\u{FEFF}');
+        if trimmed.starts_with('[')
+            && let Some(close) = trimmed.find(']')
+            && trimmed[1..close].trim().eq_ignore_ascii_case("include")
+            && let Some(dir) = base_dir
+        {
+            let rel = trimmed[close + 1..].trim().trim_start_matches('=').trim();
+            let inc_path = dir.join(rel);
+            let canon = std::fs::canonicalize(&inc_path).unwrap_or_else(|_| inc_path.clone());
+            if !rel.is_empty()
+                && visited.insert(canon)
+                && let Ok(inc_text) = std::fs::read_to_string(&inc_path)
+            {
+                let sub = expand_src_includes(&inc_text, inc_path.parent(), visited);
+                out.push_str(&sub);
+                out.push('\n');
+            }
+            continue;
+        }
+        out.push_str(raw);
+        out.push('\n');
+    }
+    out
+}
+
+fn parse_src_expanded(content: &str) -> Result<SrcScriptDef, String> {
     let mut name = String::new();
     let mut based_on = String::new();
     let mut index_url = String::new();
@@ -127,11 +169,12 @@ pub fn load_src_scripts(dir: &Path) -> Vec<SrcScriptDef> {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("src"))
+            if let Some(dir_path) = p.parent()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("src"))
                 && let Ok(text) = std::fs::read_to_string(&p)
-                && let Ok(def) = parse_src_file(&text)
+                && let Ok(def) = parse_src_file_with_dir(&text, Some(dir_path))
             {
                 out.push(def);
             }
@@ -263,6 +306,18 @@ fn url_decode_str(s: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+pub fn apply_src_settings_placeholders(
+    raw: &str,
+    settings: &HashMap<String, String>,
+) -> String {
+    let mut out = raw.to_string();
+    for (k, v) in settings {
+        out = out.replace(&format!("#{k}#"), v);
+        out = out.replace(&format!("%{k}%"), v);
+    }
+    out
+}
+
 pub fn execute_src_script(script: &str, input: &str) -> HashMap<String, String> {
     execute_src_script_with_debug(script, input, None)
 }
@@ -272,6 +327,17 @@ pub fn execute_src_script_with_debug(
     input: &str,
     debug_dir: Option<&Path>,
 ) -> HashMap<String, String> {
+    execute_src_script_with_options(script, input, debug_dir, &HashMap::new())
+}
+
+pub fn execute_src_script_with_options(
+    script: &str,
+    input: &str,
+    debug_dir: Option<&Path>,
+    settings_overrides: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let expanded_script = apply_src_settings_placeholders(script, settings_overrides);
+    let script = expanded_script.as_str();
     let mut lines: Vec<String> = input.lines().map(|l| l.to_string()).collect();
     let mut cur_line: usize = 0;
     let mut cur_col: usize = 0;
@@ -800,7 +866,15 @@ pub fn execute_src_script_with_debug(
 }
 
 pub fn parse_src_index_output(def: &SrcScriptDef, body: &str) -> Vec<MbReleaseSummary> {
-    let outputs = execute_src_script(&def.parser_index, body);
+    parse_src_index_output_with_settings(def, body, &HashMap::new())
+}
+
+pub fn parse_src_index_output_with_settings(
+    def: &SrcScriptDef,
+    body: &str,
+    settings: &HashMap<String, String>,
+) -> Vec<MbReleaseSummary> {
+    let outputs = execute_src_script_with_options(&def.parser_index, body, None, settings);
     let raw = outputs
         .get("OUTPUT")
         .or_else(|| outputs.values().next())
@@ -863,7 +937,16 @@ pub fn parse_src_album_output(
     id: &str,
     body: &str,
 ) -> (MbReleaseDetail, Option<String>) {
-    let outputs = execute_src_script(&def.parser_album, body);
+    parse_src_album_output_with_settings(def, id, body, &HashMap::new())
+}
+
+pub fn parse_src_album_output_with_settings(
+    def: &SrcScriptDef,
+    id: &str,
+    body: &str,
+    settings: &HashMap<String, String>,
+) -> (MbReleaseDetail, Option<String>) {
+    let outputs = execute_src_script_with_options(&def.parser_album, body, None, settings);
     let get = |k: &str| outputs.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
     let split_pipe = |k: &str| -> Vec<String> {
         outputs
@@ -942,8 +1025,16 @@ pub fn parse_src_album_output(
 }
 
 pub fn search_src_script(def: &SrcScriptDef, query: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    search_src_script_with_settings(def, query, &HashMap::new())
+}
+
+pub fn search_src_script_with_settings(
+    def: &SrcScriptDef,
+    query: &str,
+    settings: &HashMap<String, String>,
+) -> Result<Vec<MbReleaseSummary>, String> {
     let encoded = encode_query_component(query.trim()).replace('+', &def.word_separator);
-    let url = def.index_url.replace("%s", &encoded);
+    let url = apply_src_settings_placeholders(&def.index_url.replace("%s", &encoded), settings);
     let agent = build_agent();
     let body = agent
         .get(&url)
@@ -953,7 +1044,7 @@ pub fn search_src_script(def: &SrcScriptDef, query: &str) -> Result<Vec<MbReleas
         .into_body()
         .read_to_string()
         .map_err(|e| format!("{} read error: {e}", def.name))?;
-    Ok(parse_src_index_output(def, &body))
+    Ok(parse_src_index_output_with_settings(def, &body, settings))
 }
 
 pub fn fetch_src_release(
@@ -961,13 +1052,23 @@ pub fn fetch_src_release(
     id: &str,
     fetch_cover: bool,
 ) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
-    let url = if id.starts_with("http://") || id.starts_with("https://") {
+    fetch_src_release_with_settings(def, id, fetch_cover, &HashMap::new())
+}
+
+pub fn fetch_src_release_with_settings(
+    def: &SrcScriptDef,
+    id: &str,
+    fetch_cover: bool,
+    settings: &HashMap<String, String>,
+) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
+    let raw_url = if id.starts_with("http://") || id.starts_with("https://") {
         id.to_string()
     } else if def.album_url.contains("%s") {
         def.album_url.replace("%s", id)
     } else {
         format!("{}{}", def.album_url, id)
     };
+    let url = apply_src_settings_placeholders(&raw_url, settings);
     let agent = build_agent();
     let body = match agent
         .get(&url)
@@ -982,7 +1083,7 @@ pub fn fetch_src_release(
         Ok(b) => b,
         Err(e) => return (Err(e), None),
     };
-    let (detail, cover_url) = parse_src_album_output(def, id, &body);
+    let (detail, cover_url) = parse_src_album_output_with_settings(def, id, &body, settings);
     let cover = if fetch_cover && let Some(cu) = cover_url {
         Some(
             agent

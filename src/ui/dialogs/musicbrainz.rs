@@ -1,11 +1,13 @@
 use eframe::egui;
 
+use crate::core::bandcamp::BandcampDateFormat;
+use crate::core::discogs::DiscogsSearchMode;
 use crate::core::model::{CoverArt, CoverEdit};
 use crate::core::musicbrainz::{
     CoverResolution, OnlineProvider, auto_align_by_duration, auto_align_by_title,
 };
 use crate::core::src_script::load_src_scripts;
-use crate::core::websources::{default_websources_dir, load_web_sources};
+use crate::core::websources::{ITUNES_COUNTRIES, default_websources_dir, load_web_sources};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
@@ -53,33 +55,64 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         for prov in [
                             OnlineProvider::MusicBrainz,
                             OnlineProvider::Discogs,
+                            OnlineProvider::AppleMusic,
+                            OnlineProvider::Itunes,
+                            OnlineProvider::Bandcamp,
+                            OnlineProvider::Deezer,
                             OnlineProvider::AcoustId,
                             OnlineProvider::GnuDb,
                         ] {
                             let lbl = prov.label();
-                            ui.selectable_value(&mut app.dialogs.mb_provider, prov, lbl);
+                            if ui
+                                .selectable_value(&mut app.dialogs.mb_provider, prov.clone(), lbl)
+                                .clicked()
+                            {
+                                app.dialogs.mb_last_provider = prov;
+                            }
                         }
                         for ws in &app.dialogs.web_sources {
+                            if ws.name == "iTunes Store" {
+                                continue;
+                            }
                             let prov = OnlineProvider::WebSource(ws.name.clone());
                             let lbl = prov.label();
-                            ui.selectable_value(&mut app.dialogs.mb_provider, prov, lbl);
+                            if ui
+                                .selectable_value(&mut app.dialogs.mb_provider, prov.clone(), lbl)
+                                .clicked()
+                            {
+                                app.dialogs.mb_last_provider = prov;
+                            }
                         }
                         for ss in &app.dialogs.src_scripts {
                             let prov = OnlineProvider::SrcScript(ss.name.clone());
                             let lbl = prov.label();
-                            ui.selectable_value(&mut app.dialogs.mb_provider, prov, lbl);
+                            if ui
+                                .selectable_value(&mut app.dialogs.mb_provider, prov.clone(), lbl)
+                                .clicked()
+                            {
+                                app.dialogs.mb_last_provider = prov;
+                            }
                         }
                     });
                 if !matches!(
                     app.dialogs.mb_provider,
                     OnlineProvider::AcoustId | OnlineProvider::GnuDb
                 ) {
-                    ui.label(s.lbl_artist);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.dialogs.mb_artist_query)
-                            .desired_width(140.0),
-                    );
-                    ui.label(s.lbl_album_barcode);
+                    let hide_artist = app.dialogs.mb_provider == OnlineProvider::Discogs
+                        && app.dialogs.mb_discogs_mode == DiscogsSearchMode::ReleaseId;
+                    if !hide_artist {
+                        ui.label(s.lbl_artist);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.dialogs.mb_artist_query)
+                                .desired_width(140.0),
+                        );
+                    }
+                    let sec_lbl = if app.dialogs.mb_provider == OnlineProvider::Discogs {
+                        app.dialogs.mb_discogs_mode.secondary_label()
+                    } else {
+                        s.lbl_album_barcode
+                    };
+                    ui.label(sec_lbl);
                     ui.add(
                         egui::TextEdit::singleline(&mut app.dialogs.mb_album_query)
                             .desired_width(160.0)
@@ -130,6 +163,7 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             .replace("%s", &combined);
                         artist_q.clear();
                     }
+                    app.dialogs.mb_last_provider = app.dialogs.mb_provider.clone();
                     app.dialogs.mb_loading = true;
                     app.dialogs.mb_error = None;
                     app.dialogs.mb_selected_detail = None;
@@ -140,12 +174,16 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         provider: app.dialogs.mb_provider.clone(),
                         artist: artist_q,
                         album: album_q,
+                        discogs_mode: app.dialogs.mb_discogs_mode,
                         discogs_token: app.settings.discogs_token.clone(),
+                        itunes_opts: app.dialogs.mb_itunes_opts.clone(),
+                        bandcamp_opts: app.dialogs.mb_bandcamp_opts.clone(),
                         acoustid_api_key: app.settings.acoustid_api_key.clone(),
                         sample_path,
                         track_durations_secs,
                         web_sources: app.dialogs.web_sources.clone(),
                         src_scripts: app.dialogs.src_scripts.clone(),
+                        src_settings: app.dialogs.mb_src_settings.clone(),
                     });
                 }
             });
@@ -173,18 +211,102 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     });
                 }
                 OnlineProvider::Discogs => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Search mode:");
+                        egui::ComboBox::from_id_salt("discogs_mode_combo")
+                            .width(120.0)
+                            .selected_text(app.dialogs.mb_discogs_mode.label())
+                            .show_ui(ui, |ui| {
+                                for m in DiscogsSearchMode::ALL {
+                                    ui.selectable_value(&mut app.dialogs.mb_discogs_mode, m, m.label());
+                                }
+                            });
                         ui.label(s.lbl_discogs_token);
                         ui.add(
                             egui::TextEdit::singleline(&mut app.settings.discogs_token)
                                 .password(true)
-                                .desired_width(220.0),
+                                .desired_width(180.0),
                         );
                         ui.checkbox(
                             &mut app.settings.discogs_fetch_all_covers,
                             "Fetch multiple images (up to 5)",
                         );
                     });
+                }
+                OnlineProvider::AppleMusic | OnlineProvider::Itunes => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Country / Storefront:");
+                        let cur_cc = app.dialogs.mb_itunes_opts.country.to_ascii_lowercase();
+                        let cur_lbl = ITUNES_COUNTRIES
+                            .iter()
+                            .find(|(code, _)| *code == cur_cc)
+                            .map(|(_, lbl)| *lbl)
+                            .unwrap_or(cur_cc.as_str());
+                        egui::ComboBox::from_id_salt("itunes_country_combo")
+                            .width(170.0)
+                            .selected_text(cur_lbl)
+                            .show_ui(ui, |ui| {
+                                for &(code, lbl) in ITUNES_COUNTRIES {
+                                    ui.selectable_value(
+                                        &mut app.dialogs.mb_itunes_opts.country,
+                                        code.to_string(),
+                                        lbl,
+                                    );
+                                }
+                            });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.dialogs.mb_itunes_opts.country)
+                                .desired_width(40.0),
+                        );
+                        ui.label("Cover size:");
+                        egui::ComboBox::from_id_salt("itunes_cover_sz_combo")
+                            .width(100.0)
+                            .selected_text(format!("{} px", app.dialogs.mb_itunes_opts.cover_size))
+                            .show_ui(ui, |ui| {
+                                for sz in [600u32, 1200, 3000] {
+                                    ui.selectable_value(
+                                        &mut app.dialogs.mb_itunes_opts.cover_size,
+                                        sz,
+                                        format!("{sz} px"),
+                                    );
+                                }
+                            });
+                    });
+                }
+                OnlineProvider::Bandcamp => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Year format:");
+                        egui::ComboBox::from_id_salt("bandcamp_date_fmt")
+                            .width(110.0)
+                            .selected_text(app.dialogs.mb_bandcamp_opts.date_format.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut app.dialogs.mb_bandcamp_opts.date_format,
+                                    BandcampDateFormat::YearOnly,
+                                    BandcampDateFormat::YearOnly.label(),
+                                );
+                                ui.selectable_value(
+                                    &mut app.dialogs.mb_bandcamp_opts.date_format,
+                                    BandcampDateFormat::FullDate,
+                                    BandcampDateFormat::FullDate.label(),
+                                );
+                            });
+                        ui.checkbox(
+                            &mut app.dialogs.mb_bandcamp_opts.highest_quality_cover,
+                            "Highest quality cover art (_0)",
+                        );
+                        ui.checkbox(
+                            &mut app.dialogs.mb_bandcamp_opts.include_tracks,
+                            "Results include albums / tracks",
+                        );
+                    });
+                }
+                OnlineProvider::Deezer => {
+                    ui.label(
+                        egui::RichText::new("Searches Deezer albums via api.deezer.com (includes UPC, ISRC, and 1000px cover art).")
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
                 }
                 OnlineProvider::AcoustId => {
                     ui.horizontal(|ui| {
@@ -227,14 +349,16 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                     });
                             }
                             if !def.settings_defs.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "({} script settings)",
-                                        def.settings_defs.len()
-                                    ))
-                                    .small()
-                                    .color(ui.visuals().weak_text_color()),
-                                );
+                                let defs = def.settings_defs.clone();
+                                for (k, _lbl, default_val) in defs {
+                                    let entry = app
+                                        .dialogs
+                                        .mb_src_settings
+                                        .entry(k.clone())
+                                        .or_insert_with(|| default_val.clone());
+                                    ui.label(format!("{k}:"));
+                                    ui.add(egui::TextEdit::singleline(entry).desired_width(90.0));
+                                }
                             }
                         }
                         if ui.small_button("Reload Web Sources").clicked() {
@@ -308,8 +432,11 @@ pub fn show_musicbrainz_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 mb_fetch_all_covers: app.dialogs.mb_fetch_all_covers,
                                 discogs_token: app.settings.discogs_token.clone(),
                                 discogs_multi_cover: app.settings.discogs_fetch_all_covers,
+                                itunes_opts: app.dialogs.mb_itunes_opts.clone(),
+                                bandcamp_opts: app.dialogs.mb_bandcamp_opts.clone(),
                                 web_sources: app.dialogs.web_sources.clone(),
                                 src_scripts: app.dialogs.src_scripts.clone(),
+                                src_settings: app.dialogs.mb_src_settings.clone(),
                             });
                         }
                     });

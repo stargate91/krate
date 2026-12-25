@@ -11,6 +11,114 @@ use crate::core::musicbrainz::{
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 static LAST_DISCOGS_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiscogsSearchMode {
+    #[default]
+    ArtistAlbum,
+    ArtistTitle,
+    ArtistYear,
+    ReleaseId,
+}
+
+impl DiscogsSearchMode {
+    pub const ALL: [Self; 4] = [
+        Self::ArtistAlbum,
+        Self::ArtistTitle,
+        Self::ArtistYear,
+        Self::ReleaseId,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ArtistAlbum => "Artist + Album",
+            Self::ArtistTitle => "Artist + Title",
+            Self::ArtistYear => "Artist + Year",
+            Self::ReleaseId => "Release ID",
+        }
+    }
+
+    pub fn secondary_label(self) -> &'static str {
+        match self {
+            Self::ArtistAlbum => "Album:",
+            Self::ArtistTitle => "Track Title:",
+            Self::ArtistYear => "Year:",
+            Self::ReleaseId => "Release ID:",
+        }
+    }
+}
+
+pub fn clean_discogs_release_id(raw: &str) -> String {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches(['[', 'r', 'R'])
+        .trim_end_matches(']')
+        .trim();
+    if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        trimmed.to_string()
+    } else {
+        raw.chars().filter(|c| c.is_ascii_digit()).collect()
+    }
+}
+
+pub fn build_discogs_search_url(
+    artist: &str,
+    secondary: &str,
+    mode: DiscogsSearchMode,
+) -> Result<String, String> {
+    let artist_t = artist.trim();
+    let sec_t = secondary.trim();
+    let mut url = String::from("https://api.discogs.com/database/search?type=release&per_page=25");
+    match mode {
+        DiscogsSearchMode::ArtistAlbum => {
+            if artist_t.is_empty() && sec_t.is_empty() {
+                return Err("Enter an artist, album title, or Discogs Release ID.".to_string());
+            }
+            if !artist_t.is_empty() {
+                url.push_str("&artist=");
+                url.push_str(&encode_query_component(artist_t));
+            }
+            if !sec_t.is_empty() {
+                url.push_str("&release_title=");
+                url.push_str(&encode_query_component(sec_t));
+            }
+        }
+        DiscogsSearchMode::ArtistTitle => {
+            if artist_t.is_empty() && sec_t.is_empty() {
+                return Err("Enter an artist and/or track title for Discogs.".to_string());
+            }
+            if !artist_t.is_empty() {
+                url.push_str("&artist=");
+                url.push_str(&encode_query_component(artist_t));
+            }
+            if !sec_t.is_empty() {
+                url.push_str("&track=");
+                url.push_str(&encode_query_component(sec_t));
+            }
+        }
+        DiscogsSearchMode::ArtistYear => {
+            if artist_t.is_empty() && sec_t.is_empty() {
+                return Err("Enter an artist and/or release year for Discogs.".to_string());
+            }
+            if !artist_t.is_empty() {
+                url.push_str("&artist=");
+                url.push_str(&encode_query_component(artist_t));
+            }
+            if !sec_t.is_empty() {
+                url.push_str("&year=");
+                url.push_str(&encode_query_component(sec_t));
+            }
+        }
+        DiscogsSearchMode::ReleaseId => {
+            let id = clean_discogs_release_id(if sec_t.is_empty() { artist_t } else { sec_t });
+            if id.is_empty() {
+                return Err("Enter a numeric Discogs Release ID.".to_string());
+            }
+            return Ok(format!("https://api.discogs.com/releases/{id}"));
+        }
+    }
+    Ok(url)
+}
+
 fn enforce_discogs_rate_limit() {
     let min_gap = Duration::from_millis(1100);
     if let Ok(mut guard) = LAST_DISCOGS_REQUEST.lock() {
@@ -169,19 +277,29 @@ pub fn search_discogs(
     album: &str,
     token: &str,
 ) -> Result<Vec<MbReleaseSummary>, String> {
+    search_discogs_with_mode(artist, album, DiscogsSearchMode::ArtistAlbum, token)
+}
+
+pub fn search_discogs_with_mode(
+    artist: &str,
+    secondary: &str,
+    mode: DiscogsSearchMode,
+    token: &str,
+) -> Result<Vec<MbReleaseSummary>, String> {
     let artist_t = artist.trim();
-    let album_t = album.trim();
+    let sec_t = secondary.trim();
 
-    if artist_t.is_empty() && album_t.is_empty() {
-        return Err("Enter an artist, album title, or Discogs Release ID.".to_string());
-    }
-
-    // If user typed a pure numeric release ID directly in album box, surface it immediately.
-    if artist_t.is_empty()
-        && album_t.chars().all(|c| c.is_ascii_digit())
-        && album_t.len() >= 4
-        && let Ok(detail) = fetch_discogs_release(album_t, token)
+    if mode == DiscogsSearchMode::ReleaseId
+        || (mode == DiscogsSearchMode::ArtistAlbum
+            && artist_t.is_empty()
+            && sec_t.chars().all(|c| c.is_ascii_digit())
+            && sec_t.len() >= 4)
     {
+        let id = clean_discogs_release_id(if sec_t.is_empty() { artist_t } else { sec_t });
+        if id.is_empty() {
+            return Err("Enter a numeric Discogs Release ID.".to_string());
+        }
+        let detail = fetch_discogs_release(&id, token)?;
         return Ok(vec![MbReleaseSummary {
             id: detail.id,
             title: detail.title,
@@ -195,15 +313,7 @@ pub fn search_discogs(
         }]);
     }
 
-    let mut url = String::from("https://api.discogs.com/database/search?type=release&per_page=20");
-    if !artist_t.is_empty() {
-        url.push_str("&artist=");
-        url.push_str(&encode_query_component(artist_t));
-    }
-    if !album_t.is_empty() {
-        url.push_str("&release_title=");
-        url.push_str(&encode_query_component(album_t));
-    }
+    let url = build_discogs_search_url(artist_t, sec_t, mode)?;
 
     let agent = build_agent();
     enforce_discogs_rate_limit();

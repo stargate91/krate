@@ -2,6 +2,8 @@ pub mod acoustid;
 pub mod actions;
 pub mod ape_ext;
 pub mod asf;
+pub mod bandcamp;
+pub mod deezer;
 pub mod discogs;
 pub mod export;
 pub mod filter;

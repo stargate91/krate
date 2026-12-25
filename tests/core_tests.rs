@@ -1344,6 +1344,7 @@ fn mp3tag_parity_phase2_disc_numbering_absolute_paths_and_directory_rename() {
         next_disc_on_field: String::new(),
         reset_track_on_next_disc: true,
         reset_disc_on_field: String::new(),
+        ..Default::default()
     };
     let prev = preview_track_numbering(&[&t1, &t2, &t3], &opts);
     assert_eq!(prev[0].new_disc, "01");
@@ -2229,6 +2230,7 @@ fn mp3tag_full_parity_phases1_to_7() {
     let grp = ActionGroup {
         name: "Clean & Trim".to_string(),
         enabled: true,
+        disabled_steps: Vec::new(),
         actions: vec![
             BatchAction::TrimWhitespace {
                 target: FieldTarget::Single(FieldKey::Title),
@@ -2682,6 +2684,7 @@ fn quick_actions_full_parity_tests() {
     let grp = ActionGroup {
         name: "ExtMta".to_string(),
         enabled: true,
+        disabled_steps: Vec::new(),
         actions: vec![
             BatchAction::RegexReplace {
                 target: FieldTarget::Single(FieldKey::Title),
@@ -2701,6 +2704,284 @@ fn quick_actions_full_parity_tests() {
     let ini = format_mta_ini(&grp);
     let reparsed = parse_mta_ini("ExtMta", &ini).unwrap();
     assert_eq!(reparsed.actions, grp.actions);
+}
+
+#[test]
+fn tag_sources_full_parity_tests() {
+    use std::collections::HashMap;
+
+    use krate::core::bandcamp::{
+        BandcampDateFormat, BandcampSearchOptions, build_bandcamp_search_url,
+        parse_bandcamp_release_html, parse_bandcamp_search_html,
+    };
+    use krate::core::deezer::{
+        build_deezer_search_url, parse_deezer_release_json, parse_deezer_search_json,
+    };
+    use krate::core::discogs::{
+        DiscogsSearchMode, build_discogs_search_url, clean_discogs_release_id,
+    };
+    use krate::core::src_script::{
+        load_src_scripts, parse_src_album_output_with_settings, parse_src_file_with_dir,
+    };
+    use krate::core::websources::{
+        ITUNES_COUNTRIES, ItunesSearchOptions, build_itunes_search_url, parse_itunes_release_json,
+    };
+
+    // 1. Discogs 4 search modes
+    assert_eq!(clean_discogs_release_id("r123456"), "123456");
+    assert_eq!(clean_discogs_release_id("[98765]"), "98765");
+    let u_alb =
+        build_discogs_search_url("Miles Davis", "Kind of Blue", DiscogsSearchMode::ArtistAlbum)
+            .unwrap();
+    assert!(u_alb.contains("artist=Miles+Davis") && u_alb.contains("release_title=Kind+of+Blue"));
+    let u_tit =
+        build_discogs_search_url("Miles Davis", "So What", DiscogsSearchMode::ArtistTitle).unwrap();
+    assert!(u_tit.contains("artist=Miles+Davis") && u_tit.contains("track=So+What"));
+    let u_yr =
+        build_discogs_search_url("Miles Davis", "1959", DiscogsSearchMode::ArtistYear).unwrap();
+    assert!(u_yr.contains("artist=Miles+Davis") && u_yr.contains("year=1959"));
+    let u_id = build_discogs_search_url("", "r555444", DiscogsSearchMode::ReleaseId).unwrap();
+    assert_eq!(u_id, "https://api.discogs.com/releases/555444");
+
+    // 2. iTunes & Apple Music (Countries)
+    assert!(ITUNES_COUNTRIES.iter().any(|(c, _)| *c == "hu"));
+    let it_opts = ItunesSearchOptions {
+        country: "hu".to_string(),
+        cover_size: 3000,
+        apple_music_mode: true,
+    };
+    let it_url = build_itunes_search_url("Daft Punk", "Discovery", &it_opts).unwrap();
+    assert!(it_url.contains("country=hu"));
+    let it_json = r#"{
+        "results": [
+            {
+                "wrapperType": "collection",
+                "collectionId": 12345,
+                "artistId": 999,
+                "collectionName": "Discovery",
+                "artistName": "Daft Punk",
+                "releaseDate": "2001-03-13T08:00:00Z",
+                "primaryGenreName": "Electronic",
+                "copyright": "℗ 2001 Daft Life",
+                "country": "HUN",
+                "collectionExplicitness": "explicit",
+                "collectionViewUrl": "https://itunes.apple.com/hu/album/discovery/12345",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg"
+            },
+            {
+                "wrapperType": "track",
+                "trackName": "One More Time",
+                "artistName": "Daft Punk",
+                "trackNumber": 1,
+                "discNumber": 1,
+                "trackTimeMillis": 320000
+            }
+        ]
+    }"#;
+    let (it_det, it_cov) = parse_itunes_release_json("12345", it_json, &it_opts).unwrap();
+    assert_eq!(it_det.country, "HUN");
+    assert_eq!(it_det.year, "2001");
+    assert_eq!(it_det.tracks[0].title, "One More Time");
+    assert_eq!(
+        it_cov.as_deref(),
+        Some("https://is1-ssl.mzstatic.com/image/thumb/3000x3000bb.jpg")
+    );
+    assert!(it_det.credits.iter().any(|(k, v)| k == "ITUNESADVISORY" && v == "1"));
+    assert!(it_det
+        .credits
+        .iter()
+        .any(|(k, v)| k == "WWW" && v.contains("music.apple.com")));
+
+    // 3. Deezer API search & release JSON
+    let dz_url = build_deezer_search_url("Massive Attack", "Mezzanine").unwrap();
+    assert!(dz_url.contains("api.deezer.com/search/album"));
+    let dz_search = r#"{"data":[{"id":302127,"title":"Mezzanine","nb_tracks":11,"record_type":"album","artist":{"name":"Massive Attack"}}]}"#;
+    let dz_res = parse_deezer_search_json(dz_search).unwrap();
+    assert_eq!(dz_res.len(), 1);
+    assert_eq!(dz_res[0].id, "302127");
+    let dz_rel = r#"{
+        "id": 302127,
+        "title": "Mezzanine",
+        "upc": "724384559922",
+        "label": "Virgin",
+        "release_date": "1998-04-20",
+        "record_type": "album",
+        "cover_xl": "https://e-cdns-images.dzcdn.net/images/cover/abc/1000x1000.jpg",
+        "artist": {"name": "Massive Attack"},
+        "genres": {"data": [{"name": "Electronic"}]},
+        "tracks": {"data": [{"title": "Angel", "isrc": "GBAAA9800001", "duration": 379, "track_position": 1, "disk_number": 1}]}
+    }"#;
+    let (dz_det, dz_cov) = parse_deezer_release_json(dz_rel).unwrap();
+    assert_eq!(dz_det.barcode, "724384559922");
+    assert_eq!(dz_det.tracks[0].isrc, "GBAAA9800001");
+    assert_eq!(
+        dz_cov.as_deref(),
+        Some("https://e-cdns-images.dzcdn.net/images/cover/abc/1000x1000.jpg")
+    );
+
+    // 4. Bandcamp search (albums vs albums+tracks) & release (YYYY vs YYYY-MM-DD, _0 vs _10)
+    let bc_opts_all = BandcampSearchOptions {
+        date_format: BandcampDateFormat::FullDate,
+        highest_quality_cover: true,
+        include_tracks: true,
+    };
+    assert!(!build_bandcamp_search_url("C418", "Alpha", &bc_opts_all)
+        .unwrap()
+        .contains("item_type=a"));
+    let bc_search_html = r#"
+    <ul>
+      <li class="searchresult">
+        <div class="itemtype">ALBUM</div>
+        <div class="heading"><a href="https://c418.bandcamp.com/album/alpha?from=search">Alpha</a></div>
+        <div class="subhead">by C418</div>
+        <div class="released">released 09 Nov 2013</div>
+        <div class="length">30 tracks</div>
+      </li>
+      <li class="searchresult">
+        <div class="itemtype">TRACK</div>
+        <div class="heading"><a href="https://c418.bandcamp.com/track/intro?from=search">Intro</a></div>
+        <div class="subhead">from Alpha by C418</div>
+        <div class="released">released 09 Nov 2013</div>
+      </li>
+    </ul>"#;
+    let both = parse_bandcamp_search_html(bc_search_html, true).unwrap();
+    assert_eq!(both.len(), 2);
+    assert!(both[1].title.starts_with("[Track] "));
+    let albums_only = parse_bandcamp_search_html(bc_search_html, false).unwrap();
+    assert_eq!(albums_only.len(), 1);
+
+    let bc_rel_html = r#"
+    <div data-tralbum="{&quot;artist&quot;:&quot;C418&quot;,&quot;album_title&quot;:&quot;Minecraft Vol Beta&quot;,&quot;item_type&quot;:&quot;album&quot;,&quot;art_id&quot;:42,&quot;current&quot;:{&quot;title&quot;:&quot;Minecraft Vol Beta&quot;,&quot;release_date&quot;:&quot;09 Nov 2013 00:00:00 GMT&quot;},&quot;trackinfo&quot;:[{&quot;track_num&quot;:1,&quot;title&quot;:&quot;Ki&quot;,&quot;duration&quot;:92.4}]}"></div>
+    <a class="tag">electronic</a>
+    "#;
+    let (bc_full, bc_cov_max) =
+        parse_bandcamp_release_html(bc_rel_html, "https://c418.bandcamp.com/album/beta", &bc_opts_all)
+            .unwrap();
+    assert_eq!(bc_full.year, "2013-11-09");
+    assert_eq!(bc_full.genre, "electronic");
+    assert!(bc_cov_max.unwrap().ends_with("_0.jpg"));
+
+    let bc_opts_year = BandcampSearchOptions {
+        date_format: BandcampDateFormat::YearOnly,
+        highest_quality_cover: false,
+        include_tracks: false,
+    };
+    let (bc_yr, bc_cov_std) =
+        parse_bandcamp_release_html(bc_rel_html, "https://c418.bandcamp.com/album/beta", &bc_opts_year)
+            .unwrap();
+    assert_eq!(bc_yr.year, "2013");
+    assert!(bc_cov_std.unwrap().ends_with("_10.jpg"));
+
+    // 5. .src [Include] recursive loading + [Settings] substitution
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inc_path = dir.path().join("common.inc");
+    fs::write(
+        &inc_path,
+        "[ParserScriptAlbum]=...\noutputto \"COUNTRY\"\nsay \"#COUNTRY#\"\noutputto \"ALBUM\"\nsay \"Included Album\"\n",
+    )
+    .unwrap();
+    let main_src = "[Name]=AppleScriptTest\n[Include]=common.inc\n[Settings]\nCOUNTRY=US\n";
+    let main_path = dir.path().join("apple.src");
+    fs::write(&main_path, main_src).unwrap();
+    let parsed = parse_src_file_with_dir(main_src, Some(dir.path())).unwrap();
+    let mut ov = HashMap::new();
+    ov.insert("COUNTRY".to_string(), "HU".to_string());
+    let (sdet, _) = parse_src_album_output_with_settings(&parsed, "id1", "", &ov);
+    assert_eq!(sdet.title, "Included Album");
+    assert_eq!(sdet.country, "HU");
+    let loaded = load_src_scripts(dir.path());
+    assert_eq!(loaded.len(), 1);
+}
+
+#[test]
+fn three_features_parity_tests() {
+    use krate::core::actions::{
+        ActionGroup, BatchAction, CaseMode, FieldTarget, NumberingOptions, apply_action_group,
+        preview_action_group, preview_track_numbering,
+    };
+    use krate::core::model::{CoverArt, CoverEdit, CoverKind, FieldKey, HistoryEntry, HistoryPayload, TrackSnapshot, UndoHistory};
+    use krate::core::settings::AppSettings;
+
+    // 1. ActionGroup disabled_steps skipping + backward-compatible JSON deserialization
+    let legacy_json = r#"{"name":"Legacy","actions":[{"TrimWhitespace":{"target":{"Single":"Title"},"collapse_inner":true}}],"enabled":true}"#;
+    let legacy_grp: ActionGroup = serde_json::from_str(legacy_json).unwrap();
+    assert!(legacy_grp.disabled_steps.is_empty());
+
+    let grp = ActionGroup {
+        name: "Cleanup#TwoSteps".to_string(),
+        enabled: true,
+        disabled_steps: vec![1], // Step 2 (Upper) disabled
+        actions: vec![
+            BatchAction::TrimWhitespace {
+                target: FieldTarget::Single(FieldKey::Title),
+                collapse_inner: true,
+            },
+            BatchAction::ChangeCase {
+                target: FieldTarget::Single(FieldKey::Title),
+                mode: CaseMode::Upper,
+            },
+        ],
+    };
+    let mut tr = make_track(1, "a.flac", "  hello   world ", "artist", "album");
+    let prev = preview_action_group(&[&tr], &grp).unwrap();
+    assert_eq!(prev.len(), 1);
+    assert_eq!(prev[0].new_value, "hello world");
+
+    let mut sel = HashSet::new();
+    sel.insert(1);
+    apply_action_group(std::slice::from_mut(&mut tr), &sel, &grp).unwrap();
+    assert_eq!(tr.current_tags.title, "hello world");
+
+    // 2. Auto-numbering Wizard auto_pad_by_total (105 tracks -> 3-digit width 001/105)
+    let big_tracks: Vec<_> = (1..=105u64)
+        .map(|i| make_track(i, &format!("{i}.flac"), "T", "A", "Alb"))
+        .collect();
+    let big_refs: Vec<_> = big_tracks.iter().collect();
+    let num_opts = NumberingOptions {
+        enable_track: true,
+        start_at: 1,
+        zero_pad: 2,
+        auto_pad_by_total: true,
+        save_total: true,
+        reset_per_folder: true,
+        ..Default::default()
+    };
+    let rows = preview_track_numbering(&big_refs, &num_opts);
+    assert_eq!(rows[0].new_track, "001");
+    assert_eq!(rows[0].new_total, "105");
+    assert_eq!(rows[99].new_track, "100");
+
+    let cfg_default = AppSettings::default();
+    assert_eq!(cfg_default.numbering_options.zero_pad, 2);
+
+    // 3. Extended Tags integrated CoverEdit + TrackSnapshot Undo roundtrip
+    let tiny_img = image::DynamicImage::new_rgb8(8, 8);
+    let mut png = Vec::new();
+    tiny_img
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let cov = CoverArt {
+        pic_type: CoverKind::Front,
+        mime_type: "image/png".to_string(),
+        description: "Front".to_string(),
+        data: Arc::new(png),
+        width: Some(8),
+        height: Some(8),
+    };
+    let mut t_ext = make_track(5, "x.flac", "Title", "Artist", "Album");
+    t_ext.current_tags.set_any("GENRE", r"Synth\\Pop".to_string());
+    let before = vec![TrackSnapshot::from_track(&t_ext)];
+    t_ext.cover_edit = CoverEdit::Modified(vec![cov]);
+    t_ext.current_tags.set_any("GENRE", r"Synth\\Pop\\Synth".to_string());
+    let after = vec![TrackSnapshot::from_track(&t_ext)];
+
+    let mut hist = UndoHistory::default();
+    hist.push(HistoryEntry {
+        label: "Extended Tags".to_string(),
+        payload: HistoryPayload::Tags { before, after },
+        coalesce_tag: None,
+    });
+    assert!(hist.can_undo());
 }
 
 
