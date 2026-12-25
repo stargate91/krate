@@ -232,16 +232,10 @@ impl KrateApp {
             self.dialogs.active = ActiveDialog::TagToTag;
         }
         if alt_6 {
-            self.dialogs.batch.error = None;
-            self.dialogs.batch.tab = crate::ui::dialogs::BatchTab::Groups;
-            self.dialogs.active = ActiveDialog::BatchActions;
+            self.open_action_groups_dialog();
         }
         if alt_shift_6 {
-            self.dialogs.batch.error = None;
-            if self.dialogs.batch.tab == crate::ui::dialogs::BatchTab::Groups {
-                self.dialogs.batch.tab = crate::ui::dialogs::BatchTab::Case;
-            }
-            self.dialogs.active = ActiveDialog::QuickAction;
+            self.open_quick_action_dialog();
         }
         if alt_t {
             self.open_extended_tags_dialog();

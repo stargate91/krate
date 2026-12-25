@@ -217,3 +217,12 @@ impl ThemeMode {
     }
 }
 
+/// Borrowed view/filter/sort settings needed by `WorkspaceState::refresh_visible_view`,
+/// decoupling workspace view updates from unrelated `AppSettings` fields.
+pub struct ViewRefreshOpts<'a> {
+    pub show_filter_bar: bool,
+    pub show_only_dirty: bool,
+    pub column_defs: &'a [ColumnDef],
+    pub natural_sorting: bool,
+}
+

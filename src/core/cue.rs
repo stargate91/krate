@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-fn resolve_playlist_entry(base_dir: Option<&Path>, raw: &str) -> std::path::PathBuf {
+fn resolve_cue_entry(base_dir: Option<&Path>, raw: &str) -> PathBuf {
     let cleaned = raw.trim();
     let p = Path::new(cleaned);
     if p.is_absolute() {
@@ -12,70 +12,34 @@ fn resolve_playlist_entry(base_dir: Option<&Path>, raw: &str) -> std::path::Path
     }
 }
 
-/// Parses `.m3u`, `.m3u8`, `.pls`, or `.cue` files into referenced audio track paths.
-pub fn parse_playlist_or_cue_paths(playlist_path: &Path) -> Result<Vec<std::path::PathBuf>, String> {
-    let content = std::fs::read_to_string(playlist_path)
-        .map_err(|e| format!("Failed to read playlist '{}': {e}", playlist_path.display()))?;
-    let base_dir = playlist_path.parent();
-    let ext = playlist_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+fn parse_cue_file_line<'a>(trimmed_upper: &str, trimmed_raw: &'a str) -> Option<&'a str> {
+    if !trimmed_upper.starts_with("FILE ") {
+        return None;
+    }
+    let rest = trimmed_raw[5..].trim();
+    let file_ref = if let Some(after_q) = rest.strip_prefix('"') {
+        after_q.split('"').next().unwrap_or("")
+    } else {
+        rest.split_whitespace().next().unwrap_or("")
+    };
+    (!file_ref.is_empty()).then_some(file_ref)
+}
 
+/// Extracts unique referenced audio file paths from `.cue` text content.
+pub fn parse_cue_file_paths_str(content: &str, base_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-
-    match ext.as_str() {
-        "pls" => {
-            for line in content.lines() {
-                let l = line.trim();
-                if let Some((k, v)) = l.split_once('=')
-                    && k.trim().to_ascii_lowercase().starts_with("file")
-                    && !v.trim().is_empty()
-                {
-                    let resolved = resolve_playlist_entry(base_dir, v);
-                    if seen.insert(resolved.clone()) {
-                        out.push(resolved);
-                    }
-                }
-            }
-        }
-        "cue" => {
-            for line in content.lines() {
-                let l = line.trim();
-                if l.to_ascii_uppercase().starts_with("FILE ") {
-                    let rest = l[5..].trim();
-                    let file_ref = if let Some(after_q) = rest.strip_prefix('"') {
-                        after_q.split('"').next().unwrap_or("")
-                    } else {
-                        rest.split_whitespace().next().unwrap_or("")
-                    };
-                    if !file_ref.is_empty() {
-                        let resolved = resolve_playlist_entry(base_dir, file_ref);
-                        if seen.insert(resolved.clone()) {
-                            out.push(resolved);
-                        }
-                    }
-                }
-            }
-        }
-        _ => {
-            // M3U / M3U8
-            for line in content.lines() {
-                let l = line.trim().trim_start_matches('\u{FEFF}');
-                if l.is_empty() || l.starts_with('#') {
-                    continue;
-                }
-                let resolved = resolve_playlist_entry(base_dir, l);
-                if seen.insert(resolved.clone()) {
-                    out.push(resolved);
-                }
+    for line in content.lines() {
+        let l = line.trim().trim_start_matches('\u{FEFF}');
+        let upper = l.to_ascii_uppercase();
+        if let Some(file_ref) = parse_cue_file_line(&upper, l) {
+            let resolved = resolve_cue_entry(base_dir, file_ref);
+            if seen.insert(resolved.clone()) {
+                out.push(resolved);
             }
         }
     }
-
-    Ok(out)
+    out
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,10 +69,8 @@ fn unquote_cue_value(s: &str) -> String {
     }
 }
 
-pub fn parse_cue_sheet(cue_path: &Path) -> Result<CueSheet, String> {
-    let content = std::fs::read_to_string(cue_path)
-        .map_err(|e| format!("Failed to read CUE '{}': {e}", cue_path.display()))?;
-    let base_dir = cue_path.parent();
+/// Parses CUE sheet text into structured album & track metadata without touching the filesystem.
+pub fn parse_cue_sheet_str(content: &str, base_dir: Option<&Path>) -> CueSheet {
     let mut sheet = CueSheet::default();
     let mut current_file: Option<PathBuf> = None;
     let mut current_track: Option<CueTrackInfo> = None;
@@ -119,16 +81,8 @@ pub fn parse_cue_sheet(cue_path: &Path) -> Result<CueSheet, String> {
             continue;
         }
         let upper = l.to_ascii_uppercase();
-        if upper.starts_with("FILE ") {
-            let rest = l[5..].trim();
-            let file_ref = if let Some(after_q) = rest.strip_prefix('"') {
-                after_q.split('"').next().unwrap_or("")
-            } else {
-                rest.split_whitespace().next().unwrap_or("")
-            };
-            if !file_ref.is_empty() {
-                current_file = Some(resolve_playlist_entry(base_dir, file_ref));
-            }
+        if let Some(file_ref) = parse_cue_file_line(&upper, l) {
+            current_file = Some(resolve_cue_entry(base_dir, file_ref));
         } else if upper.starts_with("TRACK ") {
             if let Some(prev) = current_track.take() {
                 sheet.tracks.push(prev);
@@ -172,7 +126,13 @@ pub fn parse_cue_sheet(cue_path: &Path) -> Result<CueSheet, String> {
     if let Some(last) = current_track.take() {
         sheet.tracks.push(last);
     }
-    Ok(sheet)
+    sheet
+}
+
+pub fn parse_cue_sheet(cue_path: &Path) -> Result<CueSheet, String> {
+    let content = std::fs::read_to_string(cue_path)
+        .map_err(|e| format!("Failed to read CUE '{}': {e}", cue_path.display()))?;
+    Ok(parse_cue_sheet_str(&content, cue_path.parent()))
 }
 
 /// Applies parsed CUE sheet metadata onto the selected/target tracks in place.
@@ -226,4 +186,3 @@ pub fn apply_cue_sheet_to_tracks(
     }
     applied
 }
-

@@ -1,135 +1,7 @@
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
 use serde::Deserialize;
 
-use crate::core::model::{CoverArt, CoverKind};
-use crate::core::online_http::{build_agent, detect_image_mime, encode_query_component};
+use crate::core::model::CoverKind;
 use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
-
-const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
-static LAST_DISCOGS_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DiscogsSearchMode {
-    #[default]
-    ArtistAlbum,
-    ArtistTitle,
-    ArtistYear,
-    ReleaseId,
-}
-
-impl DiscogsSearchMode {
-    pub const ALL: [Self; 4] = [
-        Self::ArtistAlbum,
-        Self::ArtistTitle,
-        Self::ArtistYear,
-        Self::ReleaseId,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ArtistAlbum => "Artist + Album",
-            Self::ArtistTitle => "Artist + Title",
-            Self::ArtistYear => "Artist + Year",
-            Self::ReleaseId => "Release ID",
-        }
-    }
-
-    pub fn secondary_label(self) -> &'static str {
-        match self {
-            Self::ArtistAlbum => "Album:",
-            Self::ArtistTitle => "Track Title:",
-            Self::ArtistYear => "Year:",
-            Self::ReleaseId => "Release ID:",
-        }
-    }
-}
-
-pub fn clean_discogs_release_id(raw: &str) -> String {
-    let trimmed = raw
-        .trim()
-        .trim_start_matches(['[', 'r', 'R'])
-        .trim_end_matches(']')
-        .trim();
-    if trimmed.chars().all(|c| c.is_ascii_digit()) {
-        trimmed.to_string()
-    } else {
-        raw.chars().filter(|c| c.is_ascii_digit()).collect()
-    }
-}
-
-pub fn build_discogs_search_url(
-    artist: &str,
-    secondary: &str,
-    mode: DiscogsSearchMode,
-) -> Result<String, String> {
-    let artist_t = artist.trim();
-    let sec_t = secondary.trim();
-    let mut url = String::from("https://api.discogs.com/database/search?type=release&per_page=25");
-    match mode {
-        DiscogsSearchMode::ArtistAlbum => {
-            if artist_t.is_empty() && sec_t.is_empty() {
-                return Err("Enter an artist, album title, or Discogs Release ID.".to_string());
-            }
-            if !artist_t.is_empty() {
-                url.push_str("&artist=");
-                url.push_str(&encode_query_component(artist_t));
-            }
-            if !sec_t.is_empty() {
-                url.push_str("&release_title=");
-                url.push_str(&encode_query_component(sec_t));
-            }
-        }
-        DiscogsSearchMode::ArtistTitle => {
-            if artist_t.is_empty() && sec_t.is_empty() {
-                return Err("Enter an artist and/or track title for Discogs.".to_string());
-            }
-            if !artist_t.is_empty() {
-                url.push_str("&artist=");
-                url.push_str(&encode_query_component(artist_t));
-            }
-            if !sec_t.is_empty() {
-                url.push_str("&track=");
-                url.push_str(&encode_query_component(sec_t));
-            }
-        }
-        DiscogsSearchMode::ArtistYear => {
-            if artist_t.is_empty() && sec_t.is_empty() {
-                return Err("Enter an artist and/or release year for Discogs.".to_string());
-            }
-            if !artist_t.is_empty() {
-                url.push_str("&artist=");
-                url.push_str(&encode_query_component(artist_t));
-            }
-            if !sec_t.is_empty() {
-                url.push_str("&year=");
-                url.push_str(&encode_query_component(sec_t));
-            }
-        }
-        DiscogsSearchMode::ReleaseId => {
-            let id = clean_discogs_release_id(if sec_t.is_empty() { artist_t } else { sec_t });
-            if id.is_empty() {
-                return Err("Enter a numeric Discogs Release ID.".to_string());
-            }
-            return Ok(format!("https://api.discogs.com/releases/{id}"));
-        }
-    }
-    Ok(url)
-}
-
-fn enforce_discogs_rate_limit() {
-    let min_gap = Duration::from_millis(1100);
-    if let Ok(mut guard) = LAST_DISCOGS_REQUEST.lock() {
-        if let Some(prev) = *guard {
-            let elapsed = prev.elapsed();
-            if elapsed < min_gap {
-                std::thread::sleep(min_gap - elapsed);
-            }
-        }
-        *guard = Some(Instant::now());
-    }
-}
 
 #[derive(Debug, Deserialize)]
 struct DiscogsSearchResponse {
@@ -271,69 +143,6 @@ fn parse_discogs_duration_ms(s: &str) -> Option<u64> {
     }
 }
 
-pub fn search_discogs(
-    artist: &str,
-    album: &str,
-    token: &str,
-) -> Result<Vec<MbReleaseSummary>, String> {
-    search_discogs_with_mode(artist, album, DiscogsSearchMode::ArtistAlbum, token)
-}
-
-pub fn search_discogs_with_mode(
-    artist: &str,
-    secondary: &str,
-    mode: DiscogsSearchMode,
-    token: &str,
-) -> Result<Vec<MbReleaseSummary>, String> {
-    let artist_t = artist.trim();
-    let sec_t = secondary.trim();
-
-    if mode == DiscogsSearchMode::ReleaseId
-        || (mode == DiscogsSearchMode::ArtistAlbum
-            && artist_t.is_empty()
-            && sec_t.chars().all(|c| c.is_ascii_digit())
-            && sec_t.len() >= 4)
-    {
-        let id = clean_discogs_release_id(if sec_t.is_empty() { artist_t } else { sec_t });
-        if id.is_empty() {
-            return Err("Enter a numeric Discogs Release ID.".to_string());
-        }
-        let detail = fetch_discogs_release(&id, token)?;
-        return Ok(vec![MbReleaseSummary {
-            id: detail.id,
-            title: detail.title,
-            artist: detail.artist,
-            date: detail.year,
-            country: detail.country,
-            track_count: detail.tracks.len(),
-            score: 100,
-            label: detail.label,
-            catalog_no: detail.catalog_no,
-        }]);
-    }
-
-    let url = build_discogs_search_url(artist_t, sec_t, mode)?;
-
-    let agent = build_agent();
-    enforce_discogs_rate_limit();
-    let mut req = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json");
-    if !token.trim().is_empty() {
-        req = req.header("Authorization", &format!("Discogs token={}", token.trim()));
-    }
-
-    let body = req
-        .call()
-        .map_err(|e| format!("Discogs search failed (Tip: add a personal token for higher limits): {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("Discogs read error: {e}"))?;
-
-    parse_discogs_search_json(&body)
-}
-
 /// Parses a Discogs `/database/search` JSON payload into release summaries.
 pub fn parse_discogs_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, String> {
     let resp: DiscogsSearchResponse =
@@ -389,10 +198,31 @@ pub fn parse_discogs_position(raw: &str, default_disc: u32, fallback_track: u32)
     (default_disc.max(1), track)
 }
 
-pub fn parse_discogs_release_json(json_str: &str) -> Result<MbReleaseDetail, String> {
+fn sorted_image_urls(images: &[DiscogsImage]) -> Vec<(CoverKind, String)> {
+    let mut urls: Vec<(CoverKind, String)> = images
+        .iter()
+        .filter(|i| !i.uri.is_empty())
+        .map(|img| {
+            let kind = if img.kind == "primary" {
+                CoverKind::Front
+            } else {
+                CoverKind::Other
+            };
+            (kind, img.uri.clone())
+        })
+        .collect();
+    urls.sort_by_key(|(k, _)| if *k == CoverKind::Front { 0 } else { 1 });
+    urls
+}
+
+/// Parses a Discogs release JSON payload into `MbReleaseDetail` plus prioritized image `(CoverKind, URL)` pairs.
+pub fn parse_discogs_release_and_images_json(
+    json_str: &str,
+) -> Result<(MbReleaseDetail, Vec<(CoverKind, String)>), String> {
     let rel: DiscogsReleaseApi =
         serde_json::from_str(json_str).map_err(|e| format!("Discogs release JSON error: {e}"))?;
 
+    let image_urls = sorted_image_urls(&rel.images);
     let album_artist = format_discogs_artists(&rel.artists);
     let label = rel
         .labels
@@ -491,7 +321,7 @@ pub fn parse_discogs_release_json(json_str: &str) -> Result<MbReleaseDetail, Str
         })
         .collect();
 
-    Ok(MbReleaseDetail {
+    let detail = MbReleaseDetail {
         id: rel.id.to_string(),
         title: rel.title,
         artist: album_artist,
@@ -508,90 +338,18 @@ pub fn parse_discogs_release_json(json_str: &str) -> Result<MbReleaseDetail, Str
         tracks,
         disc_total,
         credits,
-    })
+    };
+
+    Ok((detail, image_urls))
 }
 
-pub fn fetch_discogs_release(release_id: &str, token: &str) -> Result<MbReleaseDetail, String> {
-    let url = format!("https://api.discogs.com/releases/{}", release_id.trim());
-    let agent = build_agent();
-    enforce_discogs_rate_limit();
-    let mut req = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json");
-    if !token.trim().is_empty() {
-        req = req.header("Authorization", &format!("Discogs token={}", token.trim()));
-    }
-
-    let body = req
-        .call()
-        .map_err(|e| format!("Discogs release lookup failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("Discogs release read error: {e}"))?;
-
-    parse_discogs_release_json(&body)
+pub fn parse_discogs_release_json(json_str: &str) -> Result<MbReleaseDetail, String> {
+    parse_discogs_release_and_images_json(json_str).map(|(detail, _)| detail)
 }
 
-pub fn fetch_discogs_covers(
-    release_id: &str,
-    token: &str,
-    max_images: usize,
-) -> Result<Vec<CoverArt>, String> {
-    let url = format!("https://api.discogs.com/releases/{}", release_id.trim());
-    let agent = build_agent();
-    enforce_discogs_rate_limit();
-    let mut req = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json");
-    if !token.trim().is_empty() {
-        req = req.header("Authorization", &format!("Discogs token={}", token.trim()));
-    }
-
-    let rel: DiscogsReleaseApi = req
-        .call()
-        .map_err(|e| format!("Discogs cover metadata failed: {e}"))?
-        .into_body()
-        .read_json()
-        .map_err(|e| format!("Discogs cover JSON error: {e}"))?;
-
-    let mut urls: Vec<(CoverKind, String)> = Vec::new();
-    for img in rel.images.iter().filter(|i| !i.uri.is_empty()) {
-        let kind = if img.kind == "primary" {
-            CoverKind::Front
-        } else {
-            CoverKind::Other
-        };
-        urls.push((kind, img.uri.clone()));
-    }
-    urls.sort_by_key(|(k, _)| if *k == CoverKind::Front { 0 } else { 1 });
-
-    let mut covers = Vec::new();
-    for (kind, img_url) in urls.into_iter().take(max_images.max(1)) {
-        let mut img_req = agent.get(&img_url).header("User-Agent", USER_AGENT);
-        if !token.trim().is_empty() {
-            img_req = img_req.header("Authorization", &format!("Discogs token={}", token.trim()));
-        }
-        if let Ok(resp) = img_req.call()
-            && let Ok(bytes) = resp.into_body().read_to_vec()
-        {
-            let mime = detect_image_mime(&bytes);
-            let mut art = CoverArt::from_bytes(mime, bytes);
-            art.pic_type = kind;
-            covers.push(art);
-        }
-    }
-    if covers.is_empty() {
-        return Err("No cover image available on Discogs (token may be required).".to_string());
-    }
-    Ok(covers)
-}
-
-pub fn fetch_discogs_cover(release_id: &str, token: &str) -> Result<CoverArt, String> {
-    fetch_discogs_covers(release_id, token, 1)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "No cover image available on Discogs.".to_string())
+pub fn parse_discogs_image_urls(json_str: &str) -> Result<Vec<(CoverKind, String)>, String> {
+    let rel: DiscogsReleaseApi =
+        serde_json::from_str(json_str).map_err(|e| format!("Discogs cover JSON error: {e}"))?;
+    Ok(sorted_image_urls(&rel.images))
 }
 

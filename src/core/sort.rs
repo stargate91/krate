@@ -3,6 +3,8 @@ use std::cmp::Ordering;
 use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
 use crate::core::settings::{ColumnDef, ColumnId};
+pub use crate::core::text_util::{cmp_ignore_case, cmp_natural_ci};
+use crate::core::text_util::parse_leading_num;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortSpec {
@@ -38,99 +40,6 @@ impl Default for SortColumnSpec {
             ascending: true,
         }
     }
-}
-
-/// Zero-allocation case-insensitive ordering (ASCII fast-path).
-pub fn cmp_ignore_case(a: &str, b: &str) -> Ordering {
-    if a.is_ascii() && b.is_ascii() {
-        for (&ca, &cb) in a.as_bytes().iter().zip(b.as_bytes().iter()) {
-            let ord = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
-            if ord != Ordering::Equal {
-                return ord;
-            }
-        }
-        return a.len().cmp(&b.len());
-    }
-
-    let mut ia = a.chars().flat_map(|c| c.to_lowercase());
-    let mut ib = b.chars().flat_map(|c| c.to_lowercase());
-    loop {
-        match (ia.next(), ib.next()) {
-            (Some(ca), Some(cb)) => {
-                let ord = ca.cmp(&cb);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (None, None) => return Ordering::Equal,
-        }
-    }
-}
-
-pub fn cmp_natural_ci(a: &str, b: &str) -> Ordering {
-    let mut ia = a.chars().peekable();
-    let mut ib = b.chars().peekable();
-    loop {
-        match (ia.peek().copied(), ib.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(&c) = ia.peek() {
-                    if c.is_ascii_digit() {
-                        na.push(c);
-                        ia.next();
-                    } else {
-                        break;
-                    }
-                }
-                let mut nb = String::new();
-                while let Some(&c) = ib.peek() {
-                    if c.is_ascii_digit() {
-                        nb.push(c);
-                        ib.next();
-                    } else {
-                        break;
-                    }
-                }
-                let va = na.trim_start_matches('0');
-                let vb = nb.trim_start_matches('0');
-                let ord = va
-                    .len()
-                    .cmp(&vb.len())
-                    .then_with(|| va.cmp(vb))
-                    .then_with(|| na.len().cmp(&nb.len()));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(ca), Some(cb)) => {
-                ia.next();
-                ib.next();
-                let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-        }
-    }
-}
-
-pub(crate) fn parse_leading_num(s: &str) -> Option<u32> {
-    let mut num: u32 = 0;
-    let mut found = false;
-    for b in s.trim().bytes() {
-        if b.is_ascii_digit() {
-            found = true;
-            num = num.saturating_mul(10).saturating_add((b - b'0') as u32);
-        } else {
-            break;
-        }
-    }
-    found.then_some(num)
 }
 
 fn compare_builtin_column_opts(

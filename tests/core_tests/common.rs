@@ -21,10 +21,10 @@ pub use krate::core::actions::{
     parse_mta_ini, preview_batch_action, resolve_directory_target,
     to_sentence_case, to_title_case, to_title_case_with_delimiters, trim_spaces,
 };
-pub use krate::core::cue::{parse_cue_sheet, parse_playlist_or_cue_paths};
+pub use krate::core::cue::parse_cue_sheet;
 pub use krate::core::export::{
     ExportEncoding, ExportFormat, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
-    generate_playlists_per_folder,
+    generate_playlists_per_folder, parse_playlist_or_cue_paths,
     render_export_script, render_metadata_export, render_playlist, render_playlist_bytes,
 };
 pub use krate::core::numbering::{

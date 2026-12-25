@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use crate::core::fs_ops::{
     copy_track_to_dir, delete_track_file, move_companion_files_between_dirs, move_track_to_dir,
-    optimize_flac_file, prune_empty_parent_dirs, rename_track_file, rename_track_to_path,
+    prune_empty_parent_dirs, rename_track_file, rename_track_to_path,
 };
-use crate::core::io::strip_all_tags_from_path;
+use crate::core::io::{optimize_flac_file, strip_all_tags_from_path};
 
 use super::WorkerEvent;
 

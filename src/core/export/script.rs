@@ -5,7 +5,7 @@ use crate::core::pattern::{
     EvalState, TemplateContext, eval_template_ctx, eval_template_with_state,
 };
 use crate::core::settings::{ColumnDef, ColumnId};
-use crate::core::sort::cmp_natural_ci;
+use crate::core::text_util::cmp_natural_ci;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExportEncoding {

@@ -24,7 +24,7 @@ pub(super) fn show_action_groups_tab(
         render_group_steps_builder_column(app, s, &mut cols[1]);
     });
 
-    if app.dialogs.batch.group_preview_open {
+    if app.dialogs.batch.draft.group_preview_open {
         render_group_preview_panel(app, s, ui);
     }
 
@@ -82,7 +82,7 @@ fn render_groups_list_column(
             }
         }
         if ui.small_button("New +").clicked() {
-            app.dialogs.batch.start_new_group_draft();
+            app.dialogs.batch.draft.start_new_group_draft();
         }
         if ui
             .add_enabled(groups_len > 0, egui::Button::new("Edit"))
@@ -90,7 +90,7 @@ fn render_groups_list_column(
         {
             let idx = app.dialogs.batch.selected_group_idx;
             let grp = &app.settings.action_groups[idx];
-            app.dialogs.batch.start_edit_group_draft(idx, grp);
+            app.dialogs.batch.draft.start_edit_group_draft(idx, grp);
         }
         if ui
             .add_enabled(groups_len > 0, egui::Button::new("Duplicate"))
@@ -145,7 +145,7 @@ fn render_groups_list_column(
             if ui.button(s.grp_defaults).clicked() {
                 app.settings.action_groups = default_action_groups();
                 app.dialogs.batch.selected_group_idx = 0;
-                app.dialogs.batch.editing_group_idx = None;
+                app.dialogs.batch.draft.editing_group_idx = None;
                 ui.close();
             }
         });
@@ -156,7 +156,8 @@ fn render_groups_list_column(
             app.delete_action_group(app.dialogs.batch.selected_group_idx);
         }
         if ui.small_button("Preview Group").clicked() {
-            app.dialogs.batch.group_preview_open = !app.dialogs.batch.group_preview_open;
+            app.dialogs.batch.draft.group_preview_open =
+                !app.dialogs.batch.draft.group_preview_open;
         }
         if ui.small_button("Export .mta / .json").clicked() {
             app.export_action_group_dialog();
@@ -187,6 +188,7 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
                 if ui.button(choice.label()).clicked() {
                     app.dialogs
                         .batch
+                        .draft
                         .add_draft_step(default_action_for_choice(choice));
                     ui.close();
                 }
@@ -199,9 +201,9 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
     let mut swap_draft: Option<(usize, usize)> = None;
     let mut start_edit_step: Option<usize> = None;
     let mut toggle_step: Option<(usize, bool)> = None;
-    let draft_len = app.dialogs.batch.draft_group_actions.len();
-    for (i, act) in app.dialogs.batch.draft_group_actions.iter().enumerate() {
-        let mut step_enabled = !app.dialogs.batch.draft_disabled_steps.contains(&i);
+    let draft_len = app.dialogs.batch.draft.draft_group_actions.len();
+    for (i, act) in app.dialogs.batch.draft.draft_group_actions.iter().enumerate() {
+        let mut step_enabled = !app.dialogs.batch.draft.draft_disabled_steps.contains(&i);
         ui.horizontal(|ui| {
             if ui.checkbox(&mut step_enabled, "").changed() {
                 toggle_step = Some((i, step_enabled));
@@ -236,24 +238,27 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
         });
     }
     if let Some((idx, enabled)) = toggle_step {
-        app.dialogs.batch.toggle_draft_step_enabled(idx, enabled);
+        app.dialogs
+            .batch
+            .draft
+            .toggle_draft_step_enabled(idx, enabled);
     }
     if let Some(idx) = dup_draft_idx {
-        app.dialogs.batch.duplicate_draft_step(idx);
+        app.dialogs.batch.draft.duplicate_draft_step(idx);
     }
     if let Some(idx) = start_edit_step {
-        app.dialogs.batch.begin_edit_draft_step(idx);
+        app.dialogs.batch.draft.begin_edit_draft_step(idx);
     }
     if let Some((a, b)) = swap_draft {
-        app.dialogs.batch.swap_draft_steps(a, b);
+        app.dialogs.batch.draft.swap_draft_steps(a, b);
     }
     if let Some(idx) = remove_draft_idx {
-        app.dialogs.batch.remove_draft_step(idx);
+        app.dialogs.batch.draft.remove_draft_step(idx);
     }
 
     if let (Some(step_idx), Some(step_draft)) = (
-        app.dialogs.batch.editing_step_idx,
-        app.dialogs.batch.editing_step_draft.as_mut(),
+        app.dialogs.batch.draft.editing_step_idx,
+        app.dialogs.batch.draft.editing_step_draft.as_mut(),
     ) {
         let mut commit_step = false;
         let mut cancel_step = false;
@@ -264,7 +269,7 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
                 s,
                 "inline_step",
                 step_draft,
-                &mut app.dialogs.batch.editing_step_custom_target,
+                &mut app.dialogs.batch.draft.editing_step_custom_target,
                 &app.definitions.export_templates,
                 Some(PatternFieldCtx {
                     history: &app.settings.pattern_history,
@@ -281,21 +286,21 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
             });
         });
         if commit_step {
-            app.dialogs.batch.commit_edit_draft_step();
+            app.dialogs.batch.draft.commit_edit_draft_step();
         } else if cancel_step {
-            app.dialogs.batch.cancel_edit_draft_step();
+            app.dialogs.batch.draft.cancel_edit_draft_step();
         }
     }
 
     ui.horizontal(|ui| {
         ui.add(
-            egui::TextEdit::singleline(&mut app.dialogs.batch.draft_group_name)
+            egui::TextEdit::singleline(&mut app.dialogs.batch.draft.draft_group_name)
                 .desired_width(160.0)
                 .hint_text(s.grp_new_name_hint),
         );
-        let can_save = !app.dialogs.batch.draft_group_name.trim().is_empty()
-            && !app.dialogs.batch.draft_group_actions.is_empty();
-        let btn_lbl = if app.dialogs.batch.editing_group_idx.is_some() {
+        let can_save = !app.dialogs.batch.draft.draft_group_name.trim().is_empty()
+            && !app.dialogs.batch.draft.draft_group_actions.is_empty();
+        let btn_lbl = if app.dialogs.batch.draft.editing_group_idx.is_some() {
             "Update Group"
         } else {
             s.grp_save_btn
@@ -303,8 +308,8 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
         if ui.add_enabled(can_save, egui::Button::new(btn_lbl)).clicked() {
             app.save_action_group_draft();
         }
-        if app.dialogs.batch.editing_group_idx.is_some() && ui.small_button("Cancel").clicked() {
-            app.dialogs.batch.cancel_group_draft();
+        if app.dialogs.batch.draft.editing_group_idx.is_some() && ui.small_button("Cancel").clicked() {
+            app.dialogs.batch.draft.cancel_group_draft();
         }
     });
 }

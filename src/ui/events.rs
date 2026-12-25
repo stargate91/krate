@@ -148,25 +148,8 @@ impl KrateApp {
                     };
                 }
                 WorkerEvent::DirectoryRenamed { old_dir, new_dir } => {
-                    let mut moves = Vec::new();
-                    for tr in &mut self.ws.tracks {
-                        if let Ok(rel) = tr.path.strip_prefix(&old_dir) {
-                            let old_p = tr.path.clone();
-                            let new_p = new_dir.join(rel);
-                            tr.update_path(new_p.clone());
-                            moves.push((tr.id, old_p, new_p));
-                        }
-                    }
-                    if !moves.is_empty() {
-                        self.ws.history.push(HistoryEntry {
-                            label: "Format _DIRECTORY".to_string(),
-                            payload: HistoryPayload::Rename { moves },
-                            coalesce_tag: None,
-                        });
-                    }
+                    self.ws.apply_directory_rename(&old_dir, &new_dir);
                     self.editor_sync_needed = true;
-                    self.ws.view_dirty = true;
-                    self.ws.sort_needed = true;
                 }
                 WorkerEvent::DirectoryRenameFinished { renamed, failed } => {
                     self.worker_status.renaming = false;
@@ -207,11 +190,7 @@ impl KrateApp {
                     tag_summary,
                 } => {
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
-                        tr.original_tags.clear_all();
-                        tr.current_tags.clear_all();
-                        tr.original_cover_count = 0;
-                        tr.cover_edit = CoverEdit::Unchanged { cover_count: 0 };
-                        tr.tag_summary = tag_summary;
+                        tr.clear_tags_after_strip(tag_summary);
                         self.cover_cache.invalidate_track(track_id);
                     }
                     self.cover_texture = None;

@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use super::formats::{is_matroska_path, is_mp4_path};
-use super::inspect::extract_mp4_chapters;
 use super::matroska::read_matroska_tags;
+use super::mp4::extract_mp4_chapters;
 use super::read::{ReadOptions, read_track_with_options};
 use crate::core::model::Track;
 

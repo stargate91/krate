@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use super::playlist::{PlaylistOptions, render_playlist_bytes};
 use super::script::{ExportOutput, ExportRenderContext, render_export_script_with_context};
+use crate::core::cue::parse_cue_file_paths_str;
 use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
+use crate::core::text_util::cmp_natural_ci;
 
 pub fn export_script_presets() -> &'static [(&'static str, &'static str)] {
     &[
@@ -159,5 +162,170 @@ pub fn write_export_output_to_path(
         std::fs::write(path, output.to_bytes())
             .map_err(|e| format!("Failed to write '{}': {e}", path.display()))
     }
+}
+
+pub fn generate_playlists_per_folder(
+    tracks: &[&Track],
+    filename_template: &str,
+    opts: &PlaylistOptions,
+) -> Result<Vec<(PathBuf, usize)>, String> {
+    generate_playlists_with_options(tracks, filename_template, opts, "", false)
+}
+
+pub fn generate_playlists_with_options(
+    tracks: &[&Track],
+    filename_template: &str,
+    opts: &PlaylistOptions,
+    sort_pattern: &str,
+    no_create_dirs: bool,
+) -> Result<Vec<(PathBuf, usize)>, String> {
+    if tracks.is_empty() {
+        return Err("No tracks provided.".to_string());
+    }
+    let tpl = if filename_template.trim().is_empty() {
+        "playlist"
+    } else {
+        filename_template.trim()
+    };
+
+    let mut groups: std::collections::BTreeMap<PathBuf, Vec<&Track>> =
+        std::collections::BTreeMap::new();
+    let total = tracks.len().max(1);
+    let ext = opts.format.ext();
+
+    for (idx, &tr) in tracks.iter().enumerate() {
+        let mut evaluated = format_track_template(tr, idx + 1, total, tpl, true);
+        let target_path = if evaluated.contains('/') || evaluated.contains('\\') {
+            let p = Path::new(evaluated.trim());
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else if let Some(parent) = tr.path.parent() {
+                parent.join(p)
+            } else {
+                continue;
+            }
+        } else {
+            evaluated = evaluated
+                .replace([':', '*', '?', '"', '<', '>', '|'], "_")
+                .trim()
+                .to_string();
+            if evaluated.is_empty() {
+                evaluated = "playlist".to_string();
+            }
+            if let Some(parent) = tr.path.parent() {
+                parent.join(evaluated)
+            } else {
+                continue;
+            }
+        };
+
+        let mut final_path = target_path;
+        let low = final_path.to_string_lossy().to_ascii_lowercase();
+        let has_pl_ext =
+            low.ends_with(".m3u8") || low.ends_with(".m3u") || low.ends_with(".pls");
+        if !has_pl_ext {
+            let mut os = final_path.into_os_string();
+            os.push(".");
+            os.push(ext);
+            final_path = PathBuf::from(os);
+        }
+        groups.entry(final_path).or_default().push(tr);
+    }
+
+    let sort_pat = sort_pattern.trim();
+    let mut written = Vec::new();
+    for (pl_path, mut group) in groups {
+        if let Some(parent) = pl_path.parent() {
+            if no_create_dirs && !parent.exists() {
+                continue;
+            }
+            if !no_create_dirs {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        if !sort_pat.is_empty() {
+            let grp_total = group.len().max(1);
+            let mut keyed: Vec<(String, &Track)> = group
+                .into_iter()
+                .enumerate()
+                .map(|(i, tr)| {
+                    (
+                        format_track_template(tr, i + 1, grp_total, sort_pat, false),
+                        tr,
+                    )
+                })
+                .collect();
+            keyed.sort_by(|(a, _), (b, _)| cmp_natural_ci(a, b));
+            group = keyed.into_iter().map(|(_, tr)| tr).collect();
+        }
+        let content = render_playlist_bytes(&group, &pl_path, opts);
+        std::fs::write(&pl_path, content)
+            .map_err(|e| format!("Failed to write '{}': {e}", pl_path.display()))?;
+        written.push((pl_path, group.len()));
+    }
+    Ok(written)
+}
+
+fn resolve_playlist_entry(base_dir: Option<&Path>, raw: &str) -> PathBuf {
+    let cleaned = raw.trim();
+    let p = Path::new(cleaned);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(dir) = base_dir {
+        dir.join(p)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// Parses `.m3u`, `.m3u8`, `.pls`, or `.cue` files into referenced audio track paths.
+pub fn parse_playlist_or_cue_paths(playlist_path: &Path) -> Result<Vec<PathBuf>, String> {
+    let content = std::fs::read_to_string(playlist_path)
+        .map_err(|e| format!("Failed to read playlist '{}': {e}", playlist_path.display()))?;
+    let base_dir = playlist_path.parent();
+    let ext = playlist_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if ext == "cue" {
+        return Ok(parse_cue_file_paths_str(&content, base_dir));
+    }
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    match ext.as_str() {
+        "pls" => {
+            for line in content.lines() {
+                let l = line.trim();
+                if let Some((k, v)) = l.split_once('=')
+                    && k.trim().to_ascii_lowercase().starts_with("file")
+                    && !v.trim().is_empty()
+                {
+                    let resolved = resolve_playlist_entry(base_dir, v);
+                    if seen.insert(resolved.clone()) {
+                        out.push(resolved);
+                    }
+                }
+            }
+        }
+        _ => {
+            // M3U / M3U8
+            for line in content.lines() {
+                let l = line.trim().trim_start_matches('\u{FEFF}');
+                if l.is_empty() || l.starts_with('#') {
+                    continue;
+                }
+                let resolved = resolve_playlist_entry(base_dir, l);
+                if seen.insert(resolved.clone()) {
+                    out.push(resolved);
+                }
+            }
+        }
+    }
+
+    Ok(out)
 }
 

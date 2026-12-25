@@ -1,3 +1,4 @@
+pub mod tag_config;
 mod ui_prefs;
 
 use std::path::Path;
@@ -8,159 +9,11 @@ use crate::core::actions::{ActionGroup, default_action_groups};
 use crate::core::i18n::Locale;
 use crate::core::numbering::NumberingOptions;
 
+pub use tag_config::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags};
 pub use ui_prefs::{
     ColumnConfig, ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode,
-    default_column_defs, default_tag_panel_fields,
+    ViewRefreshOpts, default_column_defs, default_tag_panel_fields,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub enum Id3v2Encoding {
-    #[default]
-    V24Utf8,
-    V23Utf16,
-    V23Iso8859_1,
-}
-
-impl Id3v2Encoding {
-    pub fn label(self) -> &'static str {
-        match self {
-            Id3v2Encoding::V24Utf8 => "ID3v2.4 UTF-8",
-            Id3v2Encoding::V23Utf16 => "ID3v2.3 UTF-16",
-            Id3v2Encoding::V23Iso8859_1 => "ID3v2.3 ISO-8859-1",
-        }
-    }
-
-    pub fn is_v23(self) -> bool {
-        matches!(self, Id3v2Encoding::V23Utf16 | Id3v2Encoding::V23Iso8859_1)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TagFamilyFlags {
-    pub id3v1: bool,
-    pub id3v2: bool,
-    pub ape: bool,
-}
-
-impl Default for TagFamilyFlags {
-    fn default() -> Self {
-        Self {
-            id3v1: true,
-            id3v2: true,
-            ape: true,
-        }
-    }
-}
-
-impl TagFamilyFlags {
-    pub const fn none() -> Self {
-        Self {
-            id3v1: false,
-            id3v2: false,
-            ape: false,
-        }
-    }
-}
-
-fn default_id3v2_lang() -> String {
-    "eng".to_string()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TagConfig {
-    pub read: TagFamilyFlags,
-    pub write: TagFamilyFlags,
-    pub remove: TagFamilyFlags,
-    pub id3v2_encoding: Id3v2Encoding,
-    #[serde(default = "default_id3v2_lang")]
-    pub default_id3v2_lang: String,
-}
-
-impl TagConfig {
-    pub fn effective_id3v2_lang(&self) -> [u8; 3] {
-        let bytes: Vec<u8> = self
-            .default_id3v2_lang
-            .trim()
-            .to_ascii_lowercase()
-            .bytes()
-            .filter(|b| b.is_ascii_alphabetic())
-            .take(3)
-            .collect();
-        if bytes.len() == 3 {
-            [bytes[0], bytes[1], bytes[2]]
-        } else {
-            *b"eng"
-        }
-    }
-}
-
-impl Default for TagConfig {
-    fn default() -> Self {
-        Self {
-            read: TagFamilyFlags {
-                id3v1: true,
-                id3v2: true,
-                ape: true,
-            },
-            write: TagFamilyFlags {
-                id3v1: false,
-                id3v2: true,
-                ape: false,
-            },
-            remove: TagFamilyFlags {
-                id3v1: false,
-                id3v2: false,
-                ape: false,
-            },
-            id3v2_encoding: Id3v2Encoding::V24Utf8,
-            default_id3v2_lang: default_id3v2_lang(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TagFamily {
-    Id3v2,
-    Vorbis,
-    Mp4,
-    Ape,
-    Asf,
-    Matroska,
-    Riff,
-}
-
-impl TagFamily {
-    pub const ALL: [TagFamily; 7] = [
-        TagFamily::Id3v2,
-        TagFamily::Vorbis,
-        TagFamily::Mp4,
-        TagFamily::Ape,
-        TagFamily::Asf,
-        TagFamily::Matroska,
-        TagFamily::Riff,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            TagFamily::Id3v2 => "ID3v2",
-            TagFamily::Vorbis => "Vorbis / FLAC",
-            TagFamily::Mp4 => "MP4 / M4A",
-            TagFamily::Ape => "APEv2",
-            TagFamily::Asf => "ASF / WMA",
-            TagFamily::Matroska => "Matroska / WebM",
-            TagFamily::Riff => "RIFF INFO",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldMappingRule {
-    pub tag_family: TagFamily,
-    pub source_field: String,
-    pub target_field: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalToolDef {
@@ -436,6 +289,17 @@ impl AppSettings {
             serde_json::from_str(json).map_err(|e| format!("Settings JSON error: {e}"))?;
         parsed.normalize();
         Ok(parsed)
+    }
+}
+
+impl<'a> From<&'a AppSettings> for ViewRefreshOpts<'a> {
+    fn from(s: &'a AppSettings) -> Self {
+        Self {
+            show_filter_bar: s.show_filter_bar,
+            show_only_dirty: s.show_only_dirty,
+            column_defs: &s.column_defs,
+            natural_sorting: s.natural_sorting,
+        }
     }
 }
 

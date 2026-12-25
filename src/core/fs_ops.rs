@@ -153,96 +153,106 @@ pub fn move_companion_files_between_dirs(dir_moves: &[(PathBuf, PathBuf)]) -> us
     moved
 }
 
-/// Rebuilds a FLAC file's metadata block header to standardize a single trailing PADDING block
-/// of `target_padding` bytes (default 4096). Returns `Ok(true)` if modified, `Ok(false)` if already optimal.
-pub fn optimize_flac_file(path: &Path, target_padding: usize) -> Result<bool, String> {
-    use std::io::Write;
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read FLAC ({}): {e}", path.display()))?;
-    if bytes.len() < 8 || &bytes[0..4] != b"fLaC" {
-        return Err(format!("Not a valid FLAC file: {}", path.display()));
+/// Computes a relative path from `base_dir` to `target` (falling back to full `target` if roots differ).
+pub fn relative_path_from(base_dir: &Path, target: &Path) -> String {
+    let from_comps: Vec<_> = base_dir.components().collect();
+    let target_comps: Vec<_> = target.components().collect();
+    let mut common = 0usize;
+    while common < from_comps.len()
+        && common < target_comps.len()
+        && from_comps[common] == target_comps[common]
+    {
+        common += 1;
     }
+    if common == 0 {
+        return target.display().to_string();
+    }
+    let mut rel = PathBuf::new();
+    for _ in common..from_comps.len() {
+        rel.push("..");
+    }
+    for comp in &target_comps[common..] {
+        rel.push(comp.as_os_str());
+    }
+    rel.display().to_string()
+}
 
-    let mut pos = 4usize;
-    let mut blocks: Vec<(u8, &[u8])> = Vec::new();
-    let mut padding_blocks = 0usize;
-    let mut last_was_exact_padding = false;
-    let mut finished = false;
+/// Simple case-insensitive glob match supporting `*` and `?` wildcards.
+pub fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
 
-    while pos + 4 <= bytes.len() {
-        let hdr = bytes[pos];
-        let is_last = (hdr & 0x80) != 0;
-        let btype = hdr & 0x7F;
-        let len = ((bytes[pos + 1] as usize) << 16)
-            | ((bytes[pos + 2] as usize) << 8)
-            | (bytes[pos + 3] as usize);
-        let data_start = pos + 4;
-        let data_end = data_start.saturating_add(len);
-        if data_end > bytes.len() {
-            return Err(format!("Corrupt FLAC metadata block in {}", path.display()));
-        }
-        if btype == 1 {
-            padding_blocks += 1;
-            if is_last && len == target_padding {
-                last_was_exact_padding = true;
-            }
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
         } else {
-            blocks.push((btype, &bytes[data_start..data_end]));
-        }
-        pos = data_end;
-        if is_last {
-            finished = true;
-            break;
+            return false;
         }
     }
-
-    if !finished || blocks.is_empty() {
-        return Err(format!("Incomplete FLAC metadata stream in {}", path.display()));
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
     }
+    pi == p.len()
+}
 
-    if (target_padding == 0 && padding_blocks == 0)
-        || (target_padding > 0 && padding_blocks == 1 && last_was_exact_padding)
-    {
-        return Ok(false);
+/// Resolves an image path (direct or `*`/`?` glob inside `track_dir`, sorted alphabetically) for cover import.
+pub fn resolve_cover_import_path(track_dir: &Path, pattern: &str) -> Option<PathBuf> {
+    let pat = pattern.trim();
+    if pat.is_empty() {
+        return None;
     }
-
-    let audio_frames = &bytes[pos..];
-    let mut out = Vec::with_capacity(bytes.len() + target_padding + 16);
-    out.extend_from_slice(b"fLaC");
-
-    let has_pad = target_padding > 0;
-    for (idx, (btype, payload)) in blocks.iter().enumerate() {
-        let is_last = !has_pad && idx + 1 == blocks.len();
-        let hdr = (if is_last { 0x80 } else { 0x00 }) | (*btype & 0x7F);
-        let len = payload.len();
-        out.push(hdr);
-        out.push(((len >> 16) & 0xFF) as u8);
-        out.push(((len >> 8) & 0xFF) as u8);
-        out.push((len & 0xFF) as u8);
-        out.extend_from_slice(payload);
+    let direct = if Path::new(pat).is_absolute() {
+        PathBuf::from(pat)
+    } else {
+        track_dir.join(pat)
+    };
+    if direct.is_file() {
+        return Some(direct);
     }
-
-    if has_pad {
-        let pad_len = target_padding.min(0xFF_FFFF);
-        out.push(0x80 | 1);
-        out.push(((pad_len >> 16) & 0xFF) as u8);
-        out.push(((pad_len >> 8) & 0xFF) as u8);
-        out.push((pad_len & 0xFF) as u8);
-        out.resize(out.len() + pad_len, 0);
+    if pat.contains(['*', '?']) {
+        let pat_path = Path::new(pat);
+        let search_dir = match pat_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(rel) if rel.is_absolute() => rel.to_path_buf(),
+            Some(rel) => track_dir.join(rel),
+            None => track_dir.to_path_buf(),
+        };
+        let file_glob = pat_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(pat);
+        if let Ok(entries) = std::fs::read_dir(&search_dir) {
+            let mut candidates: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|name| {
+                                let low = name.to_ascii_lowercase();
+                                let is_img = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
+                                    .iter()
+                                    .any(|ext| low.ends_with(&format!(".{ext}")));
+                                is_img && wildcard_matches_ci(file_glob, name)
+                            })
+                })
+                .collect();
+            candidates.sort();
+            return candidates.into_iter().next();
+        }
     }
-
-    out.extend_from_slice(audio_frames);
-
-    let tmp_path = path.with_extension("flac_krate_tmp");
-    {
-        let mut f = fs::File::create(&tmp_path)
-            .map_err(|e| format!("Failed to create temp FLAC: {e}"))?;
-        f.write_all(&out)
-            .map_err(|e| format!("Failed to write temp FLAC: {e}"))?;
-    }
-    fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("Failed to replace FLAC ({}): {e}", path.display())
-    })?;
-
-    Ok(true)
+    None
 }

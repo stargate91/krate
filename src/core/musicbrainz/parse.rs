@@ -1,29 +1,6 @@
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
 use serde::Deserialize;
 
-use crate::core::model::{CoverArt, CoverKind};
-use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
-use crate::core::online_types::{
-    CoverResolution, MbReleaseDetail, MbReleaseSummary, MbTrackEntry,
-};
-
-const USER_AGENT: &str = "Krate/0.1.0 (https://github.com/stargate91/krate)";
-static LAST_MB_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn enforce_mb_rate_limit() {
-    let min_gap = Duration::from_millis(1100);
-    if let Ok(mut guard) = LAST_MB_REQUEST.lock() {
-        if let Some(prev) = *guard {
-            let elapsed = prev.elapsed();
-            if elapsed < min_gap {
-                std::thread::sleep(min_gap - elapsed);
-            }
-        }
-        *guard = Some(Instant::now());
-    }
-}
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 #[derive(Debug, Deserialize)]
 struct SearchResponse {
@@ -143,41 +120,9 @@ fn format_artist_credit(credits: &[ApiArtistCredit]) -> String {
     out.trim().to_string()
 }
 
-pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary>, String> {
-    let artist_t = artist.trim().replace('"', "");
-    let album_t = album.trim().replace('"', "");
-    let mut parts = Vec::new();
-    if !artist_t.is_empty() {
-        parts.push(format!("artist:\"{artist_t}\""));
-    }
-    if !album_t.is_empty() {
-        if album_t.chars().all(|c| c.is_ascii_digit()) && album_t.len() >= 8 {
-            parts.push(format!("barcode:{album_t}"));
-        } else {
-            parts.push(format!("release:\"{album_t}\""));
-        }
-    }
-    if parts.is_empty() {
-        return Err("Enter an artist, album title, or barcode to search.".to_string());
-    }
-
-    let query = parts.join(" AND ");
-    let url = format!(
-        "https://musicbrainz.org/ws/2/release/?query={}&limit=20&fmt=json",
-        encode_query_component(&query)
-    );
-
-    let agent = build_agent();
-    enforce_mb_rate_limit();
-    let resp: SearchResponse = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("MusicBrainz search failed: {e}"))?
-        .into_body()
-        .read_json()
-        .map_err(|e| format!("MusicBrainz JSON parse error: {e}"))?;
+pub fn parse_mb_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    let resp: SearchResponse =
+        serde_json::from_str(json_str).map_err(|e| format!("MusicBrainz JSON parse error: {e}"))?;
 
     Ok(resp
         .releases
@@ -206,24 +151,6 @@ pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary
             }
         })
         .collect())
-}
-
-pub fn fetch_release_detail(mbid: &str) -> Result<MbReleaseDetail, String> {
-    let url = format!(
-        "https://musicbrainz.org/ws/2/release/{mbid}?inc=recordings+artist-credits+labels+release-groups+isrcs&fmt=json"
-    );
-    let agent = build_agent();
-    enforce_mb_rate_limit();
-    let body = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("MusicBrainz release lookup failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("MusicBrainz release read error: {e}"))?;
-    parse_mb_release_json(&body)
 }
 
 pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> {
@@ -328,111 +255,3 @@ pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> 
     })
 }
 
-#[derive(Debug, Deserialize)]
-struct CaaIndexResponse {
-    #[serde(default)]
-    images: Vec<CaaImageEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CaaImageEntry {
-    #[serde(default)]
-    image: String,
-    #[serde(default)]
-    types: Vec<String>,
-    #[serde(default)]
-    front: bool,
-    #[serde(default)]
-    back: bool,
-    #[serde(default)]
-    thumbnails: CaaThumbnails,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct CaaThumbnails {
-    #[serde(default, rename = "250")]
-    s250: Option<String>,
-    #[serde(default, rename = "500")]
-    s500: Option<String>,
-    #[serde(default, rename = "1200")]
-    s1200: Option<String>,
-}
-
-fn caa_types_to_kind(entry: &CaaImageEntry) -> CoverKind {
-    if entry.front || entry.types.iter().any(|t| t.eq_ignore_ascii_case("Front")) {
-        CoverKind::Front
-    } else if entry.back || entry.types.iter().any(|t| t.eq_ignore_ascii_case("Back")) {
-        CoverKind::Back
-    } else if entry.types.iter().any(|t| t.eq_ignore_ascii_case("Medium")) {
-        CoverKind::Media
-    } else if entry.types.iter().any(|t| t.eq_ignore_ascii_case("Booklet")) {
-        CoverKind::Leaflet
-    } else {
-        CoverKind::Other
-    }
-}
-
-pub fn fetch_cover_art_with_options(
-    mbid: &str,
-    res: CoverResolution,
-    fetch_all: bool,
-) -> Result<Vec<CoverArt>, String> {
-    let agent = build_agent();
-    let index_url = format!("https://coverartarchive.org/release/{mbid}");
-    if let Ok(resp) = agent.get(&index_url).header("User-Agent", USER_AGENT).call()
-        && let Ok(idx) = resp.into_body().read_json::<CaaIndexResponse>()
-        && !idx.images.is_empty()
-    {
-        let limit = if fetch_all { 6 } else { 1 };
-        let mut covers = Vec::new();
-        for img in idx.images.iter().take(limit) {
-            let chosen_url = match res {
-                CoverResolution::Thumb250 => img.thumbnails.s250.as_deref().unwrap_or(&img.image),
-                CoverResolution::Medium500 => img.thumbnails.s500.as_deref().unwrap_or(&img.image),
-                CoverResolution::Large1200 => img.thumbnails.s1200.as_deref().unwrap_or(&img.image),
-                CoverResolution::Original => &img.image,
-            };
-            if chosen_url.is_empty() {
-                continue;
-            }
-            if let Ok(art) = fetch_cover_from_url(
-                &agent,
-                chosen_url,
-                USER_AGENT,
-                caa_types_to_kind(img),
-                "Cover Art Archive download failed",
-                "Cover Art Archive read error",
-            ) {
-                covers.push(art);
-            }
-        }
-        if !covers.is_empty() {
-            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-            return Ok(covers);
-        }
-    }
-
-    let suffix = match res {
-        CoverResolution::Thumb250 => "front-250",
-        CoverResolution::Medium500 => "front-500",
-        CoverResolution::Large1200 => "front-1200",
-        CoverResolution::Original => "front",
-    };
-    let url = format!("https://coverartarchive.org/release/{mbid}/{suffix}");
-    let art = fetch_cover_from_url(
-        &agent,
-        &url,
-        USER_AGENT,
-        CoverKind::Front,
-        "Cover Art Archive download failed",
-        "Cover Art Archive read error",
-    )?;
-    Ok(vec![art])
-}
-
-pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
-    fetch_cover_art_with_options(mbid, CoverResolution::Medium500, false)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "No cover art found.".to_string())
-}

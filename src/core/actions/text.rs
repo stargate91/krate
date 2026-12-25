@@ -80,34 +80,25 @@ pub(super) fn resolve_codepage_encoding(codepage: &str) -> Result<&'static Encod
         return Ok(encoding_rs::UTF_8);
     }
     if cp_norm == "system-ansi" {
-        #[cfg(windows)]
-        {
-            unsafe extern "system" {
-                fn GetACP() -> u32;
-            }
-            let acp = unsafe { GetACP() };
-            let enc = match acp {
-                874 => encoding_rs::WINDOWS_874,
-                932 => encoding_rs::SHIFT_JIS,
-                936 => encoding_rs::GBK,
-                949 => encoding_rs::EUC_KR,
-                950 => encoding_rs::BIG5,
-                1250 => encoding_rs::WINDOWS_1250,
-                1251 => encoding_rs::WINDOWS_1251,
-                1252 => encoding_rs::WINDOWS_1252,
-                1253 => encoding_rs::WINDOWS_1253,
-                1254 => encoding_rs::WINDOWS_1254,
-                1255 => encoding_rs::WINDOWS_1255,
-                1256 => encoding_rs::WINDOWS_1256,
-                1257 => encoding_rs::WINDOWS_1257,
-                1258 => encoding_rs::WINDOWS_1258,
-                65001 => encoding_rs::UTF_8,
-                _ => encoding_rs::WINDOWS_1252,
-            };
-            return Ok(enc);
-        }
-        #[cfg(not(windows))]
-        return Ok(encoding_rs::WINDOWS_1252);
+        let enc = match crate::core::platform::system_ansi_code_page() {
+            Some(874) => encoding_rs::WINDOWS_874,
+            Some(932) => encoding_rs::SHIFT_JIS,
+            Some(936) => encoding_rs::GBK,
+            Some(949) => encoding_rs::EUC_KR,
+            Some(950) => encoding_rs::BIG5,
+            Some(1250) => encoding_rs::WINDOWS_1250,
+            Some(1251) => encoding_rs::WINDOWS_1251,
+            Some(1252) => encoding_rs::WINDOWS_1252,
+            Some(1253) => encoding_rs::WINDOWS_1253,
+            Some(1254) => encoding_rs::WINDOWS_1254,
+            Some(1255) => encoding_rs::WINDOWS_1255,
+            Some(1256) => encoding_rs::WINDOWS_1256,
+            Some(1257) => encoding_rs::WINDOWS_1257,
+            Some(1258) => encoding_rs::WINDOWS_1258,
+            Some(65001) => encoding_rs::UTF_8,
+            _ => encoding_rs::WINDOWS_1252,
+        };
+        return Ok(enc);
     }
     Encoding::for_label(cp_norm.as_bytes())
         .ok_or_else(|| format!("Unsupported codepage: {codepage}"))

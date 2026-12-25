@@ -556,7 +556,6 @@ fn phase7_library_db_cache_hit_invalidation_dedup_and_cleanup() {
 
 #[test]
 fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
-    use krate::core::fs_ops::optimize_flac_file;
     use krate::core::io::ape_ext::{
         is_ape_ext_path, read_ape_ext_tags, save_ape_ext_tags, strip_ape_ext_tags,
     };
@@ -564,7 +563,9 @@ fn ape_ext_flac_opt_id3v2_frames_and_asf_mkv_mappings_work() {
     use krate::core::io::matroska::{
         read_matroska_tags_with_mappings, save_matroska_tags_with_mappings,
     };
-    use krate::core::io::{ID3V1_GENRES, compute_tag_size_breakdown, id3v1_truncation_warnings};
+    use krate::core::io::{
+        ID3V1_GENRES, compute_tag_size_breakdown, id3v1_truncation_warnings, optimize_flac_file,
+    };
 
     let dir = tempfile::tempdir().expect("tempdir");
 

@@ -1,6 +1,7 @@
 use eframe::egui;
 
-use crate::core::cover_ops::{load_cover_from_image_file_typed, paste_cover_from_clipboard};
+use crate::core::cover_ops::load_cover_from_image_file_typed;
+use crate::core::platform::paste_cover_from_clipboard;
 use crate::core::model::CoverKind;
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
 

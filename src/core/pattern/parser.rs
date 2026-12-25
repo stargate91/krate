@@ -425,23 +425,6 @@ impl GenericPatternParser {
     }
 }
 
-/// Decodes external text file bytes into UTF-8 `String` (handles UTF-8/UTF-16LE/UTF-16BE BOMs and Windows-1252 fallback).
-pub fn decode_text_bytes_lossy(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return encoding_rs::UTF_16LE.decode_without_bom_handling(rest).0.into_owned();
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return encoding_rs::UTF_16BE.decode_without_bom_handling(rest).0.into_owned();
-    }
-    if let Ok(utf8) = std::str::from_utf8(bytes) {
-        return utf8.to_string();
-    }
-    encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextTagPreview {
     pub track_id: u64,

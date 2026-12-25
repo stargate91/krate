@@ -539,6 +539,14 @@ impl Track {
         }
         self.path = new_path;
     }
+
+    pub fn clear_tags_after_strip(&mut self, tag_summary: String) {
+        self.original_tags.clear_all();
+        self.current_tags.clear_all();
+        self.original_cover_count = 0;
+        self.cover_edit = CoverEdit::Unchanged { cover_count: 0 };
+        self.tag_summary = tag_summary;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

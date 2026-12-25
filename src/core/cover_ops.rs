@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use image::ImageFormat;
 use image::codecs::jpeg::JpegEncoder;
@@ -135,86 +135,6 @@ pub fn adjust_cover_image_fmt(
     })
 }
 
-/// Simple case-insensitive glob match supporting `*` and `?` wildcards.
-pub fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut pi = 0usize;
-    let mut ti = 0usize;
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0usize;
-
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            star_ti = ti;
-            pi += 1;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Resolves an image path (direct or `*`/`?` glob inside `track_dir`, sorted alphabetically) for cover import.
-pub fn resolve_cover_import_path(track_dir: &Path, pattern: &str) -> Option<PathBuf> {
-    let pat = pattern.trim();
-    if pat.is_empty() {
-        return None;
-    }
-    let direct = if Path::new(pat).is_absolute() {
-        PathBuf::from(pat)
-    } else {
-        track_dir.join(pat)
-    };
-    if direct.is_file() {
-        return Some(direct);
-    }
-    if pat.contains(['*', '?']) {
-        let pat_path = Path::new(pat);
-        let search_dir = match pat_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            Some(rel) if rel.is_absolute() => rel.to_path_buf(),
-            Some(rel) => track_dir.join(rel),
-            None => track_dir.to_path_buf(),
-        };
-        let file_glob = pat_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(pat);
-        if let Ok(entries) = std::fs::read_dir(&search_dir) {
-            let mut candidates: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|name| {
-                                let low = name.to_ascii_lowercase();
-                                let is_img = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
-                                    .iter()
-                                    .any(|ext| low.ends_with(&format!(".{ext}")));
-                                is_img && wildcard_matches_ci(file_glob, name)
-                            })
-                })
-                .collect();
-            candidates.sort();
-            return candidates.into_iter().next();
-        }
-    }
-    None
-}
-
 /// Resizes/re-encodes `art` and optionally shrinks JPEG quality and/or scale to stay within `max_size_kb`.
 pub fn adjust_cover_image_with_budget(
     art: &CoverArt,
@@ -285,42 +205,4 @@ pub fn adjust_cover_image(
         CoverTargetFormat::KeepOriginal
     };
     adjust_cover_image_fmt(art, max_dim, target, jpeg_quality)
-}
-
-pub fn copy_cover_to_clipboard(art: &CoverArt) -> Result<(), String> {
-    let img = image::load_from_memory(&art.data)
-        .map_err(|e| format!("Failed to decode cover image: {e}"))?
-        .to_rgba8();
-    let (w, h) = img.dimensions();
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {e}"))?;
-    cb.set_image(arboard::ImageData {
-        width: w as usize,
-        height: h as usize,
-        bytes: std::borrow::Cow::Owned(img.into_raw()),
-    })
-    .map_err(|e| format!("Failed to copy image to clipboard: {e}"))
-}
-
-pub fn paste_cover_from_clipboard(pic_type: CoverKind) -> Result<CoverArt, String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {e}"))?;
-    let img_data = cb
-        .get_image()
-        .map_err(|e| format!("No image found in clipboard: {e}"))?;
-    let w = img_data.width as u32;
-    let h = img_data.height as u32;
-    let rgba = image::RgbaImage::from_raw(w, h, img_data.bytes.into_owned())
-        .ok_or_else(|| "Invalid clipboard image buffer.".to_string())?;
-    let mut png_bytes = Vec::new();
-    let mut cursor = Cursor::new(&mut png_bytes);
-    image::DynamicImage::ImageRgba8(rgba)
-        .write_to(&mut cursor, ImageFormat::Png)
-        .map_err(|e| format!("Failed to encode clipboard image: {e}"))?;
-    Ok(CoverArt {
-        pic_type,
-        mime_type: "image/png".to_string(),
-        description: String::new(),
-        data: std::sync::Arc::new(png_bytes),
-        width: Some(w),
-        height: Some(h),
-    })
 }

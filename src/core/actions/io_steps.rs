@@ -4,7 +4,8 @@ use crate::core::export::{
     PlaylistOptions, export_metadata_with_options, generate_playlists_with_options,
 };
 use crate::core::model::Track;
-use crate::core::pattern::{decode_text_bytes_lossy, format_track_template};
+use crate::core::pattern::format_track_template;
+use crate::core::text_util::decode_text_bytes_lossy;
 
 use super::types::BatchAction;
 

@@ -88,3 +88,18 @@ pub fn get_volume_label(path: &Path) -> String {
     String::new()
 }
 
+/// Returns the active Windows ANSI codepage (ACP) if available.
+#[cfg(windows)]
+pub fn system_ansi_code_page() -> Option<u32> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetACP() -> u32;
+    }
+    Some(unsafe { GetACP() })
+}
+
+#[cfg(not(windows))]
+pub fn system_ansi_code_page() -> Option<u32> {
+    None
+}
+

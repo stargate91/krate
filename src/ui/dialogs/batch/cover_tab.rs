@@ -8,7 +8,8 @@ use crate::worker::WorkerCommand;
 
 use super::BatchTab;
 use super::CoverBatchOp;
-use super::action_editor::{PatternFieldCtx, render_cover_action_editor};
+use super::action_editor::PatternFieldCtx;
+use super::cover_editor::render_cover_action_editor;
 
 pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
     let mut op = app.dialogs.batch.cover_op();
@@ -89,7 +90,7 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
             .clicked()
         {
             let act = BatchAction::Cover(app.dialogs.batch.current_cover_action());
-            app.dialogs.batch.draft_group_actions.push(act);
+            app.dialogs.batch.draft.draft_group_actions.push(act);
             app.dialogs.batch.tab = BatchTab::Groups;
         }
         if ui.button(s.btn_close).clicked() {

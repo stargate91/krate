@@ -1,7 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::eval::{EvalState, TemplateContext};
 use crate::core::date::format_unix_date;
+use crate::core::fs_ops::relative_path_from;
 use crate::core::io::{
     compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes, read_cover_from_disk,
 };
@@ -25,29 +26,6 @@ fn current_unix_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
-}
-
-fn relative_path_from(base_dir: &Path, target: &Path) -> String {
-    let from_comps: Vec<_> = base_dir.components().collect();
-    let target_comps: Vec<_> = target.components().collect();
-    let mut common = 0usize;
-    while common < from_comps.len()
-        && common < target_comps.len()
-        && from_comps[common] == target_comps[common]
-    {
-        common += 1;
-    }
-    if common == 0 {
-        return target.display().to_string();
-    }
-    let mut rel = PathBuf::new();
-    for _ in common..from_comps.len() {
-        rel.push("..");
-    }
-    for comp in &target_comps[common..] {
-        rel.push(comp.as_os_str());
-    }
-    rel.display().to_string()
 }
 
 fn format_total_duration(secs: u64, force_hours: bool) -> String {

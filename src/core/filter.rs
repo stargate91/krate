@@ -4,7 +4,7 @@ use regex::{Regex, RegexBuilder};
 
 use crate::core::model::{FieldKey, Track};
 use crate::core::pattern::format_track_template;
-use crate::core::sort::{cmp_ignore_case, parse_leading_num};
+use crate::core::text_util::{cmp_ignore_case, parse_leading_num};
 
 /// Zero-allocation case-insensitive substring check.
 /// Expects `needle_lower` to already be lowercased.

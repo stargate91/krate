@@ -1,5 +1,7 @@
 mod action_editor;
+mod cover_editor;
 mod cover_tab;
+mod group_draft;
 mod groups_tab;
 mod registry;
 mod state;
@@ -305,7 +307,7 @@ fn render_single_action_preview_and_run(
                         .on_hover_text(s.tip_add_to_chain)
                         .clicked()
                 {
-                    app.dialogs.batch.draft_group_actions.push(action.clone());
+                    app.dialogs.batch.draft.draft_group_actions.push(action.clone());
                     app.dialogs.batch.tab = BatchTab::Groups;
                 }
                 if ui.button(s.btn_close).clicked() {

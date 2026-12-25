@@ -1,45 +1,12 @@
-use regex::RegexBuilder;
+use std::sync::OnceLock;
+
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
-use crate::core::model::{CoverArt, CoverKind};
-use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
+use super::BandcampDateFormat;
+use super::BandcampSearchOptions;
 use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 use crate::core::text_util::decode_html_entities;
-
-const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BandcampDateFormat {
-    #[default]
-    YearOnly,
-    FullDate,
-}
-
-impl BandcampDateFormat {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::YearOnly => "yyyy",
-            Self::FullDate => "yyyy-mm-dd",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BandcampSearchOptions {
-    pub date_format: BandcampDateFormat,
-    pub highest_quality_cover: bool,
-    pub include_tracks: bool,
-}
-
-impl Default for BandcampSearchOptions {
-    fn default() -> Self {
-        Self {
-            date_format: BandcampDateFormat::YearOnly,
-            highest_quality_cover: true,
-            include_tracks: true,
-        }
-    }
-}
 
 fn decode_html(s: &str) -> String {
     decode_html_entities(s)
@@ -99,45 +66,34 @@ pub fn format_bandcamp_date(raw: &str, fmt: BandcampDateFormat) -> String {
     String::new()
 }
 
-pub fn build_bandcamp_search_url(artist: &str, album: &str, opts: &BandcampSearchOptions) -> Result<String, String> {
-    let q = format!("{} {}", artist.trim(), album.trim()).trim().to_string();
-    if q.is_empty() {
-        return Err("Enter an artist, album, or track query for Bandcamp.".to_string());
-    }
-    let item_type = if opts.include_tracks { "" } else { "&item_type=a" };
-    Ok(format!(
-        "https://bandcamp.com/search?q={}{item_type}",
-        encode_query_component(&q)
-    ))
+fn compile_cached(slot: &'static OnceLock<Regex>, pattern: &str, case_insensitive: bool) -> &'static Regex {
+    slot.get_or_init(|| {
+        RegexBuilder::new(pattern)
+            .case_insensitive(case_insensitive)
+            .build()
+            .expect("valid static Bandcamp regex")
+    })
 }
 
 pub fn parse_bandcamp_search_html(
     html: &str,
     include_tracks: bool,
 ) -> Result<Vec<MbReleaseSummary>, String> {
-    let block_re = RegexBuilder::new(r#"(?s)<li class="searchresult\b[^"]*">(.*?)</li>"#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let item_type_re = RegexBuilder::new(r#"(?s)<div class="itemtype">\s*([^<]+?)\s*</div>"#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let heading_re =
-        RegexBuilder::new(r#"(?s)<div class="heading">\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#)
-            .build()
-            .map_err(|e| format!("Regex error: {e}"))?;
-    let subhead_re = RegexBuilder::new(r#"(?s)<div class="subhead">(.*?)</div>"#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let released_re = RegexBuilder::new(r#"(?s)<div class="released">\s*released\s+([^<]+?)\s*</div>"#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let length_re = RegexBuilder::new(r#"(\d+)\s+tracks?"#)
-        .case_insensitive(true)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let strip_tags = RegexBuilder::new(r"<[^>]+>")
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
+    static BLOCK_RE: OnceLock<Regex> = OnceLock::new();
+    static ITEM_TYPE_RE: OnceLock<Regex> = OnceLock::new();
+    static HEADING_RE: OnceLock<Regex> = OnceLock::new();
+    static SUBHEAD_RE: OnceLock<Regex> = OnceLock::new();
+    static RELEASED_RE: OnceLock<Regex> = OnceLock::new();
+    static LENGTH_RE: OnceLock<Regex> = OnceLock::new();
+    static STRIP_TAGS_RE: OnceLock<Regex> = OnceLock::new();
+
+    let block_re = compile_cached(&BLOCK_RE, r#"(?s)<li class="searchresult\b[^"]*">(.*?)</li>"#, false);
+    let item_type_re = compile_cached(&ITEM_TYPE_RE, r#"(?s)<div class="itemtype">\s*([^<]+?)\s*</div>"#, false);
+    let heading_re = compile_cached(&HEADING_RE, r#"(?s)<div class="heading">\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#, false);
+    let subhead_re = compile_cached(&SUBHEAD_RE, r#"(?s)<div class="subhead">(.*?)</div>"#, false);
+    let released_re = compile_cached(&RELEASED_RE, r#"(?s)<div class="released">\s*released\s+([^<]+?)\s*</div>"#, false);
+    let length_re = compile_cached(&LENGTH_RE, r#"(\d+)\s+tracks?"#, true);
+    let strip_tags = compile_cached(&STRIP_TAGS_RE, r"<[^>]+>", false);
 
     let mut out = Vec::new();
     for (idx, cap) in block_re.captures_iter(html).enumerate() {
@@ -204,16 +160,13 @@ pub fn parse_bandcamp_release_html(
     url: &str,
     opts: &BandcampSearchOptions,
 ) -> Result<(MbReleaseDetail, Option<String>), String> {
-    let tralbum_re = RegexBuilder::new(r#"data-tralbum="([^"]+)""#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let og_img_re = RegexBuilder::new(r#"<meta\s+property="og:image"\s+content="([^"]+)""#)
-        .case_insensitive(true)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
-    let tag_re = RegexBuilder::new(r#"class="tag"[^>]*>([^<]+)<"#)
-        .build()
-        .map_err(|e| format!("Regex error: {e}"))?;
+    static TRALBUM_RE: OnceLock<Regex> = OnceLock::new();
+    static OG_IMG_RE: OnceLock<Regex> = OnceLock::new();
+    static TAG_RE: OnceLock<Regex> = OnceLock::new();
+
+    let tralbum_re = compile_cached(&TRALBUM_RE, r#"data-tralbum="([^"]+)""#, false);
+    let og_img_re = compile_cached(&OG_IMG_RE, r#"<meta\s+property="og:image"\s+content="([^"]+)""#, true);
+    let tag_re = compile_cached(&TAG_RE, r#"class="tag"[^>]*>([^<]+)<"#, false);
 
     let raw_json = tralbum_re
         .captures(html)
@@ -357,62 +310,5 @@ pub fn parse_bandcamp_release_html(
         credits,
     };
     Ok((detail, cover_url))
-}
-
-pub fn search_bandcamp(
-    artist: &str,
-    album: &str,
-    opts: &BandcampSearchOptions,
-) -> Result<Vec<MbReleaseSummary>, String> {
-    let url = build_bandcamp_search_url(artist, album, opts)?;
-    let agent = build_agent();
-    let body = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .call()
-        .map_err(|e| format!("Bandcamp search failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("Bandcamp read error: {e}"))?;
-    parse_bandcamp_search_html(&body, opts.include_tracks)
-}
-
-pub fn fetch_bandcamp_release(
-    url: &str,
-    fetch_cover: bool,
-    opts: &BandcampSearchOptions,
-) -> (Result<MbReleaseDetail, String>, Option<Result<CoverArt, String>>) {
-    let agent = build_agent();
-    let body = match agent
-        .get(url.trim())
-        .header("User-Agent", USER_AGENT)
-        .call()
-        .map_err(|e| format!("Bandcamp page fetch failed: {e}"))
-        .and_then(|r| {
-            r.into_body()
-                .read_to_string()
-                .map_err(|e| format!("Bandcamp page read error: {e}"))
-        }) {
-        Ok(b) => b,
-        Err(e) => return (Err(e), None),
-    };
-    match parse_bandcamp_release_html(&body, url, opts) {
-        Ok((detail, cover_url_opt)) => {
-            let cover = if fetch_cover && let Some(cu) = cover_url_opt {
-                Some(fetch_cover_from_url(
-                    &agent,
-                    &cu,
-                    USER_AGENT,
-                    CoverKind::Front,
-                    "Bandcamp cover failed",
-                    "Bandcamp cover read error",
-                ))
-            } else {
-                None
-            };
-            (Ok(detail), cover)
-        }
-        Err(e) => (Err(e), None),
-    }
 }
 

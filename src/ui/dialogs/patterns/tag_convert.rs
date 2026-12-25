@@ -1,8 +1,7 @@
 use eframe::egui;
 
-use crate::core::pattern::{
-    decode_text_bytes_lossy, preview_filename_to_tag_any, preview_text_file_to_tag,
-};
+use crate::core::pattern::{preview_filename_to_tag_any, preview_text_file_to_tag};
+use crate::core::text_util::decode_text_bytes_lossy;
 use crate::ui::dialogs::format_string_field;
 use crate::ui::{ActiveDialog, KrateApp};
 

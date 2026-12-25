@@ -3,18 +3,17 @@ use std::path::PathBuf;
 
 use crate::core::acoustid::lookup_acoustid;
 use crate::core::bandcamp::{BandcampSearchOptions, fetch_bandcamp_release, search_bandcamp};
+use crate::core::cover_art_archive::fetch_cover_art_with_options;
 use crate::core::deezer::{fetch_deezer_release, search_deezer};
 use crate::core::discogs::{
-    DiscogsSearchMode, fetch_discogs_covers, fetch_discogs_release, search_discogs_with_mode,
+    DiscogsSearchMode, fetch_discogs_release_and_covers, search_discogs_with_mode,
 };
 use crate::core::gnudb::{fetch_gnudb_release, search_gnudb};
 use crate::core::itunes::{
     ItunesSearchOptions, fetch_itunes_release_with_options, search_itunes_with_options,
 };
 use crate::core::model::CoverArt;
-use crate::core::musicbrainz::{
-    fetch_cover_art_with_options, fetch_release_detail, search_releases,
-};
+use crate::core::musicbrainz::{fetch_release_detail, search_releases};
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
@@ -148,14 +147,13 @@ pub fn execute_online_release_fetch(
             (d, c)
         }
         OnlineProvider::Discogs => {
-            let d = fetch_discogs_release(&req.id, &req.discogs_token);
             let max_imgs = if req.discogs_multi_cover { 5 } else { 1 };
-            let c = if req.fetch_cover && d.is_ok() {
-                Some(fetch_discogs_covers(&req.id, &req.discogs_token, max_imgs))
-            } else {
-                None
-            };
-            (d, c)
+            fetch_discogs_release_and_covers(
+                &req.id,
+                &req.discogs_token,
+                req.fetch_cover,
+                max_imgs,
+            )
         }
         OnlineProvider::AppleMusic => {
             let (d, c_opt) = fetch_itunes_release_with_options(

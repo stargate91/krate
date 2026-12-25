@@ -3,11 +3,10 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::core::model::{CoverArt, CoverKind};
-use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
-use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
-use crate::core::websources::{
-    builtin_web_sources, json_extract_string, parse_websource_search_json,
+use crate::core::online_http::{
+    build_agent, encode_query_component, fetch_cover_from_url, json_extract_string,
 };
+use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
 
 pub const ITUNES_COUNTRIES: &[(&str, &str)] = &[
     ("us", "United States (US)"),
@@ -210,6 +209,43 @@ pub fn parse_itunes_release_json(
     Ok((detail, cover_url))
 }
 
+pub fn parse_itunes_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    let root: Value = serde_json::from_str(body)
+        .map_err(|e| format!("iTunes/Apple Music JSON parse error: {e}"))?;
+    let arr = root
+        .get("results")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "iTunes/Apple Music results array not found.".to_string())?;
+
+    let mut out = Vec::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let id = json_extract_string(item, "collectionId");
+        let title = json_extract_string(item, "collectionName");
+        if id.is_empty() && title.is_empty() {
+            continue;
+        }
+        let date: String = json_extract_string(item, "releaseDate")
+            .chars()
+            .take(10)
+            .collect();
+        let track_count = json_extract_string(item, "trackCount")
+            .parse::<usize>()
+            .unwrap_or(0);
+        out.push(MbReleaseSummary {
+            id,
+            title,
+            artist: json_extract_string(item, "artistName"),
+            date,
+            country: json_extract_string(item, "country"),
+            track_count,
+            score: (100usize.saturating_sub(idx * 2)) as u32,
+            label: json_extract_string(item, "copyright"),
+            catalog_no: String::new(),
+        });
+    }
+    Ok(out)
+}
+
 pub fn search_itunes_with_options(
     artist: &str,
     album: &str,
@@ -225,8 +261,7 @@ pub fn search_itunes_with_options(
         .into_body()
         .read_to_string()
         .map_err(|e| format!("iTunes/Apple Music read error: {e}"))?;
-    let def = &builtin_web_sources()[0];
-    parse_websource_search_json(def, &body)
+    parse_itunes_search_json(&body)
 }
 
 pub fn fetch_itunes_release_with_options(

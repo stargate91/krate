@@ -6,11 +6,11 @@ use crate::ui::KrateApp;
 
 impl KrateApp {
     pub fn save_action_group_draft(&mut self) {
-        let Some(grp) = self.dialogs.batch.take_draft_group() else {
+        let Some(grp) = self.dialogs.batch.draft.take_draft_group() else {
             return;
         };
         sync_action_group_mta(&default_actions_dir(), &grp);
-        if let Some(edit_idx) = self.dialogs.batch.editing_group_idx.take()
+        if let Some(edit_idx) = self.dialogs.batch.draft.editing_group_idx.take()
             && edit_idx < self.settings.action_groups.len()
         {
             let old_name = self.settings.action_groups[edit_idx].name.clone();
@@ -41,10 +41,10 @@ impl KrateApp {
         }
         let removed = self.settings.action_groups.remove(idx);
         delete_action_group_mta(&default_actions_dir(), &removed.name);
-        if self.dialogs.batch.editing_group_idx == Some(idx) {
-            self.dialogs.batch.editing_group_idx = None;
-            self.dialogs.batch.editing_step_idx = None;
-            self.dialogs.batch.editing_step_draft = None;
+        if self.dialogs.batch.draft.editing_group_idx == Some(idx) {
+            self.dialogs.batch.draft.editing_group_idx = None;
+            self.dialogs.batch.draft.editing_step_idx = None;
+            self.dialogs.batch.draft.editing_step_draft = None;
         }
         if self.dialogs.batch.selected_group_idx >= self.settings.action_groups.len() {
             self.dialogs.batch.selected_group_idx =

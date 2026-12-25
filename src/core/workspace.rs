@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::core::filter::CompiledFilter;
 use crate::core::model::{FieldKey, HistoryEntry, HistoryPayload, Track, TrackSnapshot, UndoHistory};
-use crate::core::settings::{AppSettings, ColumnDef};
+use crate::core::settings::{ColumnDef, ViewRefreshOpts};
 use crate::core::sort::{SortColumnSpec, compare_tracks_multi_with_options};
 
 /// Pure UI-independent state for the loaded track list, filter/sort view, selection, and undo history.
@@ -168,18 +169,19 @@ impl WorkspaceState {
         self.tracks.iter().filter(|t| t.is_dirty()).count()
     }
 
-    pub fn refresh_visible_view(&mut self, settings: &AppSettings, scanning: bool) {
+    pub fn refresh_visible_view<'a>(&mut self, opts: impl Into<ViewRefreshOpts<'a>>, scanning: bool) {
+        let opts = opts.into();
         let focused_id = self
             .selection_anchor_vis_idx
             .and_then(|vis| self.visible_indices.get(vis))
             .map(|&t_idx| self.tracks[t_idx].id)
             .or_else(|| self.selected_ids.iter().next().copied());
-        let compiled = if settings.show_filter_bar {
+        let compiled = if opts.show_filter_bar {
             CompiledFilter::parse(&self.filter_query)
         } else {
             CompiledFilter::parse("")
         };
-        let only_dirty = settings.show_only_dirty;
+        let only_dirty = opts.show_only_dirty;
         let mut indices: Vec<usize> = self
             .tracks
             .iter()
@@ -190,9 +192,9 @@ impl WorkspaceState {
 
         if !scanning && !self.manual_order_mode {
             let stack = &self.sort_stack;
-            let defs = &settings.column_defs;
+            let defs = opts.column_defs;
             let tracks = &self.tracks;
-            let natural = settings.natural_sorting;
+            let natural = opts.natural_sorting;
             indices.sort_by(|&a, &b| {
                 compare_tracks_multi_with_options(&tracks[a], &tracks[b], stack, defs, natural)
             });
@@ -262,6 +264,80 @@ impl WorkspaceState {
     pub fn unselect_all(&mut self) {
         self.selected_ids.clear();
         self.selection_anchor_vis_idx = None;
+    }
+
+    /// Applies mouse click selection (`ctrl` toggle / `shift` range) on `visible_indices[vis_idx]`.
+    pub fn select_row_with_modifiers(
+        &mut self,
+        vis_idx: usize,
+        track_id: u64,
+        ctrl: bool,
+        shift: bool,
+    ) {
+        if shift {
+            let anchor = self.selection_anchor_vis_idx.unwrap_or(vis_idx);
+            let start = anchor.min(vis_idx);
+            let end = anchor.max(vis_idx);
+            if !ctrl {
+                self.selected_ids.clear();
+            }
+            for i in start..=end {
+                if let Some(&t_idx) = self.visible_indices.get(i) {
+                    self.selected_ids.insert(self.tracks[t_idx].id);
+                }
+            }
+        } else if ctrl {
+            if !self.selected_ids.remove(&track_id) {
+                self.selected_ids.insert(track_id);
+            }
+            self.selection_anchor_vis_idx = Some(vis_idx);
+        } else {
+            self.selected_ids.clear();
+            self.selected_ids.insert(track_id);
+            self.selection_anchor_vis_idx = Some(vis_idx);
+        }
+    }
+
+    /// Steps selection up/down in `visible_indices` by `delta` rows, extending when `extend` is true.
+    pub fn step_selection_by(&mut self, delta: isize, extend: bool) -> Option<usize> {
+        let row_count = self.visible_indices.len();
+        if row_count == 0 {
+            return None;
+        }
+        let cur = self.selection_anchor_vis_idx.unwrap_or(0) as isize;
+        let next = (cur + delta).clamp(0, (row_count - 1) as isize) as usize;
+        let id = self.tracks[self.visible_indices[next]].id;
+        if !extend {
+            self.selected_ids.clear();
+        }
+        self.selected_ids.insert(id);
+        self.selection_anchor_vis_idx = Some(next);
+        self.scroll_to_vis_idx = Some(next);
+        Some(next)
+    }
+
+    /// Updates track paths under `old_dir` to `new_dir` and records a rename history entry.
+    pub fn apply_directory_rename(&mut self, old_dir: &Path, new_dir: &Path) -> bool {
+        let mut moves = Vec::new();
+        for tr in &mut self.tracks {
+            if let Ok(rel) = tr.path.strip_prefix(old_dir) {
+                let old_p = tr.path.clone();
+                let new_p = new_dir.join(rel);
+                tr.update_path(new_p.clone());
+                moves.push((tr.id, old_p, new_p));
+            }
+        }
+        if moves.is_empty() {
+            return false;
+        }
+        self.history.push(HistoryEntry {
+            label: "Format _DIRECTORY".to_string(),
+            payload: HistoryPayload::Rename { moves },
+            coalesce_tag: None,
+        });
+        self.view_dirty = true;
+        self.sort_needed = true;
+        true
     }
 
     pub fn remove_selected_from_list(&mut self) -> usize {
@@ -406,6 +482,70 @@ impl WorkspaceState {
         self.tracks = slots.into_iter().flatten().collect();
         self.rebuild_track_index();
         self.scroll_to_vis_idx = Some(self.visible_indices.len().saturating_sub(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::model::{AudioProperties, CoverEdit, TagData};
+
+    fn mk_track(id: u64, path: &str) -> Track {
+        let p = std::path::PathBuf::from(path);
+        let file_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        Track {
+            id,
+            path: p,
+            file_name,
+            original_tags: TagData::default(),
+            current_tags: TagData::default(),
+            original_has_cover: false,
+            original_cover_count: 0,
+            cover_edit: CoverEdit::Unchanged { cover_count: 0 },
+            tag_summary: String::new(),
+            tag_read: String::new(),
+            properties: AudioProperties::default(),
+            file_size_bytes: 0,
+            file_mod_date: String::new(),
+            file_create_date: String::new(),
+            subsong_index: None,
+            subsong_count: None,
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn selection_modifiers_step_and_dir_rename_work() {
+        let mut ws = WorkspaceState {
+            tracks: vec![
+                mk_track(10, "/music/old/01.flac"),
+                mk_track(20, "/music/old/02.flac"),
+                mk_track(30, "/music/old/03.flac"),
+            ],
+            ..Default::default()
+        };
+        ws.rebuild_track_index();
+        ws.visible_indices = vec![0, 1, 2];
+
+        ws.select_row_with_modifiers(0, 10, false, false);
+        assert_eq!(ws.selected_ids, HashSet::from([10]));
+
+        ws.select_row_with_modifiers(2, 30, false, true);
+        assert_eq!(ws.selected_ids, HashSet::from([10, 20, 30]));
+
+        ws.select_row_with_modifiers(1, 20, true, false);
+        assert_eq!(ws.selected_ids, HashSet::from([10, 30]));
+
+        assert_eq!(ws.step_selection_by(1, false), Some(2));
+        assert_eq!(ws.selected_ids, HashSet::from([30]));
+
+        assert!(ws.apply_directory_rename(Path::new("/music/old"), Path::new("/music/new")));
+        assert_eq!(ws.tracks[0].path, std::path::PathBuf::from("/music/new/01.flac"));
+        assert!(ws.history.can_undo());
     }
 }
 
