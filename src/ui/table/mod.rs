@@ -11,7 +11,9 @@ use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use cells::render_dynamic_cell;
-use context_menu::{RowContextAction, handle_row_context_action, render_row_context_menu};
+use context_menu::{
+    RowContextAction, RowContextMenuData, handle_row_context_action, render_row_context_menu,
+};
 use filter_bar::render_filter_bar;
 
 pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
@@ -135,6 +137,23 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let mut resized_widths: Vec<(usize, f32)> = Vec::new();
         let column_defs = &app.settings.column_defs;
         let external_tools = &app.settings.external_tools;
+        let action_groups = &app.settings.action_groups;
+        let web_sources = &app.definitions.web_sources;
+        let last_online_provider = &app.dialogs.online.last_provider;
+        let any_dirty_in_selection = app
+            .ws
+            .selected_ids
+            .iter()
+            .any(|id| app.ws.track_by_id(*id).is_some_and(|t| t.is_dirty()));
+        let row_ctx_data = RowContextMenuData {
+            column_defs,
+            external_tools,
+            action_groups,
+            web_sources,
+            last_online_provider,
+            any_dirty_in_selection,
+            is_selected: false,
+        };
         let was_pressed_on_down = app.row_pressed_on_down;
         let col_count = visible_cols.len();
         let scroll_to_row = app.ws.scroll_to_vis_idx.take();
@@ -296,14 +315,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         }
                     }
                     resp.context_menu(|ui| {
-                        render_row_context_menu(
-                            ui,
-                            s,
-                            track,
-                            column_defs,
-                            external_tools,
-                            &mut context_action,
-                        );
+                        let data = RowContextMenuData {
+                            is_selected,
+                            ..row_ctx_data
+                        };
+                        render_row_context_menu(ui, s, track, &data, &mut context_action);
                     });
                 })
             });

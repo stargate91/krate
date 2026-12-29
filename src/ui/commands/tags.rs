@@ -138,6 +138,56 @@ impl KrateApp {
         !self.tag_clipboard.is_empty()
     }
 
+    pub fn copy_tags_as_text_selected(&mut self) {
+        let selected = self.ws.selected_tracks_in_display_order();
+        if selected.is_empty() {
+            return;
+        }
+        let visible_cols: Vec<_> = self
+            .settings
+            .column_defs
+            .iter()
+            .filter(|c| c.visible && c.builtin_id != Some(crate::core::settings::ColumnId::Dirty))
+            .collect();
+        let total = selected.len();
+        let mut lines = Vec::with_capacity(total);
+        for (idx, tr) in selected.iter().enumerate() {
+            if visible_cols.is_empty() {
+                lines.push(format!(
+                    "{}\t{}\t{}\t{}",
+                    tr.current_tags.artist,
+                    tr.current_tags.album,
+                    tr.current_tags.formatted_track(),
+                    tr.current_tags.title
+                ));
+            } else {
+                let cols: Vec<String> = visible_cols
+                    .iter()
+                    .map(|col| {
+                        crate::core::pattern::format_track_template(
+                            tr,
+                            idx + 1,
+                            total,
+                            &col.value_pattern,
+                            false,
+                        )
+                    })
+                    .collect();
+                lines.push(cols.join("\t"));
+            }
+        }
+        let text = lines.join("\n");
+        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
+            Ok(()) => {
+                self.status_message = format!("Copied tags as text from {total} track(s).");
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed writing tag text to clipboard");
+                self.status_message = format!("Failed copying text to clipboard: {e}");
+            }
+        }
+    }
+
     pub fn revert_selected(&mut self) {
         let s = self.strings();
         let dirty_ids: Vec<u64> = self
