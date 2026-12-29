@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use include_dir::{Dir, include_dir};
 use rusqlite::{Connection, params};
-use rusqlite_migration::Migrations;
+use rusqlite_migration::{M, Migrations};
 
 use crate::core::model::{CoverArt, decode_cover_thumbnail};
 
@@ -26,8 +26,33 @@ pub use session::{TagDraftRecord, WorkspaceSessionRecord};
 
 static MIGRATIONS_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
-    Migrations::from_directory(&MIGRATIONS_DIR)
-        .expect("embedded SQLite migrations directory must be valid")
+    let mut entries: Vec<(usize, &str, &'static str)> = MIGRATIONS_DIR
+        .files()
+        .filter_map(|file| {
+            let name = file.path().file_name()?.to_str()?;
+            if !name.to_ascii_lowercase().ends_with(".sql") {
+                return None;
+            }
+            let prefix = name.split(['_', '-']).next()?;
+            let ver: usize = prefix.parse().unwrap_or_else(|e| {
+                panic!("Invalid SQL migration filename '{name}': expected numeric prefix ({e})")
+            });
+            let sql = file
+                .contents_utf8()
+                .unwrap_or_else(|| panic!("Migration '{name}' must be valid UTF-8"));
+            Some((ver, name, sql))
+        })
+        .collect();
+    entries.sort_by_key(|(ver, _, _)| *ver);
+    for (idx, (ver, name, _)) in entries.iter().enumerate() {
+        let expected = idx + 1;
+        assert_eq!(
+            *ver, expected,
+            "SQL migration '{name}' has version {ver}, expected sequential {expected}"
+        );
+    }
+    let steps: Vec<M<'static>> = entries.into_iter().map(|(_, _, sql)| M::up(sql)).collect();
+    Migrations::new(steps)
 });
 
 pub(crate) const COVER_THUMB_DIM: u32 = 360;
