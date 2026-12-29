@@ -15,17 +15,27 @@ pub use parse::{
 };
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
-const DISCOGS_CONSUMER_KEY: &str = "OiFMqFuiPytrSxXdJgYb";
-const DISCOGS_CONSUMER_SECRET: &str = "IcRXQsTNieVSnnWuKiAaFSdCkMJvSMkw";
+const DISCOGS_CONSUMER_KEY: &str = match option_env!("DISCOGS_CONSUMER_KEY") {
+    Some(v) => v,
+    None => "",
+};
+const DISCOGS_CONSUMER_SECRET: &str = match option_env!("DISCOGS_CONSUMER_SECRET") {
+    Some(v) => v,
+    None => "",
+};
 static DISCOGS_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1100));
 
-fn discogs_auth_header(token: &str) -> String {
+fn discogs_auth_header(token: &str) -> Option<String> {
     let trimmed = token.trim();
-    if trimmed.is_empty() {
-        format!("Discogs key={DISCOGS_CONSUMER_KEY}, secret={DISCOGS_CONSUMER_SECRET}")
-    } else {
-        format!("Discogs token={trimmed}")
+    if !trimmed.is_empty() {
+        return Some(format!("Discogs token={trimmed}"));
     }
+    let key = DISCOGS_CONSUMER_KEY.trim();
+    let secret = DISCOGS_CONSUMER_SECRET.trim();
+    if !key.is_empty() && !secret.is_empty() {
+        return Some(format!("Discogs key={key}, secret={secret}"));
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -149,12 +159,14 @@ pub fn build_discogs_search_url(
 fn discogs_get_text(url: &str, token: &str, err_msg: &str) -> Result<String, String> {
     let agent = build_agent();
     DISCOGS_RATE_LIMITER.wait();
-    agent
+    let mut req = agent
         .get(url)
         .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json")
-        .header("Authorization", &discogs_auth_header(token))
-        .call()
+        .header("Accept", "application/json");
+    if let Some(auth) = discogs_auth_header(token) {
+        req = req.header("Authorization", &auth);
+    }
+    req.call()
         .map_err(|e| format!("{err_msg}: {e}"))?
         .into_body()
         .read_to_string()
@@ -171,10 +183,11 @@ fn download_discogs_images(
     let mut covers = Vec::new();
     let mut last_err: Option<String> = None;
     for (kind, img_url) in urls.into_iter().take(max_images.max(1)) {
-        match agent
-            .get(&img_url)
-            .header("User-Agent", USER_AGENT)
-            .header("Authorization", &auth)
+        let mut img_req = agent.get(&img_url).header("User-Agent", USER_AGENT);
+        if let Some(auth_hdr) = &auth {
+            img_req = img_req.header("Authorization", auth_hdr);
+        }
+        match img_req
             .call()
             .map_err(|e| format!("Discogs cover download failed: {e}"))
             .and_then(|resp| {
@@ -241,6 +254,13 @@ pub fn search_discogs_with_mode(
         }]);
     }
 
+    if discogs_auth_header(token).is_none() {
+        return Err(
+            "Discogs search requires app credentials (.env.local at build time) or a Personal Access Token in Options -> Tag Sources."
+                .to_string(),
+        );
+    }
+
     let url = build_discogs_search_url(artist_t, sec_t, mode)?;
     let body = discogs_get_text(&url, token, "Discogs search failed")?;
     parse_discogs_search_json(&body)
@@ -294,18 +314,28 @@ pub fn fetch_discogs_cover(release_id: &str, token: &str) -> Result<CoverArt, St
 
 #[cfg(test)]
 mod tests {
-    use super::discogs_auth_header;
+    use super::{DISCOGS_CONSUMER_KEY, DISCOGS_CONSUMER_SECRET, discogs_auth_header};
 
     #[test]
     fn discogs_auth_header_uses_app_credentials_when_token_empty() {
         let hdr = discogs_auth_header("   ");
-        assert!(hdr.starts_with("Discogs key="));
-        assert!(hdr.contains(", secret="));
+        if DISCOGS_CONSUMER_KEY.is_empty() || DISCOGS_CONSUMER_SECRET.is_empty() {
+            assert_eq!(hdr, None);
+        } else {
+            let expected = format!(
+                "Discogs key={}, secret={}",
+                DISCOGS_CONSUMER_KEY, DISCOGS_CONSUMER_SECRET
+            );
+            assert_eq!(hdr.as_deref(), Some(expected.as_str()));
+        }
     }
 
     #[test]
     fn discogs_auth_header_prefers_user_token_when_set() {
-        assert_eq!(discogs_auth_header(" my_tok "), "Discogs token=my_tok");
+        assert_eq!(
+            discogs_auth_header(" my_tok ").as_deref(),
+            Some("Discogs token=my_tok")
+        );
     }
 }
 
