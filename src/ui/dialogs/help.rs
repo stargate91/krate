@@ -1,7 +1,6 @@
 use eframe::egui;
 
-use crate::ui::dialogs::dialog_footer;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::dialogs::{dialog_footer, dialog_scroll_box, dialog_shell};
 use crate::ui::{ActiveDialog, KrateApp};
 
 const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
@@ -60,11 +59,22 @@ pub fn show_help_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut close_clicked = false;
 
-    egui::Window::new("Krate Help & Shortcuts")
-        .open(&mut open)
-        .default_width(560.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_shell(
+        ctx,
+        &mut close_clicked,
+        "krate_help_dialog_v2",
+        "Krate Help & Shortcuts",
+        &mut open,
+        [580.0, 440.0],
+        [460.0, 320.0],
+        |close_clicked, ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    *close_clicked = true;
+                }
+            });
+        },
+        |_, ui| {
             ui.horizontal(|ui| {
                 ui.strong(format!("Krate v{}", env!("CARGO_PKG_VERSION")));
                 ui.label(
@@ -72,9 +82,9 @@ pub fn show_help_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         .color(ui.visuals().weak_text_color()),
                 );
             });
-            ui.separator();
+            ui.add_space(4.0);
 
-            krate_scroll_vertical(ui, "help_shortcuts_scroll", Some(360.0), |ui| {
+            dialog_scroll_box(ui, "help_shortcuts_scroll", |ui| {
                 for &(group_name, rows) in SHORTCUT_GROUPS {
                     ui.add_space(4.0);
                     ui.strong(group_name);
@@ -92,14 +102,8 @@ pub fn show_help_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     ui.add_space(4.0);
                 }
             });
-
-            ui.separator();
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_close).clicked() {
-                    close_clicked = true;
-                }
-            });
-        });
+        },
+    );
 
     if close_clicked || !open {
         app.dialogs.active = ActiveDialog::None;

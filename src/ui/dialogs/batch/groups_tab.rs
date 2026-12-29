@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, default_action_groups, preview_action_group};
 use crate::core::i18n::Strings;
-use crate::ui::dialogs::{dialog_footer, dialog_window};
+use crate::ui::dialogs::{dialog_footer, dialog_scroll_box, dialog_shell};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -24,124 +24,20 @@ pub(super) fn show_action_groups_window(
 
     let mut close_clicked = false;
     let mut edit_idx: Option<usize> = None;
+    let checked_count = app.settings.action_groups.iter().filter(|g| g.enabled).count();
 
-    egui::Window::new("Action groups")
-        .id(egui::Id::unique("action_groups_win_v2"))
-        .open(open)
-        .default_size([440.0, 340.0])
-        .min_size([360.0, 260.0])
-        .resizable(true)
-        .show(ctx, |ui| {
-            let checked_count = app.settings.action_groups.iter().filter(|g| g.enabled).count();
-            let status_txt = if checked_count == 0 {
-                "No action group enabled".to_string()
-            } else {
-                format!("{checked_count} action group(s) enabled")
-            };
-            ui.label(
-                egui::RichText::new(status_txt)
-                    .strong()
-                    .color(if checked_count == 0 {
-                        ui.visuals().weak_text_color()
-                    } else {
-                        ui.visuals().strong_text_color()
-                    }),
-            );
-            ui.add_space(4.0);
-
-            let frame_outer_w = (ui.available_width() - 36.0).max(240.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(frame_outer_w, 240.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                                ui.set_min_size(egui::vec2(ui.available_width(), 220.0));
-                                krate_scroll_vertical_fill(ui, "action_groups_list", 220.0, |ui| {
-                                    for (idx, grp) in app.settings.action_groups.iter_mut().enumerate() {
-                                        let selected = app.dialogs.batch.selected_group_idx == idx;
-                                        ui.horizontal(|ui| {
-                                            if ui.checkbox(&mut grp.enabled, "").changed() {
-                                                app.ui_rev = app.ui_rev.wrapping_add(1);
-                                            }
-                                            let resp = ui.selectable_label(selected, &grp.name);
-                                            if resp.clicked() {
-                                                app.dialogs.batch.selected_group_idx = idx;
-                                            }
-                                            if resp.double_clicked() {
-                                                app.dialogs.batch.selected_group_idx = idx;
-                                                edit_idx = Some(idx);
-                                            }
-                                        });
-                                    }
-                                });
-                            });
-                        });
-                    },
-                );
-
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    if small_icon_button(ui, IconKind::Plus, true)
-                        .on_hover_text("New action group")
-                        .clicked()
-                    {
-                        app.dialogs.batch.error = None;
-                        app.dialogs.batch.draft.start_new_group_draft();
-                    }
-                    if small_icon_button(ui, IconKind::Edit, groups_len > 0)
-                        .on_hover_text("Edit action group")
-                        .clicked()
-                    {
-                        edit_idx = Some(app.dialogs.batch.selected_group_idx);
-                    }
-                    if small_icon_button(ui, IconKind::Duplicate, groups_len > 0)
-                        .on_hover_text("Duplicate action group")
-                        .clicked()
-                    {
-                        app.duplicate_action_group(app.dialogs.batch.selected_group_idx);
-                    }
-                    if small_icon_button(ui, IconKind::Clear, groups_len > 0)
-                        .on_hover_text("Delete action group")
-                        .clicked()
-                    {
-                        app.delete_action_group(app.dialogs.batch.selected_group_idx);
-                    }
-                    ui.add_space(10.0);
-                    let sel = app.dialogs.batch.selected_group_idx;
-                    if small_icon_button(ui, IconKind::ArrowUp, groups_len > 1 && sel > 0)
-                        .on_hover_text("Move up")
-                        .clicked()
-                    {
-                        app.settings.action_groups.swap(sel, sel - 1);
-                        app.dialogs.batch.selected_group_idx = sel - 1;
-                        app.ui_rev = app.ui_rev.wrapping_add(1);
-                    }
-                    if small_icon_button(
-                        ui,
-                        IconKind::ArrowDown,
-                        groups_len > 1 && sel + 1 < groups_len,
-                    )
-                    .on_hover_text("Move down")
-                    .clicked()
-                    {
-                        app.settings.action_groups.swap(sel, sel + 1);
-                        app.dialogs.batch.selected_group_idx = sel + 1;
-                        app.ui_rev = app.ui_rev.wrapping_add(1);
-                    }
-                });
-            });
-
-            if app.dialogs.batch.draft.group_preview_open {
-                render_group_preview_panel(app, s, ui);
-            }
-
+    dialog_shell(
+        ctx,
+        &mut (&mut *app, should_apply_groups, &mut close_clicked, &mut edit_idx),
+        "action_groups_win_v3",
+        "Action groups",
+        open,
+        [460.0, 380.0],
+        [380.0, 280.0],
+        |(app, should_apply_groups, close_clicked, _), ui| {
             if let Some(err) = &app.dialogs.batch.error {
                 ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
             }
-
-            ui.separator();
             ui.horizontal(|ui| {
                 ui.menu_button("Utils", |ui| {
                     if ui.button("Check all").clicked() {
@@ -197,7 +93,7 @@ pub(super) fn show_action_groups_window(
 
                 dialog_footer(ui, |ui| {
                     if ui.button(s.btn_close).clicked() {
-                        close_clicked = true;
+                        **close_clicked = true;
                     }
                     if ui
                         .add_enabled(checked_count > 0, egui::Button::new(s.btn_apply))
@@ -212,7 +108,121 @@ pub(super) fn show_action_groups_window(
                     }
                 });
             });
-        });
+        },
+        |(app, _, _, edit_idx), ui| {
+            let status_txt = if checked_count == 0 {
+                "No action group enabled".to_string()
+            } else {
+                format!("{checked_count} action group(s) enabled")
+            };
+            ui.label(
+                egui::RichText::new(status_txt)
+                    .strong()
+                    .color(if checked_count == 0 {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        ui.visuals().strong_text_color()
+                    }),
+            );
+            ui.add_space(4.0);
+
+            if app.dialogs.batch.draft.group_preview_open {
+                egui::Panel::bottom("action_groups_preview_panel")
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        render_group_preview_panel(app, s, ui);
+                    });
+            }
+
+            let list_h = (ui.available_height() - 2.0).max(120.0);
+            let frame_outer_w = (ui.available_width() - 36.0).max(240.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(frame_outer_w, list_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            let iw = ui.available_width();
+                            let ih = ui.available_height().max(100.0);
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.set_min_size(egui::vec2(iw, ih));
+                                krate_scroll_vertical_fill(ui, "action_groups_list", ih, |ui| {
+                                    for (idx, grp) in app.settings.action_groups.iter_mut().enumerate() {
+                                        let selected = app.dialogs.batch.selected_group_idx == idx;
+                                        ui.horizontal(|ui| {
+                                            if ui.checkbox(&mut grp.enabled, "").changed() {
+                                                app.ui_rev = app.ui_rev.wrapping_add(1);
+                                            }
+                                            let resp = ui.selectable_label(selected, &grp.name);
+                                            if resp.clicked() {
+                                                app.dialogs.batch.selected_group_idx = idx;
+                                            }
+                                            if resp.double_clicked() {
+                                                app.dialogs.batch.selected_group_idx = idx;
+                                                **edit_idx = Some(idx);
+                                            }
+                                        });
+                                    }
+                                });
+                            });
+                        });
+                    },
+                );
+
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if small_icon_button(ui, IconKind::Plus, true)
+                        .on_hover_text("New action group")
+                        .clicked()
+                    {
+                        app.dialogs.batch.error = None;
+                        app.dialogs.batch.draft.start_new_group_draft();
+                    }
+                    if small_icon_button(ui, IconKind::Edit, groups_len > 0)
+                        .on_hover_text("Edit action group")
+                        .clicked()
+                    {
+                        **edit_idx = Some(app.dialogs.batch.selected_group_idx);
+                    }
+                    if small_icon_button(ui, IconKind::Duplicate, groups_len > 0)
+                        .on_hover_text("Duplicate action group")
+                        .clicked()
+                    {
+                        app.duplicate_action_group(app.dialogs.batch.selected_group_idx);
+                    }
+                    if small_icon_button(ui, IconKind::Clear, groups_len > 0)
+                        .on_hover_text("Delete action group")
+                        .clicked()
+                    {
+                        app.delete_action_group(app.dialogs.batch.selected_group_idx);
+                    }
+                    ui.add_space(10.0);
+                    let sel = app.dialogs.batch.selected_group_idx;
+                    if small_icon_button(ui, IconKind::ArrowUp, groups_len > 1 && sel > 0)
+                        .on_hover_text("Move up")
+                        .clicked()
+                    {
+                        app.settings.action_groups.swap(sel, sel - 1);
+                        app.dialogs.batch.selected_group_idx = sel - 1;
+                        app.ui_rev = app.ui_rev.wrapping_add(1);
+                    }
+                    if small_icon_button(
+                        ui,
+                        IconKind::ArrowDown,
+                        groups_len > 1 && sel + 1 < groups_len,
+                    )
+                    .on_hover_text("Move down")
+                    .clicked()
+                    {
+                        app.settings.action_groups.swap(sel, sel + 1);
+                        app.dialogs.batch.selected_group_idx = sel + 1;
+                        app.ui_rev = app.ui_rev.wrapping_add(1);
+                    }
+                });
+            });
+        },
+    );
 
     if let Some(idx) = edit_idx
         && let Some(grp) = app.settings.action_groups.get(idx).cloned()
@@ -250,13 +260,28 @@ fn show_group_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context)
         format!("Actions — {}", app.dialogs.batch.draft.draft_group_name.trim())
     };
 
-    egui::Window::new(title)
-        .id(egui::Id::unique("action_group_editor_modal_v2"))
-        .open(&mut modal_open)
-        .default_size([500.0, 320.0])
-        .min_size([380.0, 260.0])
-        .resizable(true)
-        .show(ctx, |ui| {
+    let can_save = !app.dialogs.batch.draft.draft_group_name.trim().is_empty()
+        && !app.dialogs.batch.draft.draft_group_actions.is_empty();
+
+    dialog_shell(
+        ctx,
+        app,
+        "action_group_editor_modal_v3",
+        title,
+        &mut modal_open,
+        [500.0, 340.0],
+        [380.0, 260.0],
+        |_, ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_cancel).clicked() {
+                    cancel_group = true;
+                }
+                if ui.add_enabled(can_save, egui::Button::new("OK")).clicked() {
+                    save_group = true;
+                }
+            });
+        },
+        |app, ui| {
             ui.horizontal(|ui| {
                 ui.label("Name of action group:");
                 ui.add(
@@ -275,16 +300,19 @@ fn show_group_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context)
             let mut toggle_step: Option<(usize, bool)> = None;
             let mut begin_edit_step: Option<usize> = None;
 
+            let list_h = (ui.available_height() - 2.0).max(140.0);
             let frame_outer_w = (ui.available_width() - 36.0).max(240.0);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(frame_outer_w, 210.0),
+                    egui::vec2(frame_outer_w, list_h),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
+                            let iw = ui.available_width();
+                            let ih = ui.available_height().max(120.0);
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                                ui.set_min_size(egui::vec2(ui.available_width(), 190.0));
-                                krate_scroll_vertical_fill(ui, "group_steps_list", 190.0, |ui| {
+                                ui.set_min_size(egui::vec2(iw, ih));
+                                krate_scroll_vertical_fill(ui, "group_steps_list", ih, |ui| {
                                     if draft_len == 0 {
                                         ui.label(
                                             egui::RichText::new("No actions yet. Click '+' to add an action.")
@@ -376,19 +404,8 @@ fn show_group_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context)
             if let Some(idx) = begin_edit_step {
                 app.dialogs.batch.draft.begin_edit_draft_step(idx);
             }
-
-            ui.separator();
-            let can_save = !app.dialogs.batch.draft.draft_group_name.trim().is_empty()
-                && !app.dialogs.batch.draft.draft_group_actions.is_empty();
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_cancel).clicked() {
-                    cancel_group = true;
-                }
-                if ui.add_enabled(can_save, egui::Button::new("OK")).clicked() {
-                    save_group = true;
-                }
-            });
-        });
+        },
+    );
 
     if save_group {
         app.save_action_group_draft();
@@ -403,51 +420,40 @@ fn show_select_action_type_modal(app: &mut KrateApp, ctx: &egui::Context) {
     let mut confirmed = false;
     let mut cancelled = false;
 
-    dialog_window(
+    dialog_shell(
         ctx,
-        "select_action_type_modal_v2",
+        &mut (&mut *app, &mut confirmed, &mut cancelled),
+        "select_action_type_modal_v3",
         "Select action type",
         &mut modal_open,
         [320.0, 340.0],
         [260.0, 260.0],
-    )
-    .show(ctx, |ui| {
-        let list_w = ui.available_width();
-        let list_h = (ui.available_height() - 40.0).max(200.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(list_w, list_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    let iw = ui.available_width();
-                    let ih = ui.available_height().max(180.0);
-                    ui.set_min_size(egui::vec2(iw, ih));
-                    krate_scroll_vertical_fill(ui, "select_action_type_scroll", ih, |ui| {
-                        for (idx, choice) in QuickActionChoice::ALL.iter().enumerate() {
-                            let selected = app.dialogs.batch.draft.new_step_choice_idx == idx;
-                            let resp = ui.selectable_label(selected, choice.label());
-                            if resp.clicked() {
-                                app.dialogs.batch.draft.new_step_choice_idx = idx;
-                            }
-                            if resp.double_clicked() {
-                                app.dialogs.batch.draft.new_step_choice_idx = idx;
-                                confirmed = true;
-                            }
-                        }
-                    });
-                });
-            },
-        );
-        ui.separator();
-        dialog_footer(ui, |ui| {
-            if ui.button(s.btn_cancel).clicked() {
-                cancelled = true;
-            }
-            if ui.button("OK").clicked() {
-                confirmed = true;
-            }
-        });
-    });
+        |(_, confirmed, cancelled), ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_cancel).clicked() {
+                    **cancelled = true;
+                }
+                if ui.button("OK").clicked() {
+                    **confirmed = true;
+                }
+            });
+        },
+        |(app, confirmed, _), ui| {
+            dialog_scroll_box(ui, "select_action_type_scroll", |ui| {
+                for (idx, choice) in QuickActionChoice::ALL.iter().enumerate() {
+                    let selected = app.dialogs.batch.draft.new_step_choice_idx == idx;
+                    let resp = ui.selectable_label(selected, choice.label());
+                    if resp.clicked() {
+                        app.dialogs.batch.draft.new_step_choice_idx = idx;
+                    }
+                    if resp.double_clicked() {
+                        app.dialogs.batch.draft.new_step_choice_idx = idx;
+                        **confirmed = true;
+                    }
+                }
+            });
+        },
+    );
 
     if confirmed {
         let choice = QuickActionChoice::ALL
@@ -476,15 +482,25 @@ fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context) 
         .map(|i| i + 1)
         .unwrap_or(1);
 
-    dialog_window(
+    dialog_shell(
         ctx,
-        "action_step_editor_modal_v2",
+        app,
+        "action_step_editor_modal_v3",
         format!("Action #{step_num}"),
         &mut modal_open,
         [520.0, 310.0],
         [400.0, 220.0],
-    )
-    .show(ctx, |ui| {
+        |_, ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_cancel).clicked() {
+                    cancel_step = true;
+                }
+                if ui.button("OK").clicked() {
+                    commit_step = true;
+                }
+            });
+        },
+        |app, ui| {
             if let Some(step_draft) = app.dialogs.batch.draft.editing_step_draft.as_mut() {
                 render_batch_action_editor(
                     ui,
@@ -499,16 +515,8 @@ fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context) 
                     }),
                 );
             }
-            ui.separator();
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_cancel).clicked() {
-                    cancel_step = true;
-                }
-                if ui.button("OK").clicked() {
-                    commit_step = true;
-                }
-            });
-        });
+        },
+    );
 
     if commit_step {
         app.dialogs.batch.draft.commit_edit_draft_step();

@@ -7,7 +7,7 @@ use crate::ui::KrateApp;
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_tag_sources_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    let scroll_h = ui.available_height().max(260.0);
+    let scroll_h = (ui.available_height() - 2.0).max(160.0);
     krate_scroll_vertical_fill(ui, "options_tag_sources_scroll", scroll_h, |ui| {
         ui.strong("MusicBrainz / Cover Art Archive");
         ui.horizontal(|ui| {

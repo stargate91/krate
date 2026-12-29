@@ -7,7 +7,7 @@ use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
 use crate::ui::dialogs::{
     common_extended_field_suggestions, dialog_bottom_panel, dialog_footer, dialog_scroll_box,
-    dialog_window,
+    dialog_shell, dialog_window,
 };
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
@@ -318,15 +318,26 @@ fn render_edit_field_popup(ext: &mut ExtendedTagsDialogState, s: &Strings, ctx: 
     };
     let mut pop_open = true;
     let mut save_pop = false;
-    dialog_window(
+    let valid_name = !ext.edit_popup_name.trim().is_empty();
+    dialog_shell(
         ctx,
-        "ext_edit_field_popup_v2",
+        ext,
+        "ext_edit_field_popup_v3",
         format!("Edit Field: {orig_key}"),
         &mut pop_open,
         [480.0, 290.0],
         [360.0, 220.0],
-    )
-    .show(ctx, |ui| {
+        |ext, ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    ext.edit_popup_orig_key = None;
+                }
+                if ui.add_enabled(valid_name, egui::Button::new("OK")).clicked() {
+                    save_pop = true;
+                }
+            });
+        },
+        |ext, ui| {
             ui.horizontal(|ui| {
                 ui.label("Field name:");
                 ui.add(egui::TextEdit::singleline(&mut ext.edit_popup_name).desired_width(220.0));
@@ -337,16 +348,8 @@ fn render_edit_field_popup(ext: &mut ExtendedTagsDialogState, s: &Strings, ctx: 
                     .desired_width(f32::INFINITY)
                     .desired_rows(8),
             );
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_close).clicked() {
-                    ext.edit_popup_orig_key = None;
-                }
-                let valid_name = !ext.edit_popup_name.trim().is_empty();
-                if ui.add_enabled(valid_name, egui::Button::new("OK")).clicked() {
-                    save_pop = true;
-                }
-            });
-        });
+        },
+    );
     if save_pop {
         let new_key = ext.edit_popup_name.trim().to_ascii_uppercase();
         if !new_key.is_empty() {

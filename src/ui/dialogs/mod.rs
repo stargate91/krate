@@ -92,6 +92,29 @@ pub fn dialog_bottom_panel(
         });
 }
 
+/// Renders a viewport-clamped, resizable modal dialog window with a docked bottom footer.
+///
+/// Docking the footer via `Panel::bottom` BEFORE evaluating `body` ensures `ui.available_height()`
+/// inside `body` equals the exact remaining space, preventing vertical growth feedback loops.
+#[allow(clippy::too_many_arguments)]
+pub fn dialog_shell<S>(
+    ctx: &egui::Context,
+    state: &mut S,
+    id_salt: &str,
+    title: impl Into<egui::WidgetText>,
+    open: &mut bool,
+    default_size: [f32; 2],
+    min_size: [f32; 2],
+    footer: impl FnOnce(&mut S, &mut egui::Ui),
+    body: impl FnOnce(&mut S, &mut egui::Ui),
+) {
+    let footer_id = format!("{id_salt}_footer");
+    dialog_window(ctx, id_salt, title, open, default_size, min_size).show(ctx, |ui| {
+        dialog_bottom_panel(ui, &footer_id, |ui| footer(state, ui));
+        body(state, ui);
+    });
+}
+
 /// Fills the remaining dialog space with a bordered `Frame::group` and vertical scroll area.
 pub fn dialog_scroll_box(
     ui: &mut egui::Ui,
