@@ -15,7 +15,18 @@ pub use parse::{
 };
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
+const DISCOGS_CONSUMER_KEY: &str = "OiFMqFuiPytrSxXdJgYb";
+const DISCOGS_CONSUMER_SECRET: &str = "IcRXQsTNieVSnnWuKiAaFSdCkMJvSMkw";
 static DISCOGS_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1100));
+
+fn discogs_auth_header(token: &str) -> String {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        format!("Discogs key={DISCOGS_CONSUMER_KEY}, secret={DISCOGS_CONSUMER_SECRET}")
+    } else {
+        format!("Discogs token={trimmed}")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DiscogsSearchMode {
@@ -138,14 +149,12 @@ pub fn build_discogs_search_url(
 fn discogs_get_text(url: &str, token: &str, err_msg: &str) -> Result<String, String> {
     let agent = build_agent();
     DISCOGS_RATE_LIMITER.wait();
-    let mut req = agent
+    agent
         .get(url)
         .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json");
-    if !token.trim().is_empty() {
-        req = req.header("Authorization", &format!("Discogs token={}", token.trim()));
-    }
-    req.call()
+        .header("Accept", "application/json")
+        .header("Authorization", &discogs_auth_header(token))
+        .call()
         .map_err(|e| format!("{err_msg}: {e}"))?
         .into_body()
         .read_to_string()
@@ -158,14 +167,14 @@ fn download_discogs_images(
     max_images: usize,
 ) -> Result<Vec<CoverArt>, String> {
     let agent = build_agent();
+    let auth = discogs_auth_header(token);
     let mut covers = Vec::new();
     let mut last_err: Option<String> = None;
     for (kind, img_url) in urls.into_iter().take(max_images.max(1)) {
-        let mut img_req = agent.get(&img_url).header("User-Agent", USER_AGENT);
-        if !token.trim().is_empty() {
-            img_req = img_req.header("Authorization", &format!("Discogs token={}", token.trim()));
-        }
-        match img_req
+        match agent
+            .get(&img_url)
+            .header("User-Agent", USER_AGENT)
+            .header("Authorization", &auth)
             .call()
             .map_err(|e| format!("Discogs cover download failed: {e}"))
             .and_then(|resp| {
@@ -191,9 +200,7 @@ fn download_discogs_images(
         }
     }
     if covers.is_empty() {
-        return Err(last_err.unwrap_or_else(|| {
-            "No cover image available on Discogs (token may be required).".to_string()
-        }));
+        return Err(last_err.unwrap_or_else(|| "No cover image available on Discogs.".to_string()));
     }
     Ok(covers)
 }
@@ -235,11 +242,7 @@ pub fn search_discogs_with_mode(
     }
 
     let url = build_discogs_search_url(artist_t, sec_t, mode)?;
-    let body = discogs_get_text(
-        &url,
-        token,
-        "Discogs search failed (Tip: add a personal token for higher limits)",
-    )?;
+    let body = discogs_get_text(&url, token, "Discogs search failed")?;
     parse_discogs_search_json(&body)
 }
 
@@ -287,5 +290,22 @@ pub fn fetch_discogs_cover(release_id: &str, token: &str) -> Result<CoverArt, St
         .into_iter()
         .next()
         .ok_or_else(|| "No cover image available on Discogs.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::discogs_auth_header;
+
+    #[test]
+    fn discogs_auth_header_uses_app_credentials_when_token_empty() {
+        let hdr = discogs_auth_header("   ");
+        assert!(hdr.starts_with("Discogs key="));
+        assert!(hdr.contains(", secret="));
+    }
+
+    #[test]
+    fn discogs_auth_header_prefers_user_token_when_set() {
+        assert_eq!(discogs_auth_header(" my_tok "), "Discogs token=my_tok");
+    }
 }
 

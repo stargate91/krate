@@ -323,6 +323,8 @@ impl KrateApp {
                     self.dialogs.online.loading = false;
                     match res {
                         Ok(list) => {
+                            self.dialogs.online.selected_result_idx =
+                                (!list.is_empty()).then_some(0);
                             self.dialogs.online.results = list;
                             self.dialogs.online.error = None;
                         }
@@ -336,6 +338,9 @@ impl KrateApp {
                     match *detail {
                         Ok(d) => {
                             self.dialogs.online.selected_detail = Some(d);
+                            self.dialogs.online.selected_match_pos = 0;
+                            self.dialogs.online.step =
+                                crate::ui::dialogs::OnlineSearchStep::AdjustTags;
                             match covers {
                                 Some(Ok(list)) => {
                                     self.dialogs.online.covers = list;

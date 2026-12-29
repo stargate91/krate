@@ -491,7 +491,13 @@ fn dispatch_command(
             };
             lib_state.set_if_present(&cache_db_path);
             let db = lib_state.active_db_mut();
-            emit(WorkerEvent::OnlineSearchResult(execute_online_search_cached(&req, db)));
+            let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute_online_search_cached(&req, db)
+            })) {
+                Ok(r) => r,
+                Err(_) => Err("Internal panic during online search (see logs).".to_string()),
+            };
+            emit(WorkerEvent::OnlineSearchResult(res));
         }
         WorkerCommand::FetchOnlineRelease {
             provider,
@@ -520,7 +526,16 @@ fn dispatch_command(
             };
             lib_state.set_if_present(&cache_db_path);
             let db = lib_state.active_db_mut();
-            let (detail, covers) = execute_online_release_fetch_cached(&req, db);
+            let (detail, covers) =
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    execute_online_release_fetch_cached(&req, db)
+                })) {
+                    Ok(pair) => pair,
+                    Err(_) => (
+                        Err("Internal panic during online release fetch (see logs).".to_string()),
+                        None,
+                    ),
+                };
             emit(WorkerEvent::OnlineReleaseResult {
                 detail: Box::new(detail),
                 covers,

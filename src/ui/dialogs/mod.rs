@@ -17,7 +17,7 @@ pub use columns::ColumnsDialogState;
 pub use covers::ManageCoversDialogState;
 pub use export::ExportDialogState;
 pub use extended::ExtendedTagsDialogState;
-pub use online_search::OnlineSearchDialogState;
+pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
 pub use widgets::{common_extended_field_suggestions, dialog_footer, format_string_field};
 

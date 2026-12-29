@@ -7,7 +7,6 @@ use crate::ui::dialogs::dialog_footer;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
-use super::BatchTab;
 use super::CoverBatchOp;
 use super::action_editor::PatternFieldCtx;
 use super::cover_editor::render_cover_action_editor;
@@ -81,7 +80,8 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
         {
             let act = BatchAction::Cover(app.dialogs.batch.current_cover_action());
             app.dialogs.batch.draft.draft_group_actions.push(act);
-            app.dialogs.batch.tab = BatchTab::Groups;
+            app.dialogs.batch.draft.group_editor_open = true;
+            app.dialogs.active = ActiveDialog::BatchActions;
         }
         if ui
             .add_enabled(

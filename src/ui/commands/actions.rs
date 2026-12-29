@@ -21,6 +21,7 @@ impl KrateApp {
             self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
         }
         self.dialogs.batch.error = None;
+        self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 
     pub fn duplicate_action_group(&mut self, idx: usize) {
@@ -31,11 +32,11 @@ impl KrateApp {
         copy.name = format!("{} (Copy)", copy.name);
         self.settings.action_groups.push(copy);
         self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
+        self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 
     pub fn delete_action_group(&mut self, idx: usize) {
-        if self.settings.action_groups.len() <= 1 {
-            self.dialogs.batch.error = Some("At least one action group must remain.".to_string());
+        if self.settings.action_groups.is_empty() {
             return;
         }
         if idx >= self.settings.action_groups.len() {
@@ -52,6 +53,7 @@ impl KrateApp {
             self.dialogs.batch.selected_group_idx =
                 self.settings.action_groups.len().saturating_sub(1);
         }
+        self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 
     pub fn export_action_group_dialog(&mut self) {
@@ -100,6 +102,7 @@ impl KrateApp {
                 let count = imported.len();
                 self.settings.action_groups.extend(imported);
                 self.dialogs.batch.error = None;
+                self.ui_rev = self.ui_rev.wrapping_add(1);
                 self.status_message = format!("Imported {count} action group(s).");
             }
             Err(e) => {

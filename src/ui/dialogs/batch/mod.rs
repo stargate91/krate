@@ -16,7 +16,7 @@ use crate::ui::{ActiveDialog, KrateApp};
 
 use action_editor::{PatternFieldCtx, render_batch_action_editor};
 use cover_tab::show_cover_actions_tab;
-use groups_tab::show_action_groups_tab;
+use groups_tab::show_action_groups_window;
 use registry::QuickActionChoice;
 use state::{CleanupOp, CoverBatchOp};
 
@@ -73,65 +73,11 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
 pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
     let mut open = true;
-    let mut should_apply_single = false;
     let mut should_apply_groups: Vec<ActionGroup> = Vec::new();
 
-    egui::Window::new(s.dlg_batch_title)
-        .open(&mut open)
-        .default_width(740.0)
-        .resizable(true)
-        .show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Case, s.tab_case);
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Trim, s.tab_trim);
-                ui.selectable_value(
-                    &mut app.dialogs.batch.tab,
-                    BatchTab::SimpleReplace,
-                    s.tab_replace,
-                );
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Regex, s.tab_regex);
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Format, s.tab_format);
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Guess, s.tab_guess);
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Codepage, "Codepage");
-                ui.selectable_value(
-                    &mut app.dialogs.batch.tab,
-                    BatchTab::ImportText,
-                    "Import Text",
-                );
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Cleanup, s.tab_cleanup);
-                ui.selectable_value(
-                    &mut app.dialogs.batch.tab,
-                    BatchTab::CoverActions,
-                    s.tab_cover_actions,
-                );
-                ui.selectable_value(
-                    &mut app.dialogs.batch.tab,
-                    BatchTab::ExportPlaylist,
-                    "Export / Playlist",
-                );
-                ui.selectable_value(&mut app.dialogs.batch.tab, BatchTab::Groups, s.tab_groups);
-            });
-            ui.separator();
+    show_action_groups_window(app, s, ctx, &mut open, &mut should_apply_groups);
 
-            if app.dialogs.batch.tab == BatchTab::Groups {
-                show_action_groups_tab(app, s, ui, &mut should_apply_groups);
-                return;
-            }
-            if app.dialogs.batch.tab == BatchTab::CoverActions {
-                show_cover_actions_tab(app, s, ui);
-                return;
-            }
-
-            render_single_action_tab_body(app, s, ui);
-            render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, true);
-            if let Some(err) = &app.dialogs.batch.error {
-                ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
-            }
-        });
-
-    if should_apply_single {
-        apply_current_batch_action(app, s);
-    } else if !should_apply_groups.is_empty() {
+    if !should_apply_groups.is_empty() {
         match app.execute_action_groups(&should_apply_groups) {
             Ok(total_count) => {
                 app.status_message =
@@ -144,6 +90,7 @@ pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
             }
         }
     } else if !open {
+        app.dialogs.batch.draft.cancel_group_draft();
         app.dialogs.active = ActiveDialog::None;
     }
 }

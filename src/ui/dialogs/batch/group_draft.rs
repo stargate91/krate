@@ -2,6 +2,10 @@ use crate::core::actions::{ActionGroup, BatchAction};
 
 #[derive(Default)]
 pub struct GroupDraftState {
+    pub group_editor_open: bool,
+    pub select_type_open: bool,
+    pub selected_step_idx: usize,
+    pub new_step_choice_idx: usize,
     pub editing_group_idx: Option<usize>,
     pub editing_step_idx: Option<usize>,
     pub editing_step_draft: Option<BatchAction>,
@@ -14,6 +18,9 @@ pub struct GroupDraftState {
 
 impl GroupDraftState {
     pub fn start_new_group_draft(&mut self) {
+        self.group_editor_open = true;
+        self.select_type_open = false;
+        self.selected_step_idx = 0;
         self.editing_group_idx = None;
         self.editing_step_idx = None;
         self.editing_step_draft = None;
@@ -23,6 +30,9 @@ impl GroupDraftState {
     }
 
     pub fn start_edit_group_draft(&mut self, idx: usize, group: &ActionGroup) {
+        self.group_editor_open = true;
+        self.select_type_open = false;
+        self.selected_step_idx = 0;
         self.draft_group_name = group.name.clone();
         self.draft_group_actions = group.actions.clone();
         self.draft_disabled_steps = group.disabled_steps.clone();
@@ -32,6 +42,9 @@ impl GroupDraftState {
     }
 
     pub fn cancel_group_draft(&mut self) {
+        self.group_editor_open = false;
+        self.select_type_open = false;
+        self.selected_step_idx = 0;
         self.editing_group_idx = None;
         self.editing_step_idx = None;
         self.editing_step_draft = None;
@@ -43,12 +56,14 @@ impl GroupDraftState {
     pub fn add_draft_step(&mut self, action: BatchAction) {
         self.draft_group_actions.push(action.clone());
         let new_idx = self.draft_group_actions.len() - 1;
+        self.selected_step_idx = new_idx;
         self.editing_step_idx = Some(new_idx);
         self.editing_step_draft = Some(action);
     }
 
     pub fn begin_edit_draft_step(&mut self, idx: usize) {
         if let Some(act) = self.draft_group_actions.get(idx).cloned() {
+            self.selected_step_idx = idx;
             self.editing_step_idx = Some(idx);
             self.editing_step_draft = Some(act);
         }
@@ -60,6 +75,7 @@ impl GroupDraftState {
             && step_idx < self.draft_group_actions.len()
         {
             self.draft_group_actions[step_idx] = updated;
+            self.selected_step_idx = step_idx;
         }
     }
 
@@ -71,12 +87,14 @@ impl GroupDraftState {
     pub fn duplicate_draft_step(&mut self, idx: usize) {
         if let Some(act) = self.draft_group_actions.get(idx).cloned() {
             self.draft_group_actions.insert(idx + 1, act);
+            self.selected_step_idx = idx + 1;
         }
     }
 
     pub fn swap_draft_steps(&mut self, a: usize, b: usize) {
         if a < self.draft_group_actions.len() && b < self.draft_group_actions.len() {
             self.draft_group_actions.swap(a, b);
+            self.selected_step_idx = b;
             self.editing_step_idx = None;
             self.editing_step_draft = None;
         }
@@ -101,6 +119,9 @@ impl GroupDraftState {
         {
             self.editing_step_idx = Some(ed - 1);
         }
+        if self.selected_step_idx >= self.draft_group_actions.len() {
+            self.selected_step_idx = self.draft_group_actions.len().saturating_sub(1);
+        }
     }
 
     pub fn toggle_draft_step_enabled(&mut self, idx: usize, enabled: bool) {
@@ -122,6 +143,9 @@ impl GroupDraftState {
             enabled: true,
             disabled_steps: std::mem::take(&mut self.draft_disabled_steps),
         };
+        self.group_editor_open = false;
+        self.select_type_open = false;
+        self.selected_step_idx = 0;
         self.draft_group_name.clear();
         self.editing_step_idx = None;
         self.editing_step_draft = None;

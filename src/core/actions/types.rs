@@ -378,24 +378,6 @@ pub fn default_action_groups() -> Vec<ActionGroup> {
                 },
             ],
         },
-        ActionGroup {
-            name: "Strip Featuring from Title".to_string(),
-            enabled: true,
-            disabled_steps: Vec::new(),
-            actions: vec![
-                BatchAction::RegexReplace {
-                    target: FieldTarget::Single(FieldKey::Title),
-                    pattern: r"\s*[\(\[]?(feat\.|ft\.)[^\)\]]*[\)\]]?".to_string(),
-                    replacement: String::new(),
-                    case_insensitive: true,
-                    whole_words: false,
-                },
-                BatchAction::TrimWhitespace {
-                    target: FieldTarget::Single(FieldKey::Title),
-                    collapse_inner: true,
-                },
-            ],
-        },
     ]
 }
 

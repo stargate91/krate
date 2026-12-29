@@ -1,6 +1,7 @@
 use crate::core::discogs::DiscogsSearchMode;
 use crate::core::online_match::apply_online_release_to_tracks;
 use crate::core::online_types::OnlineProvider;
+use crate::ui::dialogs::OnlineSearchStep;
 use crate::ui::{ActiveDialog, KrateApp};
 
 impl KrateApp {
@@ -81,6 +82,9 @@ impl KrateApp {
             self.dialogs.online.artist_query = artist;
             self.dialogs.online.album_query = album;
         }
+        self.dialogs.online.step = OnlineSearchStep::SearchBy;
+        self.dialogs.online.selected_result_idx = None;
+        self.dialogs.online.selected_match_pos = 0;
         self.dialogs.online.local_track_ids = ids;
         self.dialogs.online.track_offset = 0;
         self.dialogs.online.cover_preview_idx = 0;
@@ -89,6 +93,7 @@ impl KrateApp {
         if cover_only {
             self.dialogs.online.fetch_cover = true;
             self.dialogs.online.apply_cover = true;
+            self.dialogs.online.import_fields.cover = true;
         }
         self.dialogs.online.error = None;
         self.reload_web_sources_and_scripts();

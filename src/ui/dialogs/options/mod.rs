@@ -2,6 +2,7 @@ mod genres_tab;
 mod library_tab;
 mod mappings_tab;
 mod tag_panel_tab;
+mod tag_sources_tab;
 mod tags_tab;
 mod tools_backup_tab;
 
@@ -17,6 +18,7 @@ use genres_tab::show_genres_tab;
 use library_tab::show_library_tab;
 use mappings_tab::show_mappings_tab;
 use tag_panel_tab::show_tag_panel_tab;
+use tag_sources_tab::show_tag_sources_tab;
 use tags_tab::show_tags_tab;
 use tools_backup_tab::show_tools_backup_tab;
 
@@ -27,6 +29,7 @@ pub enum OptionsTab {
     Mappings,
     TagPanel,
     Genres,
+    TagSources,
     ToolsBackup,
     Library,
 }
@@ -85,6 +88,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Mappings, "Field Mappings");
                 ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::TagPanel, "Tag Panel");
                 ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Genres, "Genres");
+                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::TagSources, "Tag Sources");
                 ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::ToolsBackup, "Tools / Backup");
                 if ui
                     .selectable_value(&mut app.dialogs.options.tab, OptionsTab::Library, "Library")
@@ -102,6 +106,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 OptionsTab::Mappings => show_mappings_tab(app, ui),
                 OptionsTab::TagPanel => show_tag_panel_tab(app, ui),
                 OptionsTab::Genres => show_genres_tab(app, ui),
+                OptionsTab::TagSources => show_tag_sources_tab(app, ui),
                 OptionsTab::ToolsBackup => show_tools_backup_tab(app, ui),
                 OptionsTab::Library => show_library_tab(app, ui),
             }

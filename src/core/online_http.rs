@@ -55,7 +55,12 @@ pub(crate) fn build_agent() -> ureq::Agent {
     static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     SHARED_AGENT
         .get_or_init(|| {
+            let tls = ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build();
             ureq::Agent::config_builder()
+                .tls_config(tls)
                 .timeout_global(Some(Duration::from_secs(15)))
                 .build()
                 .into()
@@ -154,6 +159,20 @@ pub fn json_extract_string(root: &Value, path: &str) -> String {
             .collect::<Vec<_>>()
             .join(r"\\"),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_agent_configures_native_tls_without_panic() {
+        let agent = build_agent();
+        assert_eq!(
+            agent.config().tls_config().provider(),
+            ureq::tls::TlsProvider::NativeTls
+        );
     }
 }
 

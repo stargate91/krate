@@ -74,6 +74,7 @@ pub enum IconKind {
     DirtyDot,
     Clear,
     Edit,
+    Duplicate,
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Color32) {
@@ -409,6 +410,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             painter.line_segment([p(0.72, 0.20), p(0.82, 0.30)], stroke);
             painter.line_segment([p(0.82, 0.30), p(0.42, 0.70)], stroke);
             painter.line_segment([p(0.42, 0.70), p(0.20, 0.80)], stroke);
+        }
+        IconKind::Duplicate => {
+            let back = Rect::from_min_max(p(0.18, 0.16), p(0.64, 0.64));
+            let front = Rect::from_min_max(p(0.36, 0.34), p(0.82, 0.84));
+            painter.rect_stroke(back, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 1.0, Color32::TRANSPARENT);
+            painter.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Middle);
         }
     }
 }
