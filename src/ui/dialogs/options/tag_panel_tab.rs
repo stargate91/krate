@@ -42,6 +42,7 @@ fn render_size_combo(
     let selected = match size {
         FieldSize::Full => "Full",
         FieldSize::Half => "Half",
+        FieldSize::Small => "Small",
     };
     egui::ComboBox::from_id_salt(id)
         .width(55.0)
@@ -49,6 +50,7 @@ fn render_size_combo(
         .show_ui(ui, |ui| {
             ui.selectable_value(size, FieldSize::Full, "Full");
             ui.selectable_value(size, FieldSize::Half, "Half");
+            ui.selectable_value(size, FieldSize::Small, "Small");
         });
 }
 

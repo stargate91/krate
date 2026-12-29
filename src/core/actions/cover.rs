@@ -218,8 +218,11 @@ pub fn run_cover_batch(
 #[derive(Debug, Clone)]
 pub enum CoverModifyOp {
     Append(CoverArt),
+    ReplaceAt { cover_idx: usize, art: CoverArt },
     RemoveAt(usize),
+    ClearAll,
     SetKind { cover_idx: usize, kind: CoverKind },
+    SetDescription { cover_idx: usize, description: String },
 }
 
 /// Applies a single `CoverModifyOp` to an in-memory cover list.
@@ -230,6 +233,20 @@ pub fn apply_cover_modify_to_list(covers: &mut Vec<CoverArt>, op: &CoverModifyOp
             covers.push(art.clone());
             true
         }
+        CoverModifyOp::ReplaceAt { cover_idx, art } => {
+            if let Some(slot) = covers.get_mut(*cover_idx) {
+                let mut next = art.clone();
+                next.pic_type = slot.pic_type;
+                *slot = next;
+                true
+            } else if covers.is_empty() {
+                covers.push(art.clone());
+                true
+            } else {
+                tracing::warn!(cover_idx = *cover_idx, len = covers.len(), "Cover ReplaceAt index out of bounds; skipping");
+                false
+            }
+        }
         CoverModifyOp::RemoveAt(idx) => {
             if *idx < covers.len() {
                 covers.remove(*idx);
@@ -239,12 +256,32 @@ pub fn apply_cover_modify_to_list(covers: &mut Vec<CoverArt>, op: &CoverModifyOp
                 false
             }
         }
+        CoverModifyOp::ClearAll => {
+            if covers.is_empty() {
+                false
+            } else {
+                covers.clear();
+                true
+            }
+        }
         CoverModifyOp::SetKind { cover_idx, kind } => {
             if let Some(art) = covers.get_mut(*cover_idx) {
                 art.pic_type = *kind;
                 true
             } else {
                 tracing::warn!(cover_idx = *cover_idx, len = covers.len(), "Cover SetKind index out of bounds; skipping");
+                false
+            }
+        }
+        CoverModifyOp::SetDescription {
+            cover_idx,
+            description,
+        } => {
+            if let Some(art) = covers.get_mut(*cover_idx) {
+                art.description = description.clone();
+                true
+            } else {
+                tracing::warn!(cover_idx = *cover_idx, len = covers.len(), "Cover SetDescription index out of bounds; skipping");
                 false
             }
         }
@@ -280,11 +317,17 @@ pub fn run_cover_modify(
         CoverModifyOp::Append(_) => {
             format!("Added cover art on {processed} track(s) (Ctrl+S to save)")
         }
-        CoverModifyOp::RemoveAt(_) => {
+        CoverModifyOp::ReplaceAt { .. } => {
+            format!("Replaced cover art on {processed} track(s) (Ctrl+S to save)")
+        }
+        CoverModifyOp::RemoveAt(_) | CoverModifyOp::ClearAll => {
             format!("Removed cover art on {processed} track(s) (Ctrl+S to save)")
         }
         CoverModifyOp::SetKind { .. } => {
             format!("Updated cover type on {processed} track(s) (Ctrl+S to save)")
+        }
+        CoverModifyOp::SetDescription { .. } => {
+            format!("Updated cover description on {processed} track(s) (Ctrl+S to save)")
         }
     };
     CoverBatchResult {

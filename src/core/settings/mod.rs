@@ -12,8 +12,12 @@ use crate::core::numbering::NumberingOptions;
 pub use tag_config::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags};
 pub use ui_prefs::{
     ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode, ViewRefreshOpts,
-    default_column_defs, default_tag_panel_fields,
+    default_column_defs, default_tag_panel_fields, legacy_default_tag_panel_fields,
 };
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct FilterHistoryEntry {
@@ -75,6 +79,8 @@ pub struct AppSettings {
     pub library_include_dirs: Vec<std::path::PathBuf>,
     pub editor_panel_width: f32,
     pub show_only_dirty: bool,
+    #[serde(default = "default_true")]
+    pub cover_keep_aspect_ratio: bool,
     pub tag_config: TagConfig,
     pub preserve_mtime: bool,
     pub field_mappings: Vec<FieldMappingRule>,
@@ -125,6 +131,7 @@ impl Default for AppSettings {
             library_include_dirs: Vec::new(),
             editor_panel_width: 310.0,
             show_only_dirty: false,
+            cover_keep_aspect_ratio: true,
             tag_config: TagConfig::default(),
             preserve_mtime: false,
             field_mappings: Vec::new(),
@@ -153,8 +160,9 @@ impl AppSettings {
             tracing::warn!("Settings column_defs was empty; restoring defaults");
             self.column_defs = default_column_defs();
         }
-        if self.tag_panel_fields.is_empty() {
-            tracing::warn!("Settings tag_panel_fields was empty; restoring defaults");
+        if self.tag_panel_fields.is_empty()
+            || self.tag_panel_fields == legacy_default_tag_panel_fields()
+        {
             self.tag_panel_fields = default_tag_panel_fields();
         }
         if self.filter_entries.is_empty() && !self.filter_history.is_empty() {

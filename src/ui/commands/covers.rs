@@ -20,6 +20,31 @@ impl KrateApp {
         }
     }
 
+    pub fn replace_active_cover_slot_from_dialog(&mut self, cover_idx: usize) {
+        if self.ws.selected_ids.is_empty() {
+            return;
+        }
+        if let Some(img_path) = rfd::FileDialog::new()
+            .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
+            .pick_file()
+        {
+            match load_cover_from_image_file_typed(&img_path, CoverKind::Front) {
+                Ok(art) => {
+                    let label = self.strings().hist_cover_replace;
+                    self.modify_selected_covers(
+                        CoverModifyOp::ReplaceAt { cover_idx, art },
+                        label,
+                        false,
+                        true,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = err;
+                }
+            }
+        }
+    }
+
     pub fn apply_cover_from_image_path(
         &mut self,
         img_path: &Path,
@@ -137,6 +162,11 @@ impl KrateApp {
         self.modify_selected_covers(CoverModifyOp::RemoveAt(idx), label, true, true);
     }
 
+    pub fn remove_all_covers_from_selected(&mut self) {
+        let label = self.strings().hist_cover_remove;
+        self.modify_selected_covers(CoverModifyOp::ClearAll, label, true, true);
+    }
+
     pub fn set_selected_cover_kind(&mut self, cover_idx: usize, kind: CoverKind) {
         let label = self.strings().hist_cover_replace;
         self.modify_selected_covers(
@@ -145,6 +175,43 @@ impl KrateApp {
             false,
             false,
         );
+    }
+
+    pub fn set_selected_cover_description(&mut self, cover_idx: usize, description: String) {
+        let label = self.strings().hist_cover_replace;
+        self.modify_selected_covers(
+            CoverModifyOp::SetDescription {
+                cover_idx,
+                description,
+            },
+            label,
+            false,
+            false,
+        );
+    }
+
+    pub fn cut_selected_cover(&mut self) {
+        let s = self.strings();
+        let Some(first_id) = self.ws.selected_ids.iter().next().copied() else {
+            return;
+        };
+        let covers = self.track_effective_covers(first_id).unwrap_or_default();
+        let art = covers
+            .get(self.selected_cover_idx)
+            .or_else(|| covers.first());
+        let Some(art) = art else {
+            self.status_message = s.cover_none_to_export.to_string();
+            return;
+        };
+        match copy_cover_to_clipboard(art) {
+            Ok(()) => {
+                self.remove_current_cover_from_selected();
+                self.status_message = "Cover cut to clipboard.".to_string();
+            }
+            Err(e) => {
+                self.status_message = e;
+            }
+        }
     }
 
     pub fn copy_selected_cover(&mut self) {
@@ -209,60 +276,95 @@ impl KrateApp {
     }
 
     pub fn open_manage_covers_dialog(&mut self) {
-        let Some(&first_id) = self.ws.selected_ids.iter().next() else {
+        use std::collections::{HashMap, HashSet};
+        use crate::ui::dialogs::covers::ManagedCoverSlot;
+
+        let ids: Vec<u64> = self
+            .ws
+            .selected_tracks_in_display_order()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        if ids.is_empty() {
             return;
-        };
-        match self.resolve_track_covers_res(first_id) {
-            Ok(list) => {
-                self.dialogs.covers.list = list;
-                self.dialogs.covers.textures.clear();
-                self.dialogs.active = ActiveDialog::ManageCovers;
-            }
-            Err(e) => {
-                self.status_message = format!("Failed reading covers: {e}");
-            }
         }
+        let mut slots: Vec<ManagedCoverSlot> = Vec::new();
+        let mut initial_per_track: HashMap<u64, Vec<CoverArt>> = HashMap::new();
+        let mut errors = Vec::new();
+
+        for &id in &ids {
+            let list = match self.resolve_track_covers_res(id) {
+                Ok(l) => l,
+                Err(e) => {
+                    errors.push(e);
+                    Vec::new()
+                }
+            };
+            for art in &list {
+                if let Some(existing) = slots.iter_mut().find(|s| {
+                    s.art.data == art.data
+                        && s.art.pic_type == art.pic_type
+                        && s.art.description == art.description
+                }) {
+                    existing.track_ids.insert(id);
+                } else {
+                    slots.push(ManagedCoverSlot {
+                        art: art.clone(),
+                        track_ids: HashSet::from([id]),
+                    });
+                }
+            }
+            initial_per_track.insert(id, list);
+        }
+
+        if !errors.is_empty() {
+            self.status_message = format!("Warning reading some covers: {}", errors[0]);
+        }
+        let state = &mut self.dialogs.covers;
+        state.selected_idx = (!slots.is_empty()).then_some(0);
+        state.slots = slots;
+        state.total_selected = ids.len();
+        state.ordered_track_ids = ids;
+        state.initial_per_track = initial_per_track;
+        state.textures.clear();
+        state.description_modal_open = false;
+        self.dialogs.active = ActiveDialog::ManageCovers;
     }
 
-    pub(in crate::ui) fn apply_managed_covers(&mut self, covers: Vec<CoverArt>, merge_mode: bool) {
-        let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
-        let before = self.ws.capture_snapshots(&ids);
-        let mut errors = Vec::new();
-        for &id in &ids {
-            let existing = if merge_mode {
-                match self.resolve_track_covers_res(id) {
-                    Ok(list) => list,
-                    Err(e) => {
-                        errors.push(e);
-                        continue;
-                    }
-                }
-            } else {
-                Vec::new()
-            };
-            if let Some(tr) = self.ws.track_by_id_mut(id) {
-                let mut combined = existing;
-                for c in &covers {
-                    if !combined.iter().any(|e| e.data == c.data && e.pic_type == c.pic_type) {
-                        combined.push(c.clone());
-                    }
-                }
-                tr.cover_edit = CoverEdit::Modified(combined);
+    pub(in crate::ui) fn apply_managed_covers_slots(&mut self) {
+        let slots = std::mem::take(&mut self.dialogs.covers.slots);
+        let initial = std::mem::take(&mut self.dialogs.covers.initial_per_track);
+        let ordered_ids = std::mem::take(&mut self.dialogs.covers.ordered_track_ids);
+
+        let mut changed_ids = Vec::new();
+        let mut pending_updates: Vec<(u64, Vec<CoverArt>)> = Vec::new();
+        for id in &ordered_ids {
+            let new_list: Vec<CoverArt> = slots
+                .iter()
+                .filter(|s| s.track_ids.contains(id))
+                .map(|s| s.art.clone())
+                .collect();
+            let unchanged = initial.get(id).is_some_and(|old| *old == new_list);
+            if !unchanged {
+                changed_ids.push(*id);
+                pending_updates.push((*id, new_list));
             }
         }
-        self.ws.push_tag_history("Manage covers", before, None);
-        self.selected_cover_idx = 0;
-        self.invalidate_selection_caches();
-        self.dialogs.covers.textures.clear();
-        self.ws.view_dirty = true;
-        if !errors.is_empty() {
-            self.status_message = format!(
-                "Manage covers skipped {} track(s) due to cover read errors: {}",
-                errors.len(),
-                errors[0]
-            );
+
+        if !changed_ids.is_empty() {
+            let before = self.ws.capture_snapshots(&changed_ids);
+            for (id, new_list) in pending_updates {
+                if let Some(tr) = self.ws.track_by_id_mut(id) {
+                    tr.cover_edit = CoverEdit::Modified(new_list);
+                }
+            }
+            self.ws.push_tag_history("Manage covers", before, None);
+            self.selected_cover_idx = 0;
+            self.invalidate_selection_caches();
+            self.ws.view_dirty = true;
+            self.maybe_auto_save();
         }
-        self.maybe_auto_save();
+        self.dialogs.covers.textures.clear();
     }
 
     pub fn export_selected_cover(&mut self) {

@@ -167,6 +167,18 @@ pub enum TagInputKind {
 pub enum FieldSize {
     Full,
     Half,
+    #[serde(alias = "Third")]
+    Small,
+}
+
+impl FieldSize {
+    pub fn row_weight(self) -> f32 {
+        match self {
+            FieldSize::Full => 1.0,
+            FieldSize::Half => 0.48,
+            FieldSize::Small => 0.26,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +193,31 @@ pub struct TagPanelFieldDef {
 }
 
 pub fn default_tag_panel_fields() -> Vec<TagPanelFieldDef> {
+    let mk = |label: &str, field: &str, kind: TagInputKind, size: FieldSize| TagPanelFieldDef {
+        label: label.to_string(),
+        field_name: field.to_string(),
+        kind,
+        size,
+        visible: true,
+        desired_rows: 1,
+        default_value: String::new(),
+    };
+    vec![
+        mk("Title", "TITLE", TagInputKind::Text, FieldSize::Full),
+        mk("Artist", "ARTIST", TagInputKind::Text, FieldSize::Full),
+        mk("Album", "ALBUM", TagInputKind::Text, FieldSize::Full),
+        mk("Year", "YEAR", TagInputKind::Text, FieldSize::Small),
+        mk("Track", "TRACK", TagInputKind::Text, FieldSize::Small),
+        mk("Genre", "GENRE", TagInputKind::GenreCombo, FieldSize::Half),
+        mk("Comment", "COMMENT", TagInputKind::Text, FieldSize::Full),
+        mk("Album Artist", "ALBUMARTIST", TagInputKind::Text, FieldSize::Full),
+        mk("Composer", "COMPOSER", TagInputKind::Text, FieldSize::Full),
+        mk("Discnumber", "DISC", TagInputKind::Text, FieldSize::Small),
+    ]
+}
+
+/// Previous 12-field default list, used to transparently upgrade unmodified configs.
+pub fn legacy_default_tag_panel_fields() -> Vec<TagPanelFieldDef> {
     let mk = |label: &str, field: &str, kind: TagInputKind, size: FieldSize| TagPanelFieldDef {
         label: label.to_string(),
         field_name: field.to_string(),

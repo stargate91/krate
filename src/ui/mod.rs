@@ -104,6 +104,7 @@ pub struct DialogState {
     pub covers: ManageCoversDialogState,
     pub text_to_tag_content: String,
     pub cover_zoom_open: bool,
+    pub cover_desc_dialog: Option<(usize, String)>,
     pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
     pub f2f_preview: PreviewCache<(u64, String, String, CharReplaceRules), RenamePreviewResult>,
     pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,

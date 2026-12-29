@@ -1,7 +1,7 @@
 mod batch;
 mod columns;
 mod confirm;
-mod covers;
+pub mod covers;
 mod export;
 mod extended;
 mod filter_history;

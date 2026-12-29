@@ -34,25 +34,135 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             krate_scroll_vertical(ui, "editor_panel_scroll", None, |ui| {
                 ui.add_space(4.0);
-                // Directory switcher + Subdirectories toggle
-                ui.horizontal(|ui| {
-                    let dir_display = app
-                        .settings
-                        .last_folder
-                        .as_deref()
-                        .map(|p| {
-                            std::path::Path::new(p)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(p)
-                        })
-                        .unwrap_or("(No folder)");
+                if selected_count == 0 {
                     ui.label(
-                        egui::RichText::new(format!("Dir: {dir_display}"))
+                        egui::RichText::new(s.editor_empty)
                             .small()
                             .color(ui.visuals().weak_text_color()),
-                    )
-                    .on_hover_text(app.settings.last_folder.as_deref().unwrap_or(""));
+                    );
+                } else if selected_count == 1 {
+                    ui.horizontal(|ui| {
+                        ui.strong(s.editor_single);
+                        if let Some(&id) = app.ws.selected_ids.iter().next()
+                            && let Some(t) = app.ws.track_by_id(id)
+                        {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&t.file_name)
+                                        .small()
+                                        .color(ui.visuals().weak_text_color()),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.strong(format!(
+                            "{} ({selected_count} {})",
+                            s.editor_title, s.editor_files_word
+                        ));
+                    });
+                    ui.label(
+                        egui::RichText::new(s.editor_keep_hint)
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                }
+
+                ui.add_space(2.0);
+
+                let mut any_field_changed = false;
+                let dirty_color = rack_ui::theme_tokens(ui.ctx()).warn;
+
+                let visible_indices: Vec<usize> = app
+                    .settings
+                    .tag_panel_fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.visible && !f.field_name.trim().is_empty())
+                    .map(|(idx, _)| idx)
+                    .collect();
+
+                ui.add_enabled_ui(selected_count > 0, |ui| {
+                    let mut i = 0;
+                    while i < visible_indices.len() {
+                        let row_start = i;
+                        let mut row_weight_sum = 0.0f32;
+                        while i < visible_indices.len() {
+                            let sz = app.settings.tag_panel_fields[visible_indices[i]].size;
+                            if sz == FieldSize::Full {
+                                if i == row_start {
+                                    i += 1;
+                                }
+                                break;
+                            }
+                            let w = sz.row_weight();
+                            if i > row_start && row_weight_sum + w > 1.02 {
+                                break;
+                            }
+                            row_weight_sum += w;
+                            i += 1;
+                        }
+
+                        let row_len = i - row_start;
+                        if row_len == 1 {
+                            let idx = visible_indices[row_start];
+                            let sz = app.settings.tag_panel_fields[idx].size;
+                            if sz == FieldSize::Full {
+                                if render_panel_field(app, ui, idx, dirty_color) {
+                                    any_field_changed = true;
+                                }
+                            } else {
+                                let w = (ui.available_width() * sz.row_weight()).max(90.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(w, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        if render_panel_field(app, ui, idx, dirty_color) {
+                                            any_field_changed = true;
+                                        }
+                                    },
+                                );
+                            }
+                        } else {
+                            let total_w = ui.available_width();
+                            let spacing = ui.spacing().item_spacing.x;
+                            let usable_w =
+                                (total_w - spacing * ((row_len - 1) as f32)).max(90.0);
+                            let norm = if row_weight_sum > 0.0 {
+                                row_weight_sum
+                            } else {
+                                1.0
+                            };
+                            ui.horizontal(|ui| {
+                                for pos in row_start..i {
+                                    let idx = visible_indices[pos];
+                                    let w = (usable_w
+                                        * (app.settings.tag_panel_fields[idx].size.row_weight()
+                                            / norm))
+                                        .max(40.0);
+                                    ui.vertical(|ui| {
+                                        ui.set_width(w);
+                                        if render_panel_field(app, ui, idx, dirty_color) {
+                                            any_field_changed = true;
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                    }
+                });
+
+                if any_field_changed {
+                    app.ws.view_dirty = true;
+                    app.ws.sort_needed = true;
+                }
+
+                ui.add_space(4.0);
+                // Directory switcher (Mp3tag-style position above Cover Art)
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Directory").small());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("...").on_hover_text("Change Directory").clicked() {
                             app.open_folder_dialog(false);
@@ -67,105 +177,39 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         }
                     });
                 });
-                ui.separator();
-                if selected_count == 0 {
-                    ui.heading(s.editor_title);
-                    ui.separator();
-                    ui.label(s.editor_empty);
-                    return;
-                }
-
-                if selected_count == 1 {
-                    ui.heading(s.editor_single);
-                    if let Some(&id) = app.ws.selected_ids.iter().next()
-                        && let Some(t) = app.ws.track_by_id(id)
-                    {
-                        ui.label(
-                            egui::RichText::new(&t.file_name)
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    }
+                let mut picked_recent: Option<std::path::PathBuf> = None;
+                let dir_full = app.settings.last_folder.clone().unwrap_or_default();
+                let dir_label = if dir_full.is_empty() {
+                    "(No folder)".to_string()
                 } else {
-                    ui.heading(format!(
-                        "{} ({selected_count} {})",
-                        s.editor_title, s.editor_files_word
-                    ));
-                    ui.label(
-                        egui::RichText::new(s.editor_keep_hint)
-                            .small()
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                }
-
-                ui.separator();
-
-                let mut any_field_changed = false;
-                let dirty_color = rack_ui::theme_tokens(ui.ctx()).warn;
-
-                let visible_indices: Vec<usize> = app
-                    .settings
-                    .tag_panel_fields
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| f.visible && !f.field_name.trim().is_empty())
-                    .map(|(idx, _)| idx)
-                    .collect();
-
-                let mut i = 0;
-                while i < visible_indices.len() {
-                    let idx_a = visible_indices[i];
-                    let is_half_pair = app.settings.tag_panel_fields[idx_a].size == FieldSize::Half
-                        && i + 1 < visible_indices.len()
-                        && app.settings.tag_panel_fields[visible_indices[i + 1]].size
-                            == FieldSize::Half;
-                    if is_half_pair {
-                        let idx_b = visible_indices[i + 1];
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width((ui.available_width() - 8.0) * 0.5);
-                                if render_panel_field(app, ui, idx_a, dirty_color) {
-                                    any_field_changed = true;
-                                }
-                            });
-                            ui.vertical(|ui| {
-                                ui.set_width(ui.available_width());
-                                if render_panel_field(app, ui, idx_b, dirty_color) {
-                                    any_field_changed = true;
-                                }
-                            });
-                        });
-                        i += 2;
-                    } else {
-                        if render_panel_field(app, ui, idx_a, dirty_color) {
-                            any_field_changed = true;
+                    dir_full.clone()
+                };
+                egui::ComboBox::from_id_salt("tag_panel_dir_combo")
+                    .width(ui.available_width())
+                    .selected_text(dir_label)
+                    .show_ui(ui, |ui| {
+                        if ui.button("Browse Folder...").clicked() {
+                            app.open_folder_dialog(false);
+                            ui.close();
                         }
-                        i += 1;
-                    }
+                        if !app.settings.recent_folders.is_empty() {
+                            ui.separator();
+                            for rec in &app.settings.recent_folders {
+                                let selected = rec.eq_ignore_ascii_case(&dir_full);
+                                if ui.selectable_label(selected, rec).clicked() {
+                                    picked_recent = Some(std::path::PathBuf::from(rec));
+                                    ui.close();
+                                }
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(&dir_full);
+                if let Some(p) = picked_recent {
+                    app.scan_paths(vec![p], false);
                 }
-
-                if any_field_changed {
-                    app.ws.view_dirty = true;
-                    app.ws.sort_needed = true;
-                }
-
-                ui.add_space(6.0);
-                let extra_dirty = app.editor_extra_dirty;
-                ui.horizontal(|ui| {
-                    if ui.button(s.editor_extended_btn).clicked() {
-                        app.open_extended_tags_dialog();
-                    }
-                    if extra_dirty {
-                        draw_inline_icon(ui, IconKind::DirtyDot, 10.0, dirty_color)
-                            .on_hover_text(s.editor_modified_field);
-                    }
-                });
 
                 ui.add_space(8.0);
-                ui.separator();
-                ui.strong(s.editor_cover_title);
-                ui.add_space(4.0);
-
                 render_cover_section(app, ui, dirty_color);
             });
         });

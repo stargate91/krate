@@ -21,6 +21,7 @@ impl KrateApp {
             ctrl_h,
             ctrl_o,
             ctrl_m,
+            ctrl_alt_a,
             ctrl_alt_m,
             ctrl_q,
             ctrl_f,
@@ -74,6 +75,7 @@ impl KrateApp {
             let ctrl_h = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::H);
             let ctrl_o = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::O);
             let ctrl_m = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::M);
+            let ctrl_alt_a = !wants_kb && cmd && alt && !shift && i.key_pressed(egui::Key::A);
             let ctrl_alt_m = !wants_kb && cmd && alt && !shift && i.key_pressed(egui::Key::M);
             let ctrl_q = cmd && !shift && !alt && i.key_pressed(egui::Key::Q);
             let ctrl_f = cmd && !shift && !alt && i.key_pressed(egui::Key::F);
@@ -144,6 +146,7 @@ impl KrateApp {
                 ctrl_h,
                 ctrl_o,
                 ctrl_m,
+                ctrl_alt_a,
                 ctrl_alt_m,
                 ctrl_q,
                 ctrl_f,
@@ -211,6 +214,9 @@ impl KrateApp {
         }
         if ctrl_m {
             self.open_favorite_directory();
+        }
+        if ctrl_alt_a {
+            self.replace_selected_cover_from_dialog(true);
         }
         if ctrl_alt_m {
             self.open_manage_covers_dialog();

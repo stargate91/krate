@@ -166,6 +166,7 @@ impl LibraryDb {
             save_kv_field(&mut kv, "library_include_dirs", &s.library_include_dirs, now)?;
             save_kv_field(&mut kv, "editor_panel_width", &s.editor_panel_width, now)?;
             save_kv_field(&mut kv, "show_only_dirty", &s.show_only_dirty, now)?;
+            save_kv_field(&mut kv, "cover_keep_aspect_ratio", &s.cover_keep_aspect_ratio, now)?;
             save_kv_field(&mut kv, "tag_config", &s.tag_config, now)?;
             save_kv_field(&mut kv, "preserve_mtime", &s.preserve_mtime, now)?;
             save_kv_field(&mut kv, "playlist_batch_pattern", &s.playlist_batch_pattern, now)?;
@@ -318,6 +319,7 @@ impl LibraryDb {
         load_kv_field(&map, "library_include_dirs", &mut s.library_include_dirs);
         load_kv_field(&map, "editor_panel_width", &mut s.editor_panel_width);
         load_kv_field(&map, "show_only_dirty", &mut s.show_only_dirty);
+        load_kv_field(&map, "cover_keep_aspect_ratio", &mut s.cover_keep_aspect_ratio);
         load_kv_field(&map, "tag_config", &mut s.tag_config);
         load_kv_field(&map, "preserve_mtime", &mut s.preserve_mtime);
         load_kv_field(&map, "playlist_batch_pattern", &mut s.playlist_batch_pattern);
