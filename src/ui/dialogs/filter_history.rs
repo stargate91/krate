@@ -1,8 +1,8 @@
 use eframe::egui;
+use egui_extras::{Column, TableBuilder};
 
 use crate::core::settings::FilterHistoryEntry;
-use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
+use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_scroll_box, dialog_window};
 use crate::ui::table::filter_menu::{
     FilterMenuAction, insert_snippet_into_text_edit, render_filter_helper_menu_button,
 };
@@ -47,7 +47,7 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "filter_history_manage_dialog_v1",
+        "filter_history_manage_dialog_v2",
         s.dlg_filter_hist_title,
         &mut open,
         [620.0, 460.0],
@@ -72,18 +72,15 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
             let filter_edit_id = ui.make_persistent_id("filter_hist_dlg_filter_edit");
             let name_edit_id = ui.make_persistent_id("filter_hist_dlg_name_edit");
+            let label_w = 88.0;
 
             ui.add_enabled_ui(has_sel, |ui| {
-                let avail_w = ui.available_width();
-                let label_w = 88.0;
-                let input_w = (avail_w - label_w - 42.0).max(180.0);
-
                 ui.horizontal(|ui| {
                     ui.add_sized([label_w, 20.0], egui::Label::new(s.lbl_name));
                     let name_resp = ui.add(
                         egui::TextEdit::singleline(&mut active_entry.name)
                             .id(name_edit_id)
-                            .desired_width(input_w + 30.0),
+                            .desired_width(f32::INFINITY),
                     );
                     if state.focus_name_requested {
                         name_resp.request_focus();
@@ -93,28 +90,30 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
                 ui.horizontal(|ui| {
                     ui.add_sized([label_w, 20.0], egui::Label::new(s.lbl_filter));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut active_entry.filter)
-                            .id(filter_edit_id)
-                            .desired_width(input_w),
-                    );
-                    if let Some(FilterMenuAction::Insert { text, cursor_back }) =
-                        render_filter_helper_menu_button(
-                            ui,
-                            s,
-                            "filter_hist_dlg_helper",
-                            false,
-                            false,
-                        )
-                    {
-                        insert_snippet_into_text_edit(
-                            ctx,
-                            filter_edit_id,
-                            &mut active_entry.filter,
-                            &text,
-                            cursor_back,
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(FilterMenuAction::Insert { text, cursor_back }) =
+                            render_filter_helper_menu_button(
+                                ui,
+                                s,
+                                "filter_hist_dlg_helper",
+                                false,
+                                false,
+                            )
+                        {
+                            insert_snippet_into_text_edit(
+                                ctx,
+                                filter_edit_id,
+                                &mut active_entry.filter,
+                                &text,
+                                cursor_back,
+                            );
+                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut active_entry.filter)
+                                .id(filter_edit_id)
+                                .desired_width(f32::INFINITY),
                         );
-                    }
+                    });
                 });
 
                 ui.horizontal_top(|ui| {
@@ -122,7 +121,7 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     ui.add(
                         egui::TextEdit::multiline(&mut active_entry.description)
                             .desired_rows(3)
-                            .desired_width(input_w + 30.0),
+                            .desired_width(f32::INFINITY),
                     );
                 });
             });
@@ -154,150 +153,144 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         ui.strong(s.dlg_filter_hist_section);
         ui.add_space(4.0);
 
-        let list_h = (ui.available_height() - 4.0).max(120.0);
         let btn_col_w = 104.0;
-        let list_w = (ui.available_width() - btn_col_w - 10.0).max(240.0);
-
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(list_w, list_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        let iw = ui.available_width();
-                        let ih = ui.available_height().max(100.0);
-                        ui.set_min_size(egui::vec2(iw, ih));
-                        krate_scroll_vertical_fill(ui, "filter_hist_list_scroll", ih, |ui| {
-                            let name_w = (iw * 0.28).clamp(80.0, 180.0);
-                            let filter_w = (iw - name_w - 48.0).max(120.0);
-
-                            egui::Grid::new("filter_hist_entries_grid")
-                                .striped(true)
-                                .num_columns(3)
-                                .spacing([8.0, 3.0])
-                                .show(ui, |ui| {
-                                    ui.strong("#");
-                                    ui.add_sized([name_w, 18.0], egui::Label::new(egui::RichText::new(name_col_hdr).strong()));
-                                    ui.add_sized([filter_w, 18.0], egui::Label::new(egui::RichText::new(filter_col_hdr).strong()));
-                                    ui.end_row();
-
-                                    for (idx, entry) in state.draft.iter().enumerate() {
-                                        let is_sel = state.selected_idx == Some(idx);
-                                        if ui
-                                            .selectable_label(is_sel, format!("{}", idx + 1))
-                                            .clicked()
-                                        {
-                                            state.selected_idx = Some(idx);
-                                        }
-                                        let name_text = if entry.name.trim().is_empty() {
-                                            "-"
-                                        } else {
-                                            entry.name.as_str()
-                                        };
-                                        if ui
-                                            .add_sized(
-                                                [name_w, 18.0],
-                                                egui::Button::selectable(
-                                                    is_sel,
-                                                    egui::RichText::new(name_text),
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            state.selected_idx = Some(idx);
-                                        }
-                                        let filter_disp = if entry.filter.trim().is_empty() {
-                                            "(empty)"
-                                        } else {
-                                            entry.filter.as_str()
-                                        };
-                                        let filt_resp = ui.add_sized(
-                                            [filter_w, 18.0],
-                                            egui::Button::selectable(
-                                                is_sel,
-                                                egui::RichText::new(filter_disp).monospace(),
-                                            ),
-                                        );
-                                        if filt_resp.clicked() {
-                                            state.selected_idx = Some(idx);
-                                        }
-                                        if filt_resp.double_clicked() && !entry.filter.trim().is_empty() {
-                                            state.selected_idx = Some(idx);
-                                            apply_selected = true;
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                    });
-                },
-            );
-
-            ui.vertical(|ui| {
-                ui.set_width(btn_col_w);
-                let btn_size = egui::vec2(btn_col_w, 24.0);
-                if ui.add_sized(btn_size, egui::Button::new(s.btn_new)).clicked() {
-                    let insert_at = state
-                        .selected_idx
-                        .map(|i| (i + 1).min(state.draft.len()))
-                        .unwrap_or(state.draft.len());
-                    state.draft.insert(insert_at, FilterHistoryEntry::default());
-                    state.selected_idx = Some(insert_at);
-                    state.focus_name_requested = true;
-                }
-                if ui
-                    .add_enabled(
-                        sel.is_some(),
-                        egui::Button::new(s.btn_duplicate).min_size(btn_size),
-                    )
-                    .clicked()
-                    && let Some(idx) = sel
-                {
-                    let cloned = state.draft[idx].clone();
-                    state.draft.insert(idx + 1, cloned);
-                    state.selected_idx = Some(idx + 1);
-                }
-                if ui
-                    .add_enabled(
-                        sel.is_some(),
-                        egui::Button::new(s.btn_delete).min_size(btn_size),
-                    )
-                    .clicked()
-                    && let Some(idx) = sel
-                {
-                    state.draft.remove(idx);
-                    state.selected_idx = if state.draft.is_empty() {
-                        None
-                    } else {
-                        Some(idx.min(state.draft.len() - 1))
-                    };
-                }
-                ui.add_space(6.0);
-                if ui
-                    .add_enabled(
-                        sel.is_some_and(|i| i > 0),
-                        egui::Button::new(s.btn_move_up).min_size(btn_size),
-                    )
-                    .clicked()
-                    && let Some(idx) = sel
-                    && idx > 0
-                {
-                    state.draft.swap(idx, idx - 1);
-                    state.selected_idx = Some(idx - 1);
-                }
-                if ui
-                    .add_enabled(
-                        sel.is_some_and(|i| i + 1 < state.draft.len()),
-                        egui::Button::new(s.btn_move_down).min_size(btn_size),
-                    )
-                    .clicked()
-                    && let Some(idx) = sel
-                    && idx + 1 < state.draft.len()
-                {
-                    state.draft.swap(idx, idx + 1);
-                    state.selected_idx = Some(idx + 1);
-                }
+        egui::Panel::right("filter_hist_btns_panel")
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .exact_size(btn_col_w + 8.0)
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    let btn_size = egui::vec2(btn_col_w, 24.0);
+                    if ui.add_sized(btn_size, egui::Button::new(s.btn_new)).clicked() {
+                        let insert_at = state
+                            .selected_idx
+                            .map(|i| (i + 1).min(state.draft.len()))
+                            .unwrap_or(state.draft.len());
+                        state.draft.insert(insert_at, FilterHistoryEntry::default());
+                        state.selected_idx = Some(insert_at);
+                        state.focus_name_requested = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            sel.is_some(),
+                            egui::Button::new(s.btn_duplicate).min_size(btn_size),
+                        )
+                        .clicked()
+                        && let Some(idx) = sel
+                    {
+                        let cloned = state.draft[idx].clone();
+                        state.draft.insert(idx + 1, cloned);
+                        state.selected_idx = Some(idx + 1);
+                    }
+                    if ui
+                        .add_enabled(
+                            sel.is_some(),
+                            egui::Button::new(s.btn_delete).min_size(btn_size),
+                        )
+                        .clicked()
+                        && let Some(idx) = sel
+                    {
+                        state.draft.remove(idx);
+                        state.selected_idx = if state.draft.is_empty() {
+                            None
+                        } else {
+                            Some(idx.min(state.draft.len() - 1))
+                        };
+                    }
+                    ui.add_space(6.0);
+                    if ui
+                        .add_enabled(
+                            sel.is_some_and(|i| i > 0),
+                            egui::Button::new(s.btn_move_up).min_size(btn_size),
+                        )
+                        .clicked()
+                        && let Some(idx) = sel
+                        && idx > 0
+                    {
+                        state.draft.swap(idx, idx - 1);
+                        state.selected_idx = Some(idx - 1);
+                    }
+                    if ui
+                        .add_enabled(
+                            sel.is_some_and(|i| i + 1 < state.draft.len()),
+                            egui::Button::new(s.btn_move_down).min_size(btn_size),
+                        )
+                        .clicked()
+                        && let Some(idx) = sel
+                        && idx + 1 < state.draft.len()
+                    {
+                        state.draft.swap(idx, idx + 1);
+                        state.selected_idx = Some(idx + 1);
+                    }
+                });
             });
+
+        dialog_scroll_box(ui, "filter_hist_list_scroll", |ui| {
+            let row_count = state.draft.len();
+            TableBuilder::new(ui)
+                .id_salt("filter_hist_entries_table")
+                .striped(true)
+                .sense(egui::Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::exact(28.0).clip(true))
+                .column(Column::initial(130.0).at_least(80.0).clip(true))
+                .column(Column::remainder().at_least(120.0).clip(true))
+                .header(20.0, |mut header| {
+                    header.col(|ui| {
+                        ui.strong("#");
+                    });
+                    header.col(|ui| {
+                        ui.strong(name_col_hdr);
+                    });
+                    header.col(|ui| {
+                        ui.strong(filter_col_hdr);
+                    });
+                })
+                .body(|body| {
+                    body.rows(20.0, row_count, |mut row| {
+                        let idx = row.index();
+                        let entry = &state.draft[idx];
+                        let is_sel = state.selected_idx == Some(idx);
+                        row.set_selected(is_sel);
+
+                        row.col(|ui| {
+                            ui.add(egui::Label::new(format!("{}", idx + 1)).selectable(false));
+                        });
+                        row.col(|ui| {
+                            let name_text = if entry.name.trim().is_empty() {
+                                "-"
+                            } else {
+                                entry.name.as_str()
+                            };
+                            ui.add(
+                                egui::Label::new(name_text)
+                                    .truncate()
+                                    .selectable(false),
+                            );
+                        });
+                        row.col(|ui| {
+                            let filter_disp = if entry.filter.trim().is_empty() {
+                                "(empty)"
+                            } else {
+                                entry.filter.as_str()
+                            };
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(filter_disp).monospace())
+                                    .truncate()
+                                    .selectable(false),
+                            );
+                        });
+
+                        let resp = row.response();
+                        if resp.clicked() {
+                            state.selected_idx = Some(idx);
+                        }
+                        if resp.double_clicked() && !entry.filter.trim().is_empty() {
+                            state.selected_idx = Some(idx);
+                            apply_selected = true;
+                        }
+                    });
+                });
         });
     });
 
@@ -339,4 +332,3 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         app.dialogs.active = ActiveDialog::None;
     }
 }
-

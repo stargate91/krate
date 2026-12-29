@@ -296,7 +296,7 @@ pub fn render_filter_helper_menu_button(
 ) -> Option<FilterMenuAction> {
     let mut action: Option<FilterMenuAction> = None;
     let resp = ui
-        .menu_button("▶", |ui| {
+        .menu_button("▸", |ui| {
             ui.set_min_width(185.0);
 
             for &field in COMMON_FILTER_FIELDS {
