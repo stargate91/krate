@@ -62,6 +62,8 @@ enum FilterField {
     SampleRate,
     Duration,
     FileSize,
+    FileSizeKb,
+    FileSizeMb,
     TagTypes,
     Dirty,
     Cover,
@@ -88,10 +90,10 @@ impl FilterField {
             "albumartist" | "album_artist" => Some(FilterField::Tag(FieldKey::AlbumArtist)),
             "composer" => Some(FilterField::Tag(FieldKey::Composer)),
             "year" | "date" => Some(FilterField::Tag(FieldKey::Year)),
-            "track" => Some(FilterField::Tag(FieldKey::Track)),
-            "tracktotal" => Some(FilterField::Tag(FieldKey::TrackTotal)),
-            "disc" => Some(FilterField::Tag(FieldKey::Disc)),
-            "disctotal" => Some(FilterField::Tag(FieldKey::DiscTotal)),
+            "track" | "tracknumber" => Some(FilterField::Tag(FieldKey::Track)),
+            "tracktotal" | "totaltracks" => Some(FilterField::Tag(FieldKey::TrackTotal)),
+            "disc" | "discnumber" => Some(FilterField::Tag(FieldKey::Disc)),
+            "disctotal" | "totaldiscs" => Some(FilterField::Tag(FieldKey::DiscTotal)),
             "genre" => Some(FilterField::Tag(FieldKey::Genre)),
             "comment" => Some(FilterField::Tag(FieldKey::Comment)),
             "file" | "filename" | "_filename" | "_filename_ext" => Some(FilterField::FileName),
@@ -100,7 +102,9 @@ impl FilterField {
             "bitrate" | "_bitrate" => Some(FilterField::Bitrate),
             "samplerate" | "_samplerate" => Some(FilterField::SampleRate),
             "duration" | "length" | "_length_seconds" => Some(FilterField::Duration),
-            "size" | "_file_size" => Some(FilterField::FileSize),
+            "size" | "_file_size" | "_file_size_bytes" => Some(FilterField::FileSize),
+            "_file_size_kb" => Some(FilterField::FileSizeKb),
+            "_file_size_mb" => Some(FilterField::FileSizeMb),
             "tag" | "_tag" => Some(FilterField::TagTypes),
             "dirty" | "modified" => Some(FilterField::Dirty),
             "cover" | "covers" | "_covers" => Some(FilterField::Cover),
@@ -123,7 +127,7 @@ impl FilterField {
 
     fn eval_owned(&self, track: &Track) -> Option<String> {
         match self {
-            FilterField::Dynamic(name) => Some(track.current_tags.get_extra_joined(name)),
+            FilterField::Dynamic(name) => Some(track.current_tags.get_field_with_aliases(name)),
             FilterField::Script(tpl) => Some(format_track_template(track, 1, 1, tpl, false)),
             _ => None,
         }
@@ -151,6 +155,8 @@ impl FilterField {
             | FilterField::SampleRate
             | FilterField::Duration
             | FilterField::FileSize
+            | FilterField::FileSizeKb
+            | FilterField::FileSizeMb
             | FilterField::Dynamic(_)
             | FilterField::Script(_) => None,
         }
@@ -162,10 +168,12 @@ impl FilterField {
             FilterField::SampleRate => track.properties.sample_rate_hz.map(|v| v as i64),
             FilterField::Duration => Some(track.properties.duration_secs as i64),
             FilterField::FileSize => Some(track.file_size_bytes as i64),
+            FilterField::FileSizeKb => Some((track.file_size_bytes / 1024) as i64),
+            FilterField::FileSizeMb => Some((track.file_size_bytes / (1024 * 1024)) as i64),
             FilterField::Cover => Some(track.cover_edit.cover_count() as i64),
             FilterField::Tag(k) => parse_leading_num(track.current_tags.get(*k)).map(|n| n as i64),
             FilterField::Dynamic(name) => {
-                parse_leading_num(&track.current_tags.get_extra_joined(name)).map(|n| n as i64)
+                parse_leading_num(&track.current_tags.get_field_with_aliases(name)).map(|n| n as i64)
             }
             FilterField::Script(tpl) => {
                 let s = format_track_template(track, 1, 1, tpl, false);
@@ -192,8 +200,12 @@ impl FilterField {
             FilterField::Bitrate => track.properties.bitrate_kbps.is_some(),
             FilterField::SampleRate => track.properties.sample_rate_hz.is_some(),
             FilterField::Duration => track.properties.duration_secs > 0,
-            FilterField::FileSize => track.file_size_bytes > 0,
-            FilterField::Dynamic(name) => !track.current_tags.get_extra_joined(name).trim().is_empty(),
+            FilterField::FileSize | FilterField::FileSizeKb | FilterField::FileSizeMb => {
+                track.file_size_bytes > 0
+            }
+            FilterField::Dynamic(name) => {
+                !track.current_tags.get_field_with_aliases(name).trim().is_empty()
+            }
             FilterField::Script(tpl) => !format_track_template(track, 1, 1, tpl, false).trim().is_empty(),
             _ => self
                 .text_value(track)
@@ -520,7 +532,7 @@ impl<'a> Parser<'a> {
             self.next();
             return FilterExpr::Present(field);
         }
-        if first == "MISSING"
+        if (first == "MISSING" || first == "ABSENT")
             && let Some(Tok::Word(field_word)) = self.peek()
             && let Some(field) = FilterField::parse(field_word)
         {
@@ -528,7 +540,7 @@ impl<'a> Parser<'a> {
             return FilterExpr::Not(Box::new(FilterExpr::Present(field)));
         }
 
-        // Check Mp3tag binary/unary keyword operators: `<field> IS|HAS|MATCHES|GREATER|LESS|EQUAL|PRESENT|MISSING`
+        // Check Mp3tag binary/unary keyword operators: `<field> IS|HAS|MATCHES|GREATER|LESS|EQUAL|PRESENT|MISSING|ABSENT`
         if let Some(field) = FilterField::parse(first)
             && let Some(Tok::Word(op_word)) = self.peek()
         {
@@ -537,7 +549,7 @@ impl<'a> Parser<'a> {
                     self.next();
                     return FilterExpr::Present(field);
                 }
-                "MISSING" => {
+                "MISSING" | "ABSENT" => {
                     self.next();
                     return FilterExpr::Not(Box::new(FilterExpr::Present(field)));
                 }

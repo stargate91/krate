@@ -4,6 +4,7 @@ mod confirm;
 mod covers;
 mod export;
 mod extended;
+mod filter_history;
 mod help;
 mod numbering;
 mod online_search;
@@ -17,6 +18,7 @@ pub use columns::ColumnsDialogState;
 pub use covers::ManageCoversDialogState;
 pub use export::ExportDialogState;
 pub use extended::ExtendedTagsDialogState;
+pub use filter_history::FilterHistoryDialogState;
 pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
 pub use widgets::{common_extended_field_suggestions, dialog_footer, format_string_field};
@@ -149,6 +151,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::QuickAction => batch::show_quick_action(app, ctx),
         ActiveDialog::BatchActions => batch::show_batch_actions(app, ctx),
         ActiveDialog::ExtendedTags => extended::show_extended_tags(app, ctx),
+        ActiveDialog::FilterHistory => filter_history::show_filter_history_dialog(app, ctx),
         ActiveDialog::Export => export::show_export_dialog(app, ctx),
         ActiveDialog::MusicBrainz => online_search::show_online_search_dialog(app, ctx),
         ActiveDialog::Columns => columns::show_columns_dialog(app, ctx),

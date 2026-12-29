@@ -173,6 +173,7 @@ impl LibraryDb {
             save_kv_field(&mut kv, "numbering_options", &s.numbering_options, now)?;
             save_kv_field(&mut kv, "recent_folders", &s.recent_folders, now)?;
             save_kv_field(&mut kv, "filter_history", &s.filter_history, now)?;
+            save_kv_field(&mut kv, "filter_entries", &s.filter_entries, now)?;
             save_kv_field(&mut kv, "pattern_history", &s.pattern_history, now)?;
             save_kv_field(&mut kv, "favorite_patterns", &s.favorite_patterns, now)?;
         }
@@ -324,6 +325,7 @@ impl LibraryDb {
         load_kv_field(&map, "numbering_options", &mut s.numbering_options);
         load_kv_field(&map, "recent_folders", &mut s.recent_folders);
         load_kv_field(&map, "filter_history", &mut s.filter_history);
+        load_kv_field(&map, "filter_entries", &mut s.filter_entries);
         load_kv_field(&map, "pattern_history", &mut s.pattern_history);
         load_kv_field(&map, "favorite_patterns", &mut s.favorite_patterns);
 

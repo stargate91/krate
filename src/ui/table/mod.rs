@@ -1,6 +1,7 @@
 mod cells;
 mod context_menu;
 mod filter_bar;
+pub(crate) mod filter_menu;
 
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
@@ -14,7 +15,7 @@ use cells::render_dynamic_cell;
 use context_menu::{
     RowContextAction, RowContextMenuData, handle_row_context_action, render_row_context_menu,
 };
-use filter_bar::render_filter_bar;
+pub use filter_bar::show_filter_bar;
 
 pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
     let s = app.strings();
@@ -22,9 +23,6 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut inline_cancel = false;
 
     egui::CentralPanel::default().show(ui, |ui| {
-        if app.settings.show_filter_bar {
-            render_filter_bar(app, s, ui);
-        }
 
         if app.ws.tracks.is_empty() && !app.worker_status.scanning {
             ui.centered_and_justified(|ui| {

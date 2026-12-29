@@ -15,6 +15,13 @@ pub use ui_prefs::{
     default_column_defs, default_tag_panel_fields,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FilterHistoryEntry {
+    pub name: String,
+    pub filter: String,
+    pub description: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalToolDef {
     pub name: String,
@@ -40,6 +47,8 @@ pub struct AppSettings {
     pub show_filter_bar: bool,
     pub filter_auto_apply: bool,
     pub filter_history: Vec<String>,
+    #[serde(default)]
+    pub filter_entries: Vec<FilterHistoryEntry>,
     pub tag_to_filename_pattern: String,
     pub filename_to_tag_pattern: String,
     pub f2f_from_pattern: String,
@@ -89,6 +98,7 @@ impl Default for AppSettings {
             show_filter_bar: true,
             filter_auto_apply: true,
             filter_history: Vec::new(),
+            filter_entries: Vec::new(),
             tag_to_filename_pattern: "%track% - %artist% - %title%".to_string(),
             filename_to_tag_pattern: "%track% - %artist% - %title%".to_string(),
             f2f_from_pattern: "%track% - %artist% - %title%".to_string(),
@@ -147,6 +157,28 @@ impl AppSettings {
             tracing::warn!("Settings tag_panel_fields was empty; restoring defaults");
             self.tag_panel_fields = default_tag_panel_fields();
         }
+        if self.filter_entries.is_empty() && !self.filter_history.is_empty() {
+            self.filter_entries = self
+                .filter_history
+                .iter()
+                .map(|q| FilterHistoryEntry {
+                    name: String::new(),
+                    filter: q.clone(),
+                    description: String::new(),
+                })
+                .collect();
+        }
+    }
+
+    pub fn sync_filter_history_strings(&mut self) {
+        self.filter_history = self
+            .filter_entries
+            .iter()
+            .map(|e| e.filter.trim())
+            .filter(|f| !f.is_empty())
+            .map(str::to_string)
+            .take(50)
+            .collect();
     }
 
     pub fn record_pattern_history(&mut self, pattern: &str) {
@@ -164,9 +196,36 @@ impl AppSettings {
         if trimmed.is_empty() {
             return;
         }
-        self.filter_history.retain(|q| q != trimmed);
-        self.filter_history.insert(0, trimmed.to_string());
-        self.filter_history.truncate(15);
+        if let Some(pos) = self.filter_entries.iter().position(|e| e.filter == trimmed) {
+            // Preserve user-curated named/described presets in their manual order;
+            // move unnamed ad-hoc history queries to the top.
+            let is_unnamed = self.filter_entries[pos].name.trim().is_empty()
+                && self.filter_entries[pos].description.trim().is_empty();
+            if is_unnamed && pos > 0 {
+                let entry = self.filter_entries.remove(pos);
+                self.filter_entries.insert(0, entry);
+            }
+        } else {
+            self.filter_entries.insert(
+                0,
+                FilterHistoryEntry {
+                    name: String::new(),
+                    filter: trimmed.to_string(),
+                    description: String::new(),
+                },
+            );
+            // Cap unnamed history entries at 25 while never pruning named/described presets.
+            let mut unnamed_seen = 0usize;
+            self.filter_entries.retain(|e| {
+                let is_unnamed = e.name.trim().is_empty() && e.description.trim().is_empty();
+                if !is_unnamed {
+                    return true;
+                }
+                unnamed_seen += 1;
+                unnamed_seen <= 25
+            });
+        }
+        self.sync_filter_history_strings();
     }
 
     pub fn record_recent_folder(&mut self, folder: &Path) {

@@ -28,3 +28,6 @@
 Thumbs.db
 desktop.ini
 
+# Local AI agent instructions
+AGENTS.md
+

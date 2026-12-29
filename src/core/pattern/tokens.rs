@@ -94,9 +94,9 @@ pub(super) fn resolve_token(
                 Some(t.to_string())
             }
         }
-        "%tracktotal%" => Some(tags.track_total.clone()),
-        "%disc%" => Some(tags.disc.clone()),
-        "%disctotal%" => Some(tags.disc_total.clone()),
+        "%tracktotal%" | "%totaltracks%" => Some(tags.track_total.clone()),
+        "%disc%" | "%discnumber%" => Some(tags.disc.clone()),
+        "%disctotal%" | "%totaldiscs%" => Some(tags.disc_total.clone()),
         "%genre%" => Some(tags.genre.clone()),
         "%comment%" => Some(tags.comment.clone()),
         "%_counter%" => Some(ctx.counter.to_string()),
@@ -196,9 +196,40 @@ pub(super) fn resolve_token(
         "%_total_time2%" => Some(format_total_duration(ctx.total_duration_secs, true)),
         "%_total_size%" => Some(format_human_size(ctx.total_size_bytes)),
         "%_total_size_raw%" => Some(ctx.total_size_bytes.to_string()),
-        "%_file_size%" => ctx.track.map(|tr| tr.file_size_bytes.to_string()),
-        "%_file_mod_date%" => ctx.track.map(|tr| tr.file_mod_date.clone()),
-        "%_file_create_date%" => ctx.track.map(|tr| tr.file_create_date.clone()),
+        "%_file_size%" | "%_file_size_bytes%" => {
+            ctx.track.map(|tr| tr.file_size_bytes.to_string())
+        }
+        "%_file_size_kb%" => ctx.track.map(|tr| (tr.file_size_bytes / 1024).to_string()),
+        "%_file_size_mb%" => ctx
+            .track
+            .map(|tr| format!("{:.2}", tr.file_size_bytes as f64 / 1_048_576.0)),
+        "%_file_mod_date%" | "%_file_mod_datetime%" => {
+            ctx.track.map(|tr| tr.file_mod_date.clone())
+        }
+        "%_file_mod_datetime_raw%" => ctx.track.map(|tr| {
+            std::fs::metadata(&tr.path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs().to_string())
+                .unwrap_or_default()
+        }),
+        "%_file_create_date%" | "%_file_create_datetime%" => {
+            ctx.track.map(|tr| tr.file_create_date.clone())
+        }
+        "%_file_create_datetime_raw%" => ctx.track.map(|tr| {
+            std::fs::metadata(&tr.path)
+                .ok()
+                .and_then(|m| m.created().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs().to_string())
+                .unwrap_or_default()
+        }),
+        "%_id3v2_character_encoding%"
+        | "%_id3v2_unknown_frames%"
+        | "%_video_height%"
+        | "%_video_width%"
+        | "%_video_bitrate%" => Some(String::new()),
         "%_volume%" => ctx.track.map(|tr| get_volume_label(&tr.path)),
         "%_codec%" => ctx.track.map(|tr| tr.properties.format_name.clone()),
         "%_vbr%" => ctx.track.map(|tr| match tr.properties.is_vbr {
@@ -292,7 +323,7 @@ pub(super) fn resolve_token(
             if key.is_empty() || key.starts_with('_') {
                 None
             } else {
-                Some(tags.get_extra_joined(key))
+                Some(tags.get_field_with_aliases(key))
             }
         }
     }

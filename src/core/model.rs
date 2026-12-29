@@ -384,6 +384,36 @@ impl TagData {
         }
     }
 
+    /// Resolves a field by name, falling back across common Mp3tag/lofty field aliases
+    /// (e.g. `UNSYNCEDLYRICS` <-> `LYRICS`, `GROUPING` <-> `CONTENTGROUP`).
+    pub fn get_field_with_aliases(&self, name: &str) -> String {
+        let direct = self.get_any(name);
+        if !direct.is_empty() {
+            return direct;
+        }
+        let upper = name.trim().trim_matches('%').to_ascii_uppercase();
+        let alias = match upper.as_str() {
+            "UNSYNCEDLYRICS" => Some("LYRICS"),
+            "LYRICS" => Some("UNSYNCEDLYRICS"),
+            "SETSUBTITLE" => Some("DISCSUBTITLE"),
+            "DISCSUBTITLE" => Some("SETSUBTITLE"),
+            "GROUPING" => Some("CONTENTGROUP"),
+            "CONTENTGROUP" => Some("GROUPING"),
+            "MIXARTIST" => Some("REMIXER"),
+            "REMIXER" => Some("MIXARTIST"),
+            "MOVEMENTNAME" => Some("MOVEMENT"),
+            "MOVEMENT" => Some("MOVEMENTNAME"),
+            "ORGANIZATION" => Some("LABEL"),
+            "LABEL" => Some("ORGANIZATION"),
+            "ORIGYEAR" => Some("ORIGINALDATE"),
+            "ORIGINALDATE" => Some("ORIGYEAR"),
+            "POPULARIMETER" => Some("RATING"),
+            "RATING" => Some("POPULARIMETER"),
+            _ => None,
+        };
+        alias.map(|a| self.get_any(a)).unwrap_or_default()
+    }
+
     pub fn get_any_values(&self, name: &str) -> Vec<String> {
         if let Some(fk) = FieldKey::from_name(name) {
             let v = self.get(fk);

@@ -40,7 +40,7 @@ pub use crate::core::platform::split_command_args;
 
 pub use dialogs::{
     BatchDialogState, ColumnsDialogState, ExportDialogState, ExtendedTagsDialogState,
-    ManageCoversDialogState, OnlineSearchDialogState, OptionsDialogState,
+    FilterHistoryDialogState, ManageCoversDialogState, OnlineSearchDialogState, OptionsDialogState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -56,6 +56,7 @@ pub enum ActiveDialog {
     QuickAction,
     BatchActions,
     ExtendedTags,
+    FilterHistory,
     Export,
     MusicBrainz,
     Columns,
@@ -95,6 +96,7 @@ pub struct DialogState {
     pub numbering: NumberingOptions,
     pub batch: BatchDialogState,
     pub extended: ExtendedTagsDialogState,
+    pub filter_history: FilterHistoryDialogState,
     pub export: ExportDialogState,
     pub online: OnlineSearchDialogState,
     pub options: OptionsDialogState,
@@ -133,6 +135,7 @@ pub struct KrateApp {
     pub last_clicked_edit_field: String,
 
     pub filter_focus_requested: bool,
+    pub filter_dirty_for_history: bool,
     pub inline_edit: Option<InlineCellEdit>,
     pub tag_clipboard: Vec<(TagData, Option<Vec<CoverArt>>)>,
 
@@ -285,6 +288,7 @@ impl KrateApp {
             ws,
             last_clicked_edit_field,
             filter_focus_requested: false,
+            filter_dirty_for_history: false,
             inline_edit: None,
             tag_clipboard: Vec::new(),
             editor_buffers: HashMap::new(),
@@ -413,6 +417,7 @@ impl eframe::App for KrateApp {
 
         toolbar::show_toolbar(self, ui);
         status::show_status_bar(self, ui);
+        table::show_filter_bar(self, ui);
         editor::show_editor_panel(self, ui);
         table::show_table_panel(self, ui);
         dialogs::show_dialogs(self, &ctx);

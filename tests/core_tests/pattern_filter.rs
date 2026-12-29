@@ -792,3 +792,69 @@ fn scripting_functions_placeholders_rename_rules_and_natural_sort_work() {
     );
 }
 
+#[test]
+fn mp3tag_filter_bar_functions_info_fields_and_history_work() {
+    use krate::core::settings::{AppSettings, FilterHistoryEntry};
+
+    let mut tr = make_track(100, "01.flac", "Bohemian Rhapsody", "Hidden Orchestra", "Archipelago");
+    tr.current_tags.disc = "2".to_string();
+    tr.current_tags.set_any("LYRICS", "Instrumental track".to_string());
+    tr.current_tags.set_any("CONTENTGROUP", "Live Session".to_string());
+    tr.file_size_bytes = 2_097_152; // 2048 KB / 2.00 MB
+
+    // New functions: $fmtNum, $ord, $sort, $strrstr, $uuid, $getEnv
+    assert_eq!(format_track_template(&tr, 1, 1, "$fmtNum(1234567)", false), "1,234,567");
+    assert_eq!(format_track_template(&tr, 1, 1, "$fmtNum(-1234.50)", false), "-1,234.50");
+    assert_eq!(format_track_template(&tr, 1, 1, "$ord(A)", false), "65");
+    assert_eq!(format_track_template(&tr, 1, 1, "$sort(c;a;b,;)", false), "a;b;c");
+    assert_eq!(format_track_template(&tr, 1, 1, "$strrstr(ababa,ba)", false), "4");
+    let uid = format_track_template(&tr, 1, 1, "$uuid()", false);
+    assert_eq!(uid.len(), 36);
+    assert_eq!(uid.chars().nth(14), Some('4'));
+
+    // New info placeholders
+    assert_eq!(
+        format_track_template(&tr, 1, 1, "%_file_size_bytes%|%_file_size_kb%|%_file_size_mb%", false),
+        "2097152|2048|2.00"
+    );
+    assert_eq!(
+        format_track_template(&tr, 1, 1, "%discnumber%|%unsyncedlyrics%|%grouping%", false),
+        "2|Instrumental track|Live Session"
+    );
+
+    // Filter ABSENT, phrase HAS, boolean HAS, field aliases, info size fields
+    assert!(CompiledFilter::parse("artist HAS \"Hidden Orchestra\"").matches(&tr, false));
+    assert!(CompiledFilter::parse("artist HAS Orchestra AND artist HAS Hidden").matches(&tr, false));
+    assert!(!CompiledFilter::parse("artist HAS \"Orchestra MissingWord\"").matches(&tr, false));
+    assert!(CompiledFilter::parse("discnumber EQUAL 2").matches(&tr, false));
+    assert!(CompiledFilter::parse("unsyncedlyrics PRESENT").matches(&tr, false));
+    assert!(CompiledFilter::parse("grouping HAS session").matches(&tr, false));
+    assert!(CompiledFilter::parse("composer ABSENT").matches(&tr, false));
+    assert!(CompiledFilter::parse("ABSENT composer").matches(&tr, false));
+    assert!(!CompiledFilter::parse("artist ABSENT").matches(&tr, false));
+    assert!(CompiledFilter::parse("%_file_size_kb% GREATER 1000").matches(&tr, false));
+
+    // FilterHistoryEntry + legacy migration + preset preservation
+    let mut settings = AppSettings {
+        filter_history: vec!["artist IS Queen".to_string()],
+        ..Default::default()
+    };
+    settings.normalize();
+    assert_eq!(settings.filter_entries.len(), 1);
+    assert_eq!(settings.filter_entries[0].filter, "artist IS Queen");
+
+    settings.filter_entries.push(FilterHistoryEntry {
+        name: "FLAC Lossless".to_string(),
+        filter: "%_extension% IS flac".to_string(),
+        description: "Only FLAC files".to_string(),
+    });
+    settings.record_filter_history("%_extension% IS flac");
+    // Named preset retains its name, description, and manual position
+    assert_eq!(settings.filter_entries[1].name, "FLAC Lossless");
+    assert_eq!(settings.filter_entries[1].description, "Only FLAC files");
+    settings.record_filter_history("bpm > 120");
+    assert_eq!(settings.filter_entries[0].filter, "bpm > 120");
+    assert_eq!(settings.filter_history[0], "bpm > 120");
+}
+
+

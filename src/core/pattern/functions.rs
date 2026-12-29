@@ -6,7 +6,7 @@ use regex::{Regex, RegexBuilder};
 use super::eval::{EvalState, TemplateArg, TemplateContext};
 use super::rename::sanitize_segment_with;
 use crate::core::date::{format_unix_date, parse_date_input_to_unix};
-use crate::core::text_util::levenshtein_distance;
+use crate::core::text_util::{cmp_ignore_case, levenshtein_distance};
 
 thread_local! {
     static REGEXP_CACHE: RefCell<HashMap<(String, bool), Option<Regex>>> =
@@ -166,6 +166,35 @@ fn format_duration_value(raw_val: &str, unit: &str, show_hours: bool, show_ms: b
         format!("{base}.{ms_part:03}")
     } else {
         base
+    }
+}
+
+fn format_thousands_num(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    let (sign, rest) = if let Some(r) = s.strip_prefix('-') {
+        ("-", r)
+    } else {
+        ("", s)
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return s.to_string();
+    }
+    let mut grouped = String::with_capacity(int_part.len() + int_part.len() / 3 + 1);
+    for (idx, ch) in int_part.chars().enumerate() {
+        if idx > 0 && (int_part.len() - idx) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    match frac_part {
+        Some(f) => format!("{sign}{grouped}.{f}"),
+        None => format!("{sign}{grouped}"),
     }
 }
 
@@ -647,7 +676,7 @@ pub(super) fn eval_function_args<A: TemplateArg>(
                 "0".to_string()
             }
         }
-        "strrchr" => {
+        "strrchr" | "strrstr" => {
             let hay = args
                 .first()
                 .map(|a| eval_arg(ctx, a, pad, state))
@@ -663,6 +692,98 @@ pub(super) fn eval_function_args<A: TemplateArg>(
             } else {
                 "0".to_string()
             }
+        }
+        "fmtnum" => {
+            let raw = args
+                .first()
+                .map(|a| eval_arg(ctx, a, pad, state))
+                .unwrap_or_default();
+            format_thousands_num(raw.trim())
+        }
+        "getenv" => {
+            let key = args
+                .first()
+                .map(|a| eval_arg(ctx, a, false, state))
+                .unwrap_or_default();
+            let trimmed = key.trim();
+            if trimmed.eq_ignore_ascii_case("KRATEAPP")
+                || trimmed.eq_ignore_ascii_case("MP3TAGAPP")
+            {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.display().to_string()))
+                    .unwrap_or_default()
+            } else if trimmed.eq_ignore_ascii_case("KRATEAPPDATA")
+                || trimmed.eq_ignore_ascii_case("MP3TAGAPPDATA")
+            {
+                crate::core::platform::app_config_dir("")
+                    .display()
+                    .to_string()
+            } else if trimmed.is_empty() {
+                String::new()
+            } else {
+                std::env::var(trimmed).unwrap_or_default()
+            }
+        }
+        "ord" => {
+            let val = args
+                .first()
+                .map(|a| eval_arg(ctx, a, pad, state))
+                .unwrap_or_default();
+            val.chars()
+                .next()
+                .map(|c| (c as u32).to_string())
+                .unwrap_or_default()
+        }
+        "sort" => {
+            let val = args
+                .first()
+                .map(|a| eval_arg(ctx, a, pad, state))
+                .unwrap_or_default();
+            let sep = args
+                .get(1)
+                .map(|a| eval_arg(ctx, a, false, state))
+                .unwrap_or_default();
+            if sep.is_empty() {
+                let mut chars: Vec<char> = val.chars().collect();
+                chars.sort_by(|a, b| {
+                    a.to_lowercase()
+                        .cmp(b.to_lowercase())
+                        .then_with(|| a.cmp(b))
+                });
+                chars.into_iter().collect()
+            } else {
+                let mut parts: Vec<&str> = val.split(&sep).collect();
+                parts.sort_by(|a, b| cmp_ignore_case(a, b));
+                parts.join(&sep)
+            }
+        }
+        "uuid" => {
+            let r1 = next_pseudo_rand();
+            let r2 = next_pseudo_rand();
+            let b = [
+                (r1 >> 56) as u8,
+                (r1 >> 48) as u8,
+                (r1 >> 40) as u8,
+                (r1 >> 32) as u8,
+                (r1 >> 24) as u8,
+                (r1 >> 16) as u8,
+                (((r1 >> 8) as u8) & 0x0f) | 0x40,
+                r1 as u8,
+                (((r2 >> 56) as u8) & 0x3f) | 0x80,
+                (r2 >> 48) as u8,
+                (r2 >> 40) as u8,
+                (r2 >> 32) as u8,
+                (r2 >> 24) as u8,
+                (r2 >> 16) as u8,
+                (r2 >> 8) as u8,
+                r2 as u8,
+            ];
+            format!(
+                "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+            )
         }
         "replace" => {
             let mut val = args
