@@ -439,7 +439,6 @@ define_strings!(
     // Online tag sources dialog
     dlg_mb_title,
     lbl_provider,
-    lbl_discogs_token,
     lbl_artist,
     lbl_album_barcode,
     hint_album_barcode,

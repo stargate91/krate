@@ -163,13 +163,13 @@ pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> 
         .first()
         .and_then(|c| c.artist.as_ref().and_then(|a| a.id.clone()))
         .unwrap_or_default();
-    let year = r
-        .date
-        .as_deref()
-        .unwrap_or("")
-        .chars()
-        .take(4)
-        .collect::<String>();
+    let raw_date = r.date.as_deref().unwrap_or("").trim();
+    let year = raw_date.chars().take(4).collect::<String>();
+    let release_date = if raw_date.len() > 4 {
+        raw_date.to_string()
+    } else {
+        String::new()
+    };
     let label = r
         .label_info
         .first()
@@ -235,12 +235,18 @@ pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> 
         }
     }
 
+    let release_url = if r.id.is_empty() {
+        String::new()
+    } else {
+        format!("https://musicbrainz.org/release/{}", r.id)
+    };
     Ok(MbReleaseDetail {
         mb_album_id: r.id.clone(),
         id: r.id,
         title: r.title,
         artist: album_artist,
         year,
+        release_date,
         genre: String::new(),
         label,
         catalog_no,
@@ -249,9 +255,11 @@ pub fn parse_mb_release_json(json_str: &str) -> Result<MbReleaseDetail, String> 
         release_type,
         mb_artist_id,
         release_group_id,
+        release_url,
         tracks,
         disc_total,
         credits: Vec::new(),
+        ..Default::default()
     })
 }
 

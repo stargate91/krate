@@ -579,6 +579,7 @@ fn extracted_core_helpers_cue_online_and_cover_modify() {
                 isrc: "ISRC2".to_string(),
             },
         ],
+        ..Default::default()
     };
     let cov = CoverArt::from_bytes("image/png", vec![1, 2, 3]);
     let fields = OnlineImportFields::default();

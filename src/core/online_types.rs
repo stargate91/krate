@@ -75,12 +75,14 @@ pub struct MbTrackEntry {
     pub isrc: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MbReleaseDetail {
     pub id: String,
     pub title: String,
     pub artist: String,
     pub year: String,
+    #[serde(default)]
+    pub release_date: String,
     pub genre: String,
     pub label: String,
     pub catalog_no: String,
@@ -90,9 +92,17 @@ pub struct MbReleaseDetail {
     pub mb_album_id: String,
     pub mb_artist_id: String,
     pub release_group_id: String,
+    #[serde(default)]
+    pub release_url: String,
+    #[serde(default)]
+    pub discogs_release_id: String,
     pub tracks: Vec<MbTrackEntry>,
     pub disc_total: u32,
     pub credits: Vec<(String, String)>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,11 +112,17 @@ pub struct OnlineImportFields {
     pub album: bool,
     pub album_artist: bool,
     pub year: bool,
+    #[serde(default = "default_true")]
+    pub release_time: bool,
     pub track: bool,
     pub disc: bool,
     pub genre: bool,
     pub label_catno: bool,
     pub ids_and_isrc: bool,
+    #[serde(default = "default_true")]
+    pub release_url: bool,
+    #[serde(default = "default_true")]
+    pub discogs_release_id: bool,
     pub release_meta: bool,
     pub cover: bool,
 }
@@ -119,11 +135,14 @@ impl Default for OnlineImportFields {
             album: true,
             album_artist: true,
             year: true,
+            release_time: true,
             track: true,
             disc: true,
             genre: true,
             label_catno: true,
             ids_and_isrc: true,
+            release_url: true,
+            discogs_release_id: true,
             release_meta: true,
             cover: true,
         }

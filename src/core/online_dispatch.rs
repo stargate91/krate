@@ -24,7 +24,6 @@ pub struct OnlineSearchRequest {
     pub artist: String,
     pub album: String,
     pub discogs_mode: DiscogsSearchMode,
-    pub discogs_token: String,
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
     pub acoustid_api_key: String,
@@ -39,7 +38,6 @@ pub struct OnlineReleaseFetchRequest {
     pub fetch_cover: bool,
     pub mb_cover_resolution: CoverResolution,
     pub mb_fetch_all_covers: bool,
-    pub discogs_token: String,
     pub discogs_multi_cover: bool,
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
@@ -83,25 +81,25 @@ fn build_release_cache_key(req: &OnlineReleaseFetchRequest) -> String {
     let id = req.id.trim();
     match &req.provider {
         OnlineProvider::MusicBrainz | OnlineProvider::AcoustId => format!(
-            "release|{prov}|{id}|cov={}|res={:?}|all={}",
+            "release_v2|{prov}|{id}|cov={}|res={:?}|all={}",
             req.fetch_cover, req.mb_cover_resolution, req.mb_fetch_all_covers
         ),
         OnlineProvider::Discogs => format!(
-            "release|Discogs|{id}|cov={}|multi={}",
+            "release_v2|Discogs|{id}|cov={}|multi={}",
             req.fetch_cover, req.discogs_multi_cover
         ),
         OnlineProvider::AppleMusic | OnlineProvider::Itunes => format!(
-            "release|{prov}|{id}|cov={}|c={}|sz={}",
+            "release_v2|{prov}|{id}|cov={}|c={}|sz={}",
             req.fetch_cover, req.itunes_opts.country, req.itunes_opts.cover_size
         ),
         OnlineProvider::Bandcamp => format!(
-            "release|Bandcamp|{id}|cov={}|df={:?}|hq={}|tr={}",
+            "release_v2|Bandcamp|{id}|cov={}|df={:?}|hq={}|tr={}",
             req.fetch_cover,
             req.bandcamp_opts.date_format,
             req.bandcamp_opts.highest_quality_cover,
             req.bandcamp_opts.include_tracks
         ),
-        _ => format!("release|{prov}|{id}|cov={}", req.fetch_cover),
+        _ => format!("release_v2|{prov}|{id}|cov={}", req.fetch_cover),
     }
 }
 
@@ -162,7 +160,6 @@ pub fn execute_online_search_cached(
             &req.artist,
             &req.album,
             req.discogs_mode,
-            &req.discogs_token,
         ),
         OnlineProvider::AppleMusic => search_itunes_with_options(
             &req.artist,
@@ -252,12 +249,7 @@ pub fn execute_online_release_fetch_cached(
         }
         OnlineProvider::Discogs => {
             let max_imgs = if req.discogs_multi_cover { 5 } else { 1 };
-            fetch_discogs_release_and_covers(
-                &req.id,
-                &req.discogs_token,
-                req.fetch_cover,
-                max_imgs,
-            )
+            fetch_discogs_release_and_covers(&req.id, req.fetch_cover, max_imgs)
         }
         OnlineProvider::AppleMusic => {
             let (d, c_opt) = fetch_itunes_release_with_options(

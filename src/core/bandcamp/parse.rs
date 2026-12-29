@@ -293,21 +293,16 @@ pub fn parse_bandcamp_release_html(
         artist: album_artist,
         year,
         genre,
-        label: String::new(),
-        catalog_no: String::new(),
-        country: String::new(),
-        barcode: String::new(),
         release_type: tralbum
             .get("item_type")
             .and_then(|v| v.as_str())
             .unwrap_or("album")
             .to_string(),
-        mb_album_id: String::new(),
-        mb_artist_id: String::new(),
-        release_group_id: String::new(),
+        release_url: url.trim().to_string(),
         tracks,
         disc_total: 1,
         credits,
+        ..Default::default()
     };
     Ok((detail, cover_url))
 }

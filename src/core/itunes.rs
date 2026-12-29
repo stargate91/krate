@@ -186,26 +186,36 @@ pub fn parse_itunes_release_json(
         })
         .collect();
 
+    let raw_rel_date = json_extract_string(rel_obj, "releaseDate");
+    let release_date: String = raw_rel_date
+        .split('T')
+        .next()
+        .map(str::trim)
+        .filter(|d| d.len() > 4)
+        .unwrap_or("")
+        .to_string();
+    let raw_view_url = json_extract_string(rel_obj, "collectionViewUrl");
+    let release_url = if opts.apple_music_mode {
+        raw_view_url.replace("itunes.apple.com", "music.apple.com")
+    } else {
+        raw_view_url
+    };
+
     let detail = MbReleaseDetail {
         id,
         title: json_extract_string(rel_obj, "collectionName"),
         artist: album_artist,
-        year: json_extract_string(rel_obj, "releaseDate")
-            .chars()
-            .take(4)
-            .collect(),
+        year: raw_rel_date.chars().take(4).collect(),
+        release_date,
         genre: json_extract_string(rel_obj, "primaryGenreName"),
         label: json_extract_string(rel_obj, "copyright"),
         catalog_no: String::new(),
         country: json_extract_string(rel_obj, "country"),
-        barcode: String::new(),
-        release_type: String::new(),
-        mb_album_id: String::new(),
-        mb_artist_id: String::new(),
-        release_group_id: String::new(),
+        release_url,
         tracks,
         disc_total,
         credits,
+        ..Default::default()
     };
     Ok((detail, cover_url))
 }

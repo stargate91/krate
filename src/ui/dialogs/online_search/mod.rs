@@ -12,7 +12,7 @@ use crate::core::online_types::{
 };
 use crate::ui::cover_preview::show_cover_lightbox_window;
 use crate::ui::dialogs::dialog_footer;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -90,6 +90,39 @@ impl Default for OnlineSearchDialogState {
     }
 }
 
+pub(super) fn left_cell_label(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    text: impl Into<egui::WidgetText>,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(egui::Label::new(text).truncate());
+        },
+    );
+}
+
+pub(super) fn left_cell_selectable(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    selected: bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            ui.selectable_label(selected, text)
+        },
+    )
+    .inner
+}
+
 fn dispatch_search(app: &mut KrateApp) {
     let sample_path = app
         .dialogs
@@ -127,7 +160,6 @@ fn dispatch_search(app: &mut KrateApp) {
         artist: app.dialogs.online.artist_query.clone(),
         album: app.dialogs.online.album_query.clone(),
         discogs_mode: app.dialogs.online.discogs_mode,
-        discogs_token: app.settings.discogs_token.clone(),
         itunes_opts: app.dialogs.online.itunes_opts.clone(),
         bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
         acoustid_api_key: app.settings.acoustid_api_key.clone(),
@@ -155,8 +187,7 @@ fn dispatch_fetch_release(app: &mut KrateApp, rel_id: String, force_all_covers: 
         fetch_cover: true,
         mb_cover_resolution: app.dialogs.online.cover_resolution,
         mb_fetch_all_covers: force_all_covers || app.dialogs.online.fetch_all_covers,
-        discogs_token: app.settings.discogs_token.clone(),
-        discogs_multi_cover: force_all_covers || app.settings.discogs_fetch_all_covers,
+        discogs_multi_cover: force_all_covers,
         itunes_opts: app.dialogs.online.itunes_opts.clone(),
         bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
         web_sources: app.definitions.web_sources.clone(),
@@ -172,16 +203,29 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply_release = false;
 
-    let (win_title, default_w) = match app.dialogs.online.step {
+    let screen = ctx.content_rect();
+    let (win_id, win_title, default_size, min_size, max_size) = match app.dialogs.online.step {
         OnlineSearchStep::SearchBy => {
             let src_desc = if app.dialogs.online.provider == OnlineProvider::Discogs {
                 format!("Discogs ({})", app.dialogs.online.discogs_mode.label())
             } else {
                 app.dialogs.online.provider.label()
             };
-            (format!("Search by — {src_desc}"), 380.0)
+            (
+                "online_step_search_v2",
+                format!("Search by — {src_desc}"),
+                egui::vec2(390.0, 140.0),
+                egui::vec2(320.0, 120.0),
+                egui::vec2(580.0, 260.0),
+            )
         }
-        OnlineSearchStep::ResultsList => ("List of search results...".to_string(), 700.0),
+        OnlineSearchStep::ResultsList => (
+            "online_step_results_v2",
+            "List of search results...".to_string(),
+            egui::vec2(720.0, 360.0),
+            egui::vec2(520.0, 250.0),
+            screen.size() * 0.92,
+        ),
         OnlineSearchStep::AdjustTags => {
             let sub = app
                 .dialogs
@@ -190,14 +234,29 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 .as_ref()
                 .map(|d| format!("{}: {} - {}", app.dialogs.online.provider.label(), d.artist, d.title))
                 .unwrap_or_else(|| "Adjust tag information".to_string());
-            (sub, 860.0)
+            (
+                "online_step_adjust_v2",
+                sub,
+                egui::vec2(960.0, 560.0),
+                egui::vec2(740.0, 440.0),
+                screen.size() * 0.94,
+            )
         }
     };
 
+    let clamped_default = egui::vec2(
+        default_size.x.min(max_size.x.max(min_size.x)),
+        default_size.y.min(max_size.y.max(min_size.y)),
+    );
+    let default_pos = screen.center() - clamped_default * 0.5;
+
     egui::Window::new(win_title)
-        .id(egui::Id::unique("online_tag_source_wizard"))
+        .id(egui::Id::unique(win_id))
         .open(&mut open)
-        .default_width(default_w)
+        .default_pos(default_pos)
+        .default_size(clamped_default)
+        .min_size(min_size)
+        .max_size(max_size)
         .resizable(true)
         .show(ctx, |ui| match app.dialogs.online.step {
             OnlineSearchStep::SearchBy => render_step_search_by(app, s, ui),
@@ -244,79 +303,83 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
 fn render_step_search_by(app: &mut KrateApp, s: &crate::core::i18n::Strings, ui: &mut egui::Ui) {
     let mut start_search = false;
+    let label_w = 88.0;
 
-    egui::Grid::new("online_search_by_grid")
-        .num_columns(2)
-        .spacing([10.0, 8.0])
-        .show(ui, |ui| {
-            if !matches!(
-                app.dialogs.online.provider,
-                OnlineProvider::AcoustId | OnlineProvider::GnuDb
-            ) {
-                let hide_artist = app.dialogs.online.provider == OnlineProvider::Discogs
-                    && app.dialogs.online.discogs_mode == DiscogsSearchMode::ReleaseId;
-                if !hide_artist {
-                    ui.label(s.lbl_artist);
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut app.dialogs.online.artist_query)
-                            .desired_width(250.0),
-                    );
-                    if r.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
-                        start_search = true;
-                    }
-                    ui.end_row();
-                }
-                let sec_lbl = if app.dialogs.online.provider == OnlineProvider::Discogs {
-                    app.dialogs.online.discogs_mode.secondary_label()
-                } else {
-                    s.lbl_album_barcode
-                };
-                ui.label(sec_lbl);
-                let r2 = ui.add(
-                    egui::TextEdit::singleline(&mut app.dialogs.online.album_query)
-                        .desired_width(250.0)
-                        .hint_text(s.hint_album_barcode),
+    if !matches!(
+        app.dialogs.online.provider,
+        OnlineProvider::AcoustId | OnlineProvider::GnuDb
+    ) {
+        let hide_artist = app.dialogs.online.provider == OnlineProvider::Discogs
+            && app.dialogs.online.discogs_mode == DiscogsSearchMode::ReleaseId;
+        if !hide_artist {
+            ui.horizontal(|ui| {
+                ui.add_sized([label_w, 20.0], egui::Label::new(s.lbl_artist));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut app.dialogs.online.artist_query)
+                        .desired_width(f32::INFINITY),
                 );
-                if r2.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+                if r.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
                     start_search = true;
                 }
-                ui.end_row();
-            } else if app.dialogs.online.provider == OnlineProvider::AcoustId {
-                ui.label("Audio file:");
-                let track_lbl = app
-                    .dialogs
-                    .online
-                    .local_track_ids
-                    .iter()
-                    .flatten()
-                    .next()
-                    .and_then(|id| app.ws.track_by_id(*id))
-                    .map(|t| t.file_name.as_str())
-                    .unwrap_or("(no track selected)");
-                ui.label(track_lbl);
-                ui.end_row();
-                if app.settings.acoustid_api_key.trim().is_empty() {
-                    ui.label("API Key:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.settings.acoustid_api_key)
-                            .password(true)
-                            .desired_width(250.0),
-                    );
-                    ui.end_row();
-                }
-            } else {
-                ui.label("Local tracks:");
-                let cnt = app.dialogs.online.local_track_ids.iter().flatten().count();
-                ui.label(format!("{cnt} track(s) for CD TOC lookup"));
-                ui.end_row();
+            });
+            ui.add_space(4.0);
+        }
+        let sec_lbl = if app.dialogs.online.provider == OnlineProvider::Discogs {
+            app.dialogs.online.discogs_mode.secondary_label()
+        } else {
+            s.lbl_album_barcode
+        };
+        ui.horizontal(|ui| {
+            ui.add_sized([label_w, 20.0], egui::Label::new(sec_lbl));
+            let r2 = ui.add(
+                egui::TextEdit::singleline(&mut app.dialogs.online.album_query)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(s.hint_album_barcode),
+            );
+            if r2.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+                start_search = true;
             }
         });
+    } else if app.dialogs.online.provider == OnlineProvider::AcoustId {
+        ui.horizontal(|ui| {
+            ui.add_sized([label_w, 20.0], egui::Label::new("Audio file:"));
+            let track_lbl = app
+                .dialogs
+                .online
+                .local_track_ids
+                .iter()
+                .flatten()
+                .next()
+                .and_then(|id| app.ws.track_by_id(*id))
+                .map(|t| t.file_name.as_str())
+                .unwrap_or("(no track selected)");
+            ui.add(egui::Label::new(track_lbl).truncate());
+        });
+        if app.settings.acoustid_api_key.trim().is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_sized([label_w, 20.0], egui::Label::new("API Key:"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.settings.acoustid_api_key)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        }
+    } else {
+        ui.horizontal(|ui| {
+            ui.add_sized([label_w, 20.0], egui::Label::new("Local tracks:"));
+            let cnt = app.dialogs.online.local_track_ids.iter().flatten().count();
+            ui.label(format!("{cnt} track(s) for CD TOC lookup"));
+        });
+    }
 
     if let Some(err) = &app.dialogs.online.error {
         ui.add_space(4.0);
         ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ui.ctx()).danger));
     }
 
+    ui.add_space(6.0);
     ui.separator();
     dialog_footer(ui, |ui| {
         if ui.button(s.btn_cancel).clicked() {
@@ -360,54 +423,76 @@ fn render_step_results_list(
 
     ui.add_space(4.0);
     let mut fetch_selected = false;
+    let list_outer_w = ui.available_width();
+    let list_outer_h = (ui.available_height() - 42.0).max(190.0);
 
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        krate_scroll_vertical(ui, "online_results_table_scroll", Some(300.0), |ui| {
-            if app.dialogs.online.results.is_empty() && !app.dialogs.online.loading {
-                ui.label(
-                    egui::RichText::new("No results found. Click '< Back' to refine your search.")
-                        .color(ui.visuals().weak_text_color()),
-                );
-                return;
-            }
-            egui::Grid::new("online_results_grid")
-                .striped(true)
-                .num_columns(6)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    ui.strong("Album");
-                    ui.strong("Artist");
-                    ui.strong("Year");
-                    ui.strong("Country");
-                    ui.strong("Tracks");
-                    ui.strong("Label / Score");
-                    ui.end_row();
-
-                    for (idx, rel) in app.dialogs.online.results.iter().enumerate() {
-                        let selected = app.dialogs.online.selected_result_idx == Some(idx);
-                        let resp = ui.selectable_label(selected, &rel.title);
-                        if resp.clicked() {
-                            app.dialogs.online.selected_result_idx = Some(idx);
-                        }
-                        if resp.double_clicked() && !app.dialogs.online.loading {
-                            app.dialogs.online.selected_result_idx = Some(idx);
-                            fetch_selected = true;
-                        }
-                        ui.label(&rel.artist);
-                        ui.label(&rel.date);
-                        ui.label(&rel.country);
-                        ui.label(rel.track_count.to_string());
-                        let extra = if rel.label.is_empty() {
-                            format!("{}%", rel.score)
-                        } else {
-                            format!("{} ({}%)", rel.label, rel.score)
-                        };
-                        ui.label(extra);
-                        ui.end_row();
+    ui.allocate_ui_with_layout(
+        egui::vec2(list_outer_w, list_outer_h),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let inner_w = ui.available_width();
+                let inner_h = ui.available_height().max(170.0);
+                ui.set_min_size(egui::vec2(inner_w, inner_h));
+                krate_scroll_vertical_fill(ui, "online_results_table_scroll", inner_h, |ui| {
+                    if app.dialogs.online.results.is_empty() && !app.dialogs.online.loading {
+                        ui.label(
+                            egui::RichText::new(
+                                "No results found. Click '< Back' to refine your search.",
+                            )
+                            .color(ui.visuals().weak_text_color()),
+                        );
+                        return;
                     }
+                    let tbl_w = (ui.available_width() - 8.0).max(460.0);
+                    let year_w = 50.0;
+                    let country_w = 68.0;
+                    let tracks_w = 48.0;
+                    let rem_w = (tbl_w - year_w - country_w - tracks_w - 60.0).max(200.0);
+                    let album_w = (rem_w * 0.42).floor();
+                    let artist_w = (rem_w * 0.30).floor();
+                    let label_w = (rem_w - album_w - artist_w).max(80.0);
+
+                    egui::Grid::new("online_results_grid")
+                        .striped(true)
+                        .num_columns(6)
+                        .spacing([10.0, 4.0])
+                        .show(ui, |ui| {
+                            left_cell_label(ui, album_w, 18.0, egui::RichText::new("Album").strong());
+                            left_cell_label(ui, artist_w, 18.0, egui::RichText::new("Artist").strong());
+                            left_cell_label(ui, year_w, 18.0, egui::RichText::new("Year").strong());
+                            left_cell_label(ui, country_w, 18.0, egui::RichText::new("Country").strong());
+                            left_cell_label(ui, tracks_w, 18.0, egui::RichText::new("Tracks").strong());
+                            left_cell_label(ui, label_w, 18.0, egui::RichText::new("Label / Score").strong());
+                            ui.end_row();
+
+                            for (idx, rel) in app.dialogs.online.results.iter().enumerate() {
+                                let selected = app.dialogs.online.selected_result_idx == Some(idx);
+                                let resp = left_cell_selectable(ui, album_w, 20.0, selected, &rel.title);
+                                if resp.clicked() {
+                                    app.dialogs.online.selected_result_idx = Some(idx);
+                                }
+                                if resp.double_clicked() && !app.dialogs.online.loading {
+                                    app.dialogs.online.selected_result_idx = Some(idx);
+                                    fetch_selected = true;
+                                }
+                                left_cell_label(ui, artist_w, 20.0, &rel.artist);
+                                left_cell_label(ui, year_w, 20.0, &rel.date);
+                                left_cell_label(ui, country_w, 20.0, &rel.country);
+                                left_cell_label(ui, tracks_w, 20.0, rel.track_count.to_string());
+                                let extra = if rel.label.is_empty() {
+                                    format!("{}%", rel.score)
+                                } else {
+                                    format!("{} ({}%)", rel.label, rel.score)
+                                };
+                                left_cell_label(ui, label_w, 20.0, extra);
+                                ui.end_row();
+                            }
+                        });
                 });
-        });
-    });
+            });
+        },
+    );
 
     ui.separator();
     let can_next = !app.dialogs.online.loading
@@ -493,11 +578,14 @@ fn render_step_adjust_tags(
                     album: false,
                     album_artist: false,
                     year: false,
+                    release_time: false,
                     track: false,
                     disc: false,
                     genre: false,
                     label_catno: false,
                     ids_and_isrc: false,
+                    release_url: false,
+                    discogs_release_id: false,
                     release_meta: false,
                     cover: false,
                 };
@@ -511,6 +599,18 @@ fn render_step_adjust_tags(
                 ui.close();
             }
         });
+
+        if let Some(url) = app
+            .dialogs
+            .online
+            .selected_detail
+            .as_ref()
+            .map(|d| d.release_url.trim())
+            .filter(|u| !u.is_empty())
+        {
+            let link_lbl = format!("This album on {}", app.dialogs.online.provider.label());
+            ui.hyperlink_to(link_lbl, url);
+        }
 
         dialog_footer(ui, |ui| {
             if ui.button(s.btn_cancel).clicked() {

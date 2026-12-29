@@ -31,6 +31,10 @@ struct DiscogsReleaseApi {
     #[serde(default)]
     year: Option<u32>,
     #[serde(default)]
+    released: String,
+    #[serde(default)]
+    uri: String,
+    #[serde(default)]
     country: Option<String>,
     #[serde(default)]
     artists: Vec<DiscogsArtist>,
@@ -320,11 +324,34 @@ pub fn parse_discogs_release_and_images_json(
         })
         .collect();
 
+    let discogs_id = rel.id.to_string();
+    let release_date = normalize_discogs_released(&rel.released);
+    let year = rel
+        .year
+        .filter(|&y| y > 0)
+        .map(|y| y.to_string())
+        .or_else(|| {
+            let y: String = release_date.chars().take(4).collect();
+            (!y.is_empty()).then_some(y)
+        })
+        .unwrap_or_default();
+    let release_url = {
+        let trimmed = rel.uri.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else if trimmed.starts_with('/') {
+            format!("https://www.discogs.com{trimmed}")
+        } else {
+            format!("https://www.discogs.com/release/{discogs_id}")
+        }
+    };
+
     let detail = MbReleaseDetail {
-        id: rel.id.to_string(),
+        id: discogs_id.clone(),
         title: rel.title,
         artist: album_artist,
-        year: rel.year.map(|y| y.to_string()).unwrap_or_default(),
+        year,
+        release_date,
         genre,
         label,
         catalog_no,
@@ -334,12 +361,32 @@ pub fn parse_discogs_release_and_images_json(
         mb_album_id: String::new(),
         mb_artist_id: String::new(),
         release_group_id: String::new(),
+        release_url,
+        discogs_release_id: discogs_id,
         tracks,
         disc_total,
         credits,
     };
 
     Ok((detail, image_urls))
+}
+
+fn normalize_discogs_released(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    if let Some(rest) = t.strip_suffix("-00-00") {
+        let _ = rest;
+        return String::new();
+    }
+    if let Some(ym) = t.strip_suffix("-00") {
+        return ym.to_string();
+    }
+    if t.len() <= 4 {
+        return String::new();
+    }
+    t.to_string()
 }
 
 pub fn parse_discogs_release_json(json_str: &str) -> Result<MbReleaseDetail, String> {
@@ -350,5 +397,33 @@ pub fn parse_discogs_image_urls(json_str: &str) -> Result<Vec<(CoverKind, String
     let rel: DiscogsReleaseApi =
         serde_json::from_str(json_str).map_err(|e| format!("Discogs cover JSON error: {e}"))?;
     Ok(sorted_image_urls(&rel.images))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_discogs_released, parse_discogs_release_json};
+
+    #[test]
+    fn discogs_release_extracts_releasetime_id_and_url() {
+        let json = r#"{
+            "id": 34665859,
+            "title": "Carpet Watcher",
+            "year": 2025,
+            "released": "2025-06-27",
+            "uri": "https://www.discogs.com/release/34665859-Ishome-Carpet-Watcher",
+            "artists": [{"name": "Ishome", "join": ""}],
+            "tracklist": [{"position": "1", "title": "Nonbeliever,or", "duration": "3:52", "type_": "track"}]
+        }"#;
+        let d = parse_discogs_release_json(json).unwrap();
+        assert_eq!(d.year, "2025");
+        assert_eq!(d.release_date, "2025-06-27");
+        assert_eq!(d.discogs_release_id, "34665859");
+        assert_eq!(
+            d.release_url,
+            "https://www.discogs.com/release/34665859-Ishome-Carpet-Watcher"
+        );
+        assert_eq!(normalize_discogs_released("2025-06-00"), "2025-06");
+        assert_eq!(normalize_discogs_released("2025-00-00"), "");
+    }
 }
 

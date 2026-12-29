@@ -8,26 +8,7 @@ use crate::ui::KrateApp;
 use crate::ui::scrollbar::krate_scroll_vertical;
 
 pub(super) fn show_tag_sources_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    let s = app.strings();
-
     krate_scroll_vertical(ui, "options_tag_sources_scroll", Some(320.0), |ui| {
-        ui.strong("Discogs");
-        ui.horizontal(|ui| {
-            ui.label(s.lbl_discogs_token);
-            ui.add(
-                egui::TextEdit::singleline(&mut app.settings.discogs_token)
-                    .password(true)
-                    .hint_text("Optional (built-in Krate key active)")
-                    .desired_width(260.0),
-            );
-        });
-        ui.checkbox(
-            &mut app.settings.discogs_fetch_all_covers,
-            "Fetch multiple cover images by default (up to 5)",
-        );
-
-        ui.add_space(8.0);
-        ui.separator();
         ui.strong("MusicBrainz / Cover Art Archive");
         ui.horizontal(|ui| {
             ui.label("Cover resolution:");

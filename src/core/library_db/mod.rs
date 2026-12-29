@@ -452,7 +452,7 @@ mod tests {
 
         let mut db = LibraryDb::open(&db_path).unwrap();
         let mut settings = AppSettings::default();
-        settings.discogs_token = "tok-123".to_string();
+        settings.acoustid_api_key = "aid-123".to_string();
         settings.custom_genres = vec!["Synthpop".to_string()];
         db.save_app_settings(&settings).unwrap();
 
@@ -508,7 +508,7 @@ mod tests {
         assert!(db.get_fingerprint(&audio_path).is_none());
 
         let loaded_settings = db.load_app_settings().unwrap().unwrap();
-        assert_eq!(loaded_settings.discogs_token, "tok-123");
+        assert_eq!(loaded_settings.acoustid_api_key, "aid-123");
         assert_eq!(loaded_settings.custom_genres, vec!["Synthpop".to_string()]);
         let loaded_sess = db.load_workspace_session().unwrap().unwrap();
         assert_eq!(loaded_sess.filter_query, "artist:foo");
@@ -578,6 +578,7 @@ mod tests {
             }],
             disc_total: 1,
             credits: vec![],
+            ..Default::default()
         };
         let png_1x1 = vec![
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,

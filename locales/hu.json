@@ -310,7 +310,6 @@
 
   "dlg_mb_title": "Online Tag Források (MusicBrainz & Discogs)",
   "lbl_provider": "Forrás:",
-  "lbl_discogs_token": "Discogs Token (opcionális):",
   "lbl_artist": "Előadó:",
   "lbl_album_barcode": "Album / Vonalkód:",
   "hint_album_barcode": "album címe vagy EAN/UPC",

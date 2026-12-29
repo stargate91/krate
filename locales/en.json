@@ -310,7 +310,6 @@
 
   "dlg_mb_title": "Online Tag Sources (MusicBrainz & Discogs)",
   "lbl_provider": "Source:",
-  "lbl_discogs_token": "Discogs Token (optional):",
   "lbl_artist": "Artist:",
   "lbl_album_barcode": "Album / Barcode:",
   "hint_album_barcode": "album title or EAN/UPC",

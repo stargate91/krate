@@ -49,6 +49,8 @@ struct DeezerAlbumApi {
     #[serde(default)]
     id: u64,
     #[serde(default)]
+    link: String,
+    #[serde(default)]
     title: String,
     #[serde(default)]
     upc: String,
@@ -216,23 +218,35 @@ pub fn parse_deezer_release_json(body: &str) -> Result<(MbReleaseDetail, Option<
         })
         .collect();
 
+    let release_url = if !alb.link.trim().is_empty() {
+        alb.link.trim().to_string()
+    } else if alb.id > 0 {
+        format!("https://www.deezer.com/album/{}", alb.id)
+    } else {
+        String::new()
+    };
+    let release_date = if alb.release_date.trim().len() > 4 {
+        alb.release_date.trim().to_string()
+    } else {
+        String::new()
+    };
+
     let detail = MbReleaseDetail {
         id: alb.id.to_string(),
         title: alb.title,
         artist: album_artist,
         year: alb.release_date.chars().take(4).collect(),
+        release_date,
         genre,
         label: alb.label,
         catalog_no: String::new(),
         country: String::new(),
         barcode: alb.upc,
         release_type: alb.record_type,
-        mb_album_id: String::new(),
-        mb_artist_id: String::new(),
-        release_group_id: String::new(),
+        release_url,
         tracks,
         disc_total,
-        credits: Vec::new(),
+        ..Default::default()
     };
     Ok((detail, cover_url))
 }

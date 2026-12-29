@@ -25,11 +25,7 @@ const DISCOGS_CONSUMER_SECRET: &str = match option_env!("DISCOGS_CONSUMER_SECRET
 };
 static DISCOGS_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1100));
 
-fn discogs_auth_header(token: &str) -> Option<String> {
-    let trimmed = token.trim();
-    if !trimmed.is_empty() {
-        return Some(format!("Discogs token={trimmed}"));
-    }
+fn discogs_auth_header() -> Option<String> {
     let key = DISCOGS_CONSUMER_KEY.trim();
     let secret = DISCOGS_CONSUMER_SECRET.trim();
     if !key.is_empty() && !secret.is_empty() {
@@ -156,14 +152,14 @@ pub fn build_discogs_search_url(
     Ok(url)
 }
 
-fn discogs_get_text(url: &str, token: &str, err_msg: &str) -> Result<String, String> {
+fn discogs_get_text(url: &str, err_msg: &str) -> Result<String, String> {
     let agent = build_agent();
     DISCOGS_RATE_LIMITER.wait();
     let mut req = agent
         .get(url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/json");
-    if let Some(auth) = discogs_auth_header(token) {
+    if let Some(auth) = discogs_auth_header() {
         req = req.header("Authorization", &auth);
     }
     req.call()
@@ -175,11 +171,10 @@ fn discogs_get_text(url: &str, token: &str, err_msg: &str) -> Result<String, Str
 
 fn download_discogs_images(
     urls: Vec<(CoverKind, String)>,
-    token: &str,
     max_images: usize,
 ) -> Result<Vec<CoverArt>, String> {
     let agent = build_agent();
-    let auth = discogs_auth_header(token);
+    let auth = discogs_auth_header();
     let mut covers = Vec::new();
     let mut last_err: Option<String> = None;
     for (kind, img_url) in urls.into_iter().take(max_images.max(1)) {
@@ -218,19 +213,14 @@ fn download_discogs_images(
     Ok(covers)
 }
 
-pub fn search_discogs(
-    artist: &str,
-    album: &str,
-    token: &str,
-) -> Result<Vec<MbReleaseSummary>, String> {
-    search_discogs_with_mode(artist, album, DiscogsSearchMode::ArtistAlbum, token)
+pub fn search_discogs(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    search_discogs_with_mode(artist, album, DiscogsSearchMode::ArtistAlbum)
 }
 
 pub fn search_discogs_with_mode(
     artist: &str,
     secondary: &str,
     mode: DiscogsSearchMode,
-    token: &str,
 ) -> Result<Vec<MbReleaseSummary>, String> {
     let artist_t = artist.trim();
     let sec_t = secondary.trim();
@@ -240,7 +230,7 @@ pub fn search_discogs_with_mode(
         if id.is_empty() {
             return Err("Enter a numeric Discogs Release ID.".to_string());
         }
-        let detail = fetch_discogs_release(&id, token)?;
+        let detail = fetch_discogs_release(&id)?;
         return Ok(vec![MbReleaseSummary {
             id: detail.id,
             title: detail.title,
@@ -254,21 +244,20 @@ pub fn search_discogs_with_mode(
         }]);
     }
 
-    if discogs_auth_header(token).is_none() {
+    if discogs_auth_header().is_none() {
         return Err(
-            "Discogs search requires app credentials (.env.local at build time) or a Personal Access Token in Options -> Tag Sources."
-                .to_string(),
+            "Discogs search requires build-time app credentials in .env.local.".to_string(),
         );
     }
 
     let url = build_discogs_search_url(artist_t, sec_t, mode)?;
-    let body = discogs_get_text(&url, token, "Discogs search failed")?;
+    let body = discogs_get_text(&url, "Discogs search failed")?;
     parse_discogs_search_json(&body)
 }
 
-pub fn fetch_discogs_release(release_id: &str, token: &str) -> Result<MbReleaseDetail, String> {
+pub fn fetch_discogs_release(release_id: &str) -> Result<MbReleaseDetail, String> {
     let url = format!("https://api.discogs.com/releases/{}", release_id.trim());
-    let body = discogs_get_text(&url, token, "Discogs release lookup failed")?;
+    let body = discogs_get_text(&url, "Discogs release lookup failed")?;
     parse_discogs_release_json(&body)
 }
 
@@ -276,37 +265,32 @@ pub fn fetch_discogs_release(release_id: &str, token: &str) -> Result<MbReleaseD
 /// without hitting `/releases/{id}` a second time.
 pub fn fetch_discogs_release_and_covers(
     release_id: &str,
-    token: &str,
     fetch_cover: bool,
     max_images: usize,
 ) -> OnlineReleaseFetchResult {
     let url = format!("https://api.discogs.com/releases/{}", release_id.trim());
-    let body = match discogs_get_text(&url, token, "Discogs release lookup failed") {
+    let body = match discogs_get_text(&url, "Discogs release lookup failed") {
         Ok(b) => b,
         Err(e) => return (Err(e), None),
     };
     match parse_discogs_release_and_images_json(&body) {
         Ok((detail, image_urls)) => {
-            let covers = fetch_cover.then(|| download_discogs_images(image_urls, token, max_images));
+            let covers = fetch_cover.then(|| download_discogs_images(image_urls, max_images));
             (Ok(detail), covers)
         }
         Err(e) => (Err(e), None),
     }
 }
 
-pub fn fetch_discogs_covers(
-    release_id: &str,
-    token: &str,
-    max_images: usize,
-) -> Result<Vec<CoverArt>, String> {
+pub fn fetch_discogs_covers(release_id: &str, max_images: usize) -> Result<Vec<CoverArt>, String> {
     let url = format!("https://api.discogs.com/releases/{}", release_id.trim());
-    let body = discogs_get_text(&url, token, "Discogs cover metadata failed")?;
+    let body = discogs_get_text(&url, "Discogs cover metadata failed")?;
     let urls = parse_discogs_image_urls(&body)?;
-    download_discogs_images(urls, token, max_images)
+    download_discogs_images(urls, max_images)
 }
 
-pub fn fetch_discogs_cover(release_id: &str, token: &str) -> Result<CoverArt, String> {
-    fetch_discogs_covers(release_id, token, 1)?
+pub fn fetch_discogs_cover(release_id: &str) -> Result<CoverArt, String> {
+    fetch_discogs_covers(release_id, 1)?
         .into_iter()
         .next()
         .ok_or_else(|| "No cover image available on Discogs.".to_string())
@@ -317,8 +301,8 @@ mod tests {
     use super::{DISCOGS_CONSUMER_KEY, DISCOGS_CONSUMER_SECRET, discogs_auth_header};
 
     #[test]
-    fn discogs_auth_header_uses_app_credentials_when_token_empty() {
-        let hdr = discogs_auth_header("   ");
+    fn discogs_auth_header_uses_build_time_credentials() {
+        let hdr = discogs_auth_header();
         if DISCOGS_CONSUMER_KEY.is_empty() || DISCOGS_CONSUMER_SECRET.is_empty() {
             assert_eq!(hdr, None);
         } else {
@@ -328,14 +312,6 @@ mod tests {
             );
             assert_eq!(hdr.as_deref(), Some(expected.as_str()));
         }
-    }
-
-    #[test]
-    fn discogs_auth_header_prefers_user_token_when_set() {
-        assert_eq!(
-            discogs_auth_header(" my_tok ").as_deref(),
-            Some("Discogs token=my_tok")
-        );
     }
 }
 

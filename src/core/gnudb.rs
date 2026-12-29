@@ -173,6 +173,7 @@ pub fn parse_cddb_read_response(id_key: &str, body: &str) -> Result<MbReleaseDet
         tracks,
         disc_total: 1,
         credits: Vec::new(),
+        ..Default::default()
     })
 }
 

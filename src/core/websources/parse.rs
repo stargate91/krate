@@ -173,6 +173,7 @@ pub fn parse_websource_release_json(
         tracks,
         disc_total,
         credits: Vec::new(),
+        ..Default::default()
     };
     Ok((detail, (!cover_url.is_empty()).then_some(cover_url)))
 }
