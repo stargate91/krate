@@ -5,9 +5,11 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
-use crate::ui::dialogs::{common_extended_field_suggestions, dialog_footer, dialog_window};
+use crate::ui::dialogs::{
+    common_extended_field_suggestions, dialog_bottom_panel, dialog_footer, dialog_scroll_box,
+    dialog_window,
+};
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use cover_panel::render_extended_cover_panel;
@@ -55,8 +57,36 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
 
         let multi_sel = app.dialogs.extended.target_ids.len() > 1;
         let show_empty = app.dialogs.extended.show_empty_standard;
+
+        dialog_bottom_panel(ui, "extended_tags_footer_panel", |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .button("<< Prev")
+                    .on_hover_text("Apply changes and move to previous track")
+                    .clicked()
+                {
+                    nav_delta = Some(-1);
+                }
+                if ui
+                    .button(">> Next")
+                    .on_hover_text("Apply changes and move to next track")
+                    .clicked()
+                {
+                    nav_delta = Some(1);
+                }
+                dialog_footer(ui, |ui| {
+                    if ui.button(s.btn_close).clicked() {
+                        app.dialogs.active = ActiveDialog::None;
+                    }
+                    if ui.button(s.btn_apply).clicked() {
+                        should_apply = true;
+                    }
+                });
+            });
+        });
+
         let total_w = ui.available_width();
-        let body_h = (ui.available_height() - 40.0).max(260.0);
+        let body_h = (ui.available_height() - 2.0).max(220.0);
         let gap = ui.spacing().item_spacing.x;
         let right_w = (total_w * 0.31).clamp(220.0, 290.0);
         let left_w = (total_w - right_w - gap - 2.0).max(380.0);
@@ -94,38 +124,12 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
                 |ui| {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         let iw = ui.available_width();
-                        let ih = ui.available_height().max(240.0);
+                        let ih = ui.available_height().max(200.0);
                         ui.set_min_size(egui::vec2(iw, ih));
                         render_extended_cover_panel(&mut app.dialogs.extended, ctx, ui);
                     });
                 },
             );
-        });
-
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui
-                .button("<< Prev")
-                .on_hover_text("Apply changes and move to previous track")
-                .clicked()
-            {
-                nav_delta = Some(-1);
-            }
-            if ui
-                .button(">> Next")
-                .on_hover_text("Apply changes and move to next track")
-                .clicked()
-            {
-                nav_delta = Some(1);
-            }
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
-                }
-                if ui.button(s.btn_apply).clicked() {
-                    should_apply = true;
-                }
-            });
         });
     });
 
@@ -173,94 +177,116 @@ fn render_fields_tab(
     let mut to_remove: Option<String> = None;
     let mut to_dup: Option<String> = None;
 
-    let list_w = ui.available_width();
-    let list_h = (ui.available_height() - 62.0).max(180.0);
-
-    ui.allocate_ui_with_layout(
-        egui::vec2(list_w, list_h),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                let iw = ui.available_width();
-                let ih = ui.available_height().max(160.0);
-                ui.set_min_size(egui::vec2(iw, ih));
-                krate_scroll_vertical_fill(ui, "extended_fields_scroll", ih, |ui| {
-                    let gw = (ui.available_width() - 8.0).max(320.0);
-                    let key_w = (gw * 0.28).clamp(105.0, 155.0);
-                    let btns_w = if multi_sel { 132.0 } else { 92.0 };
-                    let val_w = (gw - key_w - btns_w - 20.0).max(120.0);
-
-                    egui::Grid::new("extended_fields_grid")
-                        .striped(true)
-                        .num_columns(3)
-                        .spacing([8.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.strong(s.dlg_ext_field_name);
-                            ui.strong(s.dlg_ext_field_value);
-                            ui.label("");
-                            ui.end_row();
-
-                            for key in &keys {
-                                let is_keep = ext.keep.get(key).copied().unwrap_or(false);
-                                ui.add_sized(
-                                    [key_w, 20.0],
-                                    egui::Label::new(
-                                        egui::RichText::new(key).monospace().strong(),
-                                    )
-                                    .truncate(),
-                                );
-                                if let Some(buf) = ext.buffers.get_mut(key) {
-                                    let mut te =
-                                        egui::TextEdit::singleline(buf).desired_width(val_w);
-                                    if is_keep {
-                                        te = te.hint_text("<keep>");
-                                    }
-                                    if ui.add(te).changed() {
-                                        ext.keep.insert(key.clone(), false);
-                                    }
-                                }
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .small_button("Edit")
-                                        .on_hover_text("Multiline editor / rename field")
-                                        .clicked()
-                                    {
-                                        ext.edit_popup_orig_key = Some(key.clone());
-                                        ext.edit_popup_name = key.clone();
-                                        ext.edit_popup_value =
-                                            ext.buffers.get(key).cloned().unwrap_or_default();
-                                    }
-                                    if ui
-                                        .small_button("+")
-                                        .on_hover_text("Duplicate / append multi-value (\\\\)")
-                                        .clicked()
-                                    {
-                                        to_dup = Some(key.clone());
-                                    }
-                                    if multi_sel
-                                        && !is_keep
-                                        && ui
-                                            .small_button("<keep>")
-                                            .on_hover_text("Revert field to <keep>")
-                                            .clicked()
-                                    {
-                                        ext.keep.insert(key.clone(), true);
-                                        ext.buffers.insert(key.clone(), String::new());
-                                    }
-                                    if small_icon_button(ui, IconKind::Clear, true)
-                                        .on_hover_text(s.dlg_ext_remove_field)
-                                        .clicked()
-                                    {
-                                        to_remove = Some(key.clone());
-                                    }
-                                });
-                                ui.end_row();
-                            }
-                        });
+    dialog_bottom_panel(ui, "extended_add_field_panel", |ui| {
+        ui.strong(s.dlg_ext_add_field);
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("ext_field_preset")
+                .width(120.0)
+                .selected_text(if ext.new_field.is_empty() {
+                    s.dlg_ext_field_name
+                } else {
+                    ext.new_field.as_str()
+                })
+                .show_ui(ui, |ui| {
+                    for &name in common_extended_field_suggestions() {
+                        if ui.selectable_label(false, name).clicked() {
+                            ext.new_field = name.to_string();
+                        }
+                    }
                 });
+            ui.add(
+                egui::TextEdit::singleline(&mut ext.new_field)
+                    .desired_width(105.0)
+                    .hint_text("FIELD_NAME"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut ext.new_value)
+                    .desired_width(135.0)
+                    .hint_text(s.dlg_ext_field_value),
+            );
+            let normalized = ext.new_field.trim().to_ascii_uppercase();
+            if ui
+                .add_enabled(!normalized.is_empty(), egui::Button::new(s.dlg_ext_btn_add))
+                .clicked()
+            {
+                ext.removed.remove(&normalized);
+                ext.buffers.insert(normalized.clone(), ext.new_value.clone());
+                ext.keep.insert(normalized, false);
+                ext.new_field.clear();
+                ext.new_value.clear();
+            }
+        });
+    });
+
+    dialog_scroll_box(ui, "extended_fields_scroll", |ui| {
+        let gw = (ui.available_width() - 8.0).max(320.0);
+        let key_w = (gw * 0.28).clamp(105.0, 155.0);
+        let btns_w = if multi_sel { 132.0 } else { 92.0 };
+        let val_w = (gw - key_w - btns_w - 20.0).max(120.0);
+
+        egui::Grid::new("extended_fields_grid")
+            .striped(true)
+            .num_columns(3)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.strong(s.dlg_ext_field_name);
+                ui.strong(s.dlg_ext_field_value);
+                ui.label("");
+                ui.end_row();
+
+                for key in &keys {
+                    let is_keep = ext.keep.get(key).copied().unwrap_or(false);
+                    ui.add_sized(
+                        [key_w, 20.0],
+                        egui::Label::new(egui::RichText::new(key).monospace().strong()).truncate(),
+                    );
+                    if let Some(buf) = ext.buffers.get_mut(key) {
+                        let mut te = egui::TextEdit::singleline(buf).desired_width(val_w);
+                        if is_keep {
+                            te = te.hint_text("<keep>");
+                        }
+                        if ui.add(te).changed() {
+                            ext.keep.insert(key.clone(), false);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("Edit")
+                            .on_hover_text("Multiline editor / rename field")
+                            .clicked()
+                        {
+                            ext.edit_popup_orig_key = Some(key.clone());
+                            ext.edit_popup_name = key.clone();
+                            ext.edit_popup_value = ext.buffers.get(key).cloned().unwrap_or_default();
+                        }
+                        if ui
+                            .small_button("+")
+                            .on_hover_text("Duplicate / append multi-value (\\\\)")
+                            .clicked()
+                        {
+                            to_dup = Some(key.clone());
+                        }
+                        if multi_sel
+                            && !is_keep
+                            && ui
+                                .small_button("<keep>")
+                                .on_hover_text("Revert field to <keep>")
+                                .clicked()
+                        {
+                            ext.keep.insert(key.clone(), true);
+                            ext.buffers.insert(key.clone(), String::new());
+                        }
+                        if small_icon_button(ui, IconKind::Clear, true)
+                            .on_hover_text(s.dlg_ext_remove_field)
+                            .clicked()
+                        {
+                            to_remove = Some(key.clone());
+                        }
+                    });
+                    ui.end_row();
+                }
             });
-        },
-    );
+    });
 
     if let Some(dk) = to_dup
         && let Some(cur) = ext.buffers.get_mut(&dk)
@@ -284,46 +310,6 @@ fn render_fields_tab(
         ext.buffers.insert(rm_key.clone(), String::new());
         ext.keep.insert(rm_key, false);
     }
-
-    ui.separator();
-    ui.strong(s.dlg_ext_add_field);
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("ext_field_preset")
-            .width(120.0)
-            .selected_text(if ext.new_field.is_empty() {
-                s.dlg_ext_field_name
-            } else {
-                ext.new_field.as_str()
-            })
-            .show_ui(ui, |ui| {
-                for &name in common_extended_field_suggestions() {
-                    if ui.selectable_label(false, name).clicked() {
-                        ext.new_field = name.to_string();
-                    }
-                }
-            });
-        ui.add(
-            egui::TextEdit::singleline(&mut ext.new_field)
-                .desired_width(105.0)
-                .hint_text("FIELD_NAME"),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut ext.new_value)
-                .desired_width(135.0)
-                .hint_text(s.dlg_ext_field_value),
-        );
-        let normalized = ext.new_field.trim().to_ascii_uppercase();
-        if ui
-            .add_enabled(!normalized.is_empty(), egui::Button::new(s.dlg_ext_btn_add))
-            .clicked()
-        {
-            ext.removed.remove(&normalized);
-            ext.buffers.insert(normalized.clone(), ext.new_value.clone());
-            ext.keep.insert(normalized, false);
-            ext.new_field.clear();
-            ext.new_value.clear();
-        }
-    });
 }
 
 fn render_edit_field_popup(ext: &mut ExtendedTagsDialogState, s: &Strings, ctx: &egui::Context) {

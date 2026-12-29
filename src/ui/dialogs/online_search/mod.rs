@@ -12,7 +12,7 @@ use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
 use crate::ui::cover_preview::show_cover_lightbox_window;
-use crate::ui::dialogs::dialog_footer;
+use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -421,10 +421,56 @@ fn render_step_results_list(
         app.dialogs.online.selected_result_idx = Some(0);
     }
 
-    ui.add_space(4.0);
     let mut fetch_selected = false;
+    let mut go_back = false;
+
+    let selected_rel = app
+        .dialogs
+        .online
+        .selected_result_idx
+        .and_then(|i| app.dialogs.online.results.get(i));
+    let can_next = !app.dialogs.online.loading && selected_rel.is_some();
+    let preview_url_opt = selected_rel
+        .map(|r| r.preview_url.trim().to_string())
+        .filter(|u| !u.is_empty());
+
+    dialog_bottom_panel(ui, "online_results_footer", |ui| {
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(preview_url_opt.is_some(), egui::Button::new("Preview"))
+                .on_hover_text("Open selected release page in browser")
+                .clicked()
+                && let Some(url) = preview_url_opt
+                && let Err(e) = open::that(&url)
+            {
+                tracing::warn!(url = %url, error = %e, "Failed opening preview URL");
+                app.dialogs.online.error = Some(format!("Failed opening preview URL: {e}"));
+            }
+
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_cancel).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+                if ui
+                    .add_enabled(can_next, egui::Button::new("Next >"))
+                    .clicked()
+                {
+                    fetch_selected = true;
+                }
+                if ui
+                    .add_enabled(!app.dialogs.online.loading, egui::Button::new("< Back"))
+                    .clicked()
+                {
+                    go_back = true;
+                }
+            });
+        });
+    });
+
+    ui.add_space(4.0);
     let list_outer_w = ui.available_width();
-    let list_outer_h = (ui.available_height() - 42.0).max(200.0);
+    let list_outer_h = (ui.available_height() - 2.0).max(180.0);
 
     ui.allocate_ui_with_layout(
         egui::vec2(list_outer_w, list_outer_h),
@@ -522,49 +568,6 @@ fn render_step_results_list(
         },
     );
 
-    ui.separator();
-    let selected_rel = app
-        .dialogs
-        .online
-        .selected_result_idx
-        .and_then(|i| app.dialogs.online.results.get(i));
-    let can_next = !app.dialogs.online.loading && selected_rel.is_some();
-    let preview_url_opt = selected_rel
-        .map(|r| r.preview_url.trim().to_string())
-        .filter(|u| !u.is_empty());
-
-    let mut go_back = false;
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(preview_url_opt.is_some(), egui::Button::new("Preview"))
-            .on_hover_text("Open selected release page in browser")
-            .clicked()
-            && let Some(url) = preview_url_opt
-            && let Err(e) = open::that(&url)
-        {
-            tracing::warn!(url = %url, error = %e, "Failed opening preview URL");
-            app.dialogs.online.error = Some(format!("Failed opening preview URL: {e}"));
-        }
-
-        dialog_footer(ui, |ui| {
-            if ui.button(s.btn_cancel).clicked() {
-                app.dialogs.active = ActiveDialog::None;
-            }
-            if ui
-                .add_enabled(can_next, egui::Button::new("Next >"))
-                .clicked()
-            {
-                fetch_selected = true;
-            }
-            if ui
-                .add_enabled(!app.dialogs.online.loading, egui::Button::new("< Back"))
-                .clicked()
-            {
-                go_back = true;
-            }
-        });
-    });
-
     if go_back {
         app.dialogs.online.error = None;
         app.dialogs.online.step = OnlineSearchStep::SearchBy;
@@ -584,19 +587,6 @@ fn render_step_adjust_tags(
     ui: &mut egui::Ui,
     should_apply_release: &mut bool,
 ) {
-    render_adjust_tags_view(&mut app.dialogs.online, &app.ws, s, ctx, ui);
-
-    if app.dialogs.online.loading {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(s.lbl_mb_loading);
-        });
-    }
-    if let Some(err) = &app.dialogs.online.error {
-        ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
-    }
-
-    ui.separator();
     let target_count = app.dialogs.online.local_track_ids.iter().flatten().count();
     let can_apply = app.dialogs.online.selected_detail.is_some() && target_count > 0;
     let mut go_back = false;
@@ -608,8 +598,20 @@ fn render_step_adjust_tags(
         )
         && app.dialogs.online.selected_detail.is_some();
 
-    ui.horizontal(|ui| {
-        ui.menu_button("Utils", |ui| {
+    dialog_bottom_panel(ui, "online_adjust_footer", |ui| {
+        if app.dialogs.online.loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(s.lbl_mb_loading);
+            });
+        }
+        if let Some(err) = &app.dialogs.online.error {
+            ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.menu_button("Utils", |ui| {
             if ui.button("Select all metadata fields").clicked() {
                 app.dialogs.online.import_fields = OnlineImportFields::all(true);
                 app.dialogs.online.apply_cover = true;
@@ -654,7 +656,10 @@ fn render_step_adjust_tags(
                 go_back = true;
             }
         });
+        });
     });
+
+    render_adjust_tags_view(&mut app.dialogs.online, &app.ws, s, ctx, ui);
 
     if go_back {
         app.dialogs.online.error = None;

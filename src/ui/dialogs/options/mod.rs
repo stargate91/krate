@@ -10,7 +10,7 @@ use eframe::egui;
 
 use crate::core::platform::default_library_db_path;
 use crate::core::settings::{FieldSize, TagFamily, TagInputKind};
-use crate::ui::dialogs::{dialog_footer, dialog_window};
+use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -87,8 +87,16 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         [640.0, 380.0],
     )
     .show(ctx, |ui| {
+        dialog_bottom_panel(ui, "options_footer_panel", |ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+            });
+        });
+
         let total_w = ui.available_width();
-        let body_h = (ui.available_height() - 36.0).max(280.0);
+        let body_h = (ui.available_height() - 2.0).max(200.0);
         let gap = ui.spacing().item_spacing.x;
         let nav_w = 168.0;
         let content_w = (total_w - nav_w - gap - 2.0).max(380.0);
@@ -100,7 +108,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 |ui| {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         let inner_w = ui.available_width();
-                        let inner_h = ui.available_height().max(260.0);
+                        let inner_h = ui.available_height().max(180.0);
                         ui.set_min_size(egui::vec2(inner_w, inner_h));
                         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                             ui.selectable_value(
@@ -156,7 +164,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 |ui| {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         let inner_w = ui.available_width();
-                        let inner_h = ui.available_height().max(260.0);
+                        let inner_h = ui.available_height().max(180.0);
                         ui.set_min_size(egui::vec2(inner_w, inner_h));
                         match app.dialogs.options.tab {
                             OptionsTab::Tags => show_tags_tab(app, ui),
@@ -170,13 +178,6 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     });
                 },
             );
-        });
-
-        ui.separator();
-        dialog_footer(ui, |ui| {
-            if ui.button(s.btn_close).clicked() {
-                app.dialogs.active = ActiveDialog::None;
-            }
         });
     });
 

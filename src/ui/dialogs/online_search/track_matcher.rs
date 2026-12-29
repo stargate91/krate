@@ -376,7 +376,7 @@ pub(super) fn render_adjust_tags_view(
     let mut insert_gap_at: Option<usize> = None;
     let mut remove_gap_at: Option<usize> = None;
 
-    let tracks_row_h = (ui.available_height() - 46.0).clamp(210.0, 460.0);
+    let tracks_row_h = (ui.available_height() - 2.0).clamp(160.0, 460.0);
     let btns_w = 100.0;
     let panes_total_w = (total_w - btns_w - gap * 2.0 - 4.0).max(420.0);
     let left_pane_w = (panes_total_w * 0.5).floor();

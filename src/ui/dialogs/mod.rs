@@ -75,6 +75,45 @@ pub fn dialog_window<'a>(
         .resizable(true)
 }
 
+/// Docks a bottom footer panel inside a dialog window before rendering its expanding body,
+/// subtracting the exact footer height from `ui.available_height()` so panels never grow frame-by-frame.
+pub fn dialog_bottom_panel(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Panel::bottom(id_salt)
+        .frame(egui::Frame::NONE)
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.separator();
+            add_contents(ui);
+        });
+}
+
+/// Fills the remaining dialog space with a bordered `Frame::group` and vertical scroll area.
+pub fn dialog_scroll_box(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let w = ui.available_width();
+    let h = (ui.available_height() - 2.0).max(100.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, h),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let iw = ui.available_width();
+                let ih = ui.available_height().max(80.0);
+                ui.set_min_size(egui::vec2(iw, ih));
+                crate::ui::scrollbar::krate_scroll_vertical_fill(ui, id_salt, ih, add_contents);
+            });
+        },
+    );
+}
+
 pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
     match app.dialogs.active {
         ActiveDialog::None => {}

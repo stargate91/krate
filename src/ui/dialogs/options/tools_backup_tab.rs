@@ -7,13 +7,14 @@ use crate::core::platform::{
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
+use crate::ui::scrollbar::{krate_scroll_vertical, krate_scroll_vertical_fill};
 
 pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
+    let tab_h = ui.available_height().max(200.0);
+    krate_scroll_vertical_fill(ui, "tools_backup_tab_scroll", tab_h, |ui| {
     ui.strong("External Tools (Ctrl+1 .. Ctrl+0):");
     let mut del_tool: Option<usize> = None;
-    let tools_h = (ui.available_height() - 220.0).max(90.0);
-    krate_scroll_vertical_fill(ui, "ext_tools_scroll", tools_h, |ui| {
+    krate_scroll_vertical(ui, "ext_tools_scroll", Some(110.0), |ui| {
             for (idx, tool) in app.settings.external_tools.iter().enumerate() {
                 let shortcut = if idx < 9 {
                     format!("Ctrl+{}", idx + 1)
@@ -166,6 +167,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.status_message = format!("Failed to open logs folder: {e}");
             }
         }
+    });
     });
 }
 

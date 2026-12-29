@@ -3,7 +3,7 @@ use eframe::egui;
 use crate::core::pattern::{
     preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
 };
-use crate::ui::dialogs::{dialog_footer, dialog_window, format_string_field};
+use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{dispatch_rename_jobs, render_rename_preview_grid};
@@ -15,7 +15,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "tag_to_filename_v2",
+        "tag_to_filename_v3",
         s.dlg_t2f_title,
         &mut open,
         [720.0, 460.0],
@@ -89,32 +89,33 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                 error_count
             ));
 
-            render_rename_preview_grid(ui, s, "t2f_preview_grid", 260.0, previews);
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if error_count > 0 {
-                    ui.label(
-                        egui::RichText::new(s.dlg_t2f_fix_collisions)
-                            .small()
-                            .color(rack_ui::theme_tokens(ctx).danger),
-                    );
-                }
-                dialog_footer(ui, |ui| {
-                    if ui.button(s.btn_close).clicked() {
-                        app.dialogs.active = ActiveDialog::None;
+            dialog_bottom_panel(ui, "t2f_footer_panel", |ui| {
+                ui.horizontal(|ui| {
+                    if error_count > 0 {
+                        ui.label(
+                            egui::RichText::new(s.dlg_t2f_fix_collisions)
+                                .small()
+                                .color(rack_ui::theme_tokens(ctx).danger),
+                        );
                     }
-                    if ui
-                        .add_enabled(
-                            changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
-                            egui::Button::new(format!("{} ({changed_count})", s.dlg_t2f_rename_btn)),
-                        )
-                        .clicked()
-                    {
-                        should_rename = true;
-                    }
+                    dialog_footer(ui, |ui| {
+                        if ui.button(s.btn_close).clicked() {
+                            app.dialogs.active = ActiveDialog::None;
+                        }
+                        if ui
+                            .add_enabled(
+                                changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
+                                egui::Button::new(format!("{} ({changed_count})", s.dlg_t2f_rename_btn)),
+                            )
+                            .clicked()
+                        {
+                            should_rename = true;
+                        }
+                    });
                 });
             });
+
+            render_rename_preview_grid(ui, s, "t2f_preview_grid", previews);
         });
 
     if should_rename {
@@ -140,7 +141,7 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "filename_to_filename_v2",
+        "filename_to_filename_v3",
         s.dlg_f2f_title,
         &mut open,
         [740.0, 470.0],
@@ -229,28 +230,38 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                         error_count
                     ));
 
-                    render_rename_preview_grid(ui, s, "f2f_preview_grid", 240.0, previews);
-
-                    ui.separator();
-                    dialog_footer(ui, |ui| {
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
-                        }
-                        if ui
-                            .add_enabled(
-                                changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
-                                egui::Button::new(format!(
-                                    "{} ({changed_count})",
-                                    s.dlg_t2f_rename_btn
-                                )),
-                            )
-                            .clicked()
-                        {
-                            should_rename = true;
-                        }
+                    dialog_bottom_panel(ui, "f2f_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                            if ui
+                                .add_enabled(
+                                    changed_count > 0
+                                        && error_count == 0
+                                        && !app.worker_status.renaming,
+                                    egui::Button::new(format!(
+                                        "{} ({changed_count})",
+                                        s.dlg_t2f_rename_btn
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                should_rename = true;
+                            }
+                        });
                     });
+
+                    render_rename_preview_grid(ui, s, "f2f_preview_grid", previews);
                 }
                 Err(err) => {
+                    dialog_bottom_panel(ui, "f2f_err_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                        });
+                    });
                     ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
                 }
             }

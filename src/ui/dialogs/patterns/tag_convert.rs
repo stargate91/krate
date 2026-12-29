@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::core::pattern::{preview_filename_to_tag_any, preview_text_file_to_tag};
 use crate::core::text_util::decode_text_bytes_lossy;
-use crate::ui::dialogs::{dialog_footer, dialog_window, format_string_field};
+use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{
@@ -16,7 +16,7 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "filename_to_tag_v2",
+        "filename_to_tag_v3",
         s.dlg_f2t_title,
         &mut open,
         [720.0, 450.0],
@@ -66,38 +66,45 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                         previews.len()
                     ));
 
+                    dialog_bottom_panel(ui, "f2t_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                            if ui
+                                .add_enabled(
+                                    matched_count > 0,
+                                    egui::Button::new(format!(
+                                        "{} ({matched_count})",
+                                        s.dlg_f2t_apply_btn
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                should_apply = true;
+                            }
+                        });
+                    });
+
                     render_extracted_tag_preview_grid(
                         ui,
                         s,
                         "f2t_preview_grid",
-                        260.0,
                         200,
                         previews
                             .iter()
                             .map(|r| (r.file_name.as_str(), r.matched, r.updates.as_slice())),
                         true,
                     );
-
-                    ui.separator();
-                    dialog_footer(ui, |ui| {
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
-                        }
-                        if ui
-                            .add_enabled(
-                                matched_count > 0,
-                                egui::Button::new(format!(
-                                    "{} ({matched_count})",
-                                    s.dlg_f2t_apply_btn
-                                )),
-                            )
-                            .clicked()
-                        {
-                            should_apply = true;
-                        }
-                    });
                 }
                 Err(err) => {
+                    dialog_bottom_panel(ui, "f2t_err_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                        });
+                    });
                     ui.label(
                         egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger),
                     );
@@ -136,7 +143,7 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "text_to_tag_v2",
+        "text_to_tag_v3",
         s.dlg_text2tag_title,
         &mut open,
         [740.0, 490.0],
@@ -197,35 +204,42 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     let matched_count = previews.iter().filter(|p| p.matched).count();
                     ui.label(format!("Matched {matched_count}/{} lines:", previews.len()));
 
+                    dialog_bottom_panel(ui, "text2tag_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                            if ui
+                                .add_enabled(
+                                    matched_count > 0,
+                                    egui::Button::new(format!("{} ({matched_count})", s.dlg_f2t_apply_btn)),
+                                )
+                                .clicked()
+                            {
+                                should_apply = true;
+                            }
+                        });
+                    });
+
                     render_extracted_tag_preview_grid(
                         ui,
                         s,
                         "text2tag_preview_grid",
-                        190.0,
                         150,
                         previews
                             .iter()
                             .map(|r| (r.file_name.as_str(), r.matched, r.updates.as_slice())),
                         false,
                     );
-
-                    ui.separator();
-                    dialog_footer(ui, |ui| {
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
-                        }
-                        if ui
-                            .add_enabled(
-                                matched_count > 0,
-                                egui::Button::new(format!("{} ({matched_count})", s.dlg_f2t_apply_btn)),
-                            )
-                            .clicked()
-                        {
-                            should_apply = true;
-                        }
-                    });
                 }
                 Err(err) => {
+                    dialog_bottom_panel(ui, "text2tag_err_footer_panel", |ui| {
+                        dialog_footer(ui, |ui| {
+                            if ui.button(s.btn_close).clicked() {
+                                app.dialogs.active = ActiveDialog::None;
+                            }
+                        });
+                    });
                     ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
                 }
             }

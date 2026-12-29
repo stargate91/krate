@@ -2,6 +2,7 @@ use eframe::egui;
 
 use crate::core::platform::default_library_db_path;
 use crate::ui::KrateApp;
+use crate::ui::dialogs::dialog_bottom_panel;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::worker::WorkerCommand;
@@ -26,44 +27,48 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     }
     ui.add_space(6.0);
     ui.strong("Include Directories (leave empty to cache all scanned folders):");
-    let mut rm_dir: Option<usize> = None;
-    let dirs_h = (ui.available_height() - 42.0).max(100.0);
-    krate_scroll_vertical_fill(ui, "lib_include_dirs_scroll", dirs_h, |ui| {
-            for (idx, d) in app.settings.library_include_dirs.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(d.display().to_string());
-                    if small_icon_button(ui, IconKind::Clear, true)
-                        .on_hover_text("Remove folder")
-                        .clicked()
-                    {
-                        rm_dir = Some(idx);
-                    }
+
+    dialog_bottom_panel(ui, "opt_library_actions_panel", |ui| {
+        ui.horizontal(|ui| {
+            if ui.button("+ Add Folder...").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                && !app.settings.library_include_dirs.contains(&dir)
+            {
+                app.settings.library_include_dirs.push(dir);
+            }
+            if ui.button("Cleanup (Remove Missing)").clicked() {
+                app.worker.send(WorkerCommand::LibraryCleanup {
+                    db_path: db_path.clone(),
                 });
             }
+            if ui.button("Clear Cache").clicked() {
+                app.worker.send(WorkerCommand::LibraryClear {
+                    db_path: db_path.clone(),
+                });
+            }
+            if ui.button("Refresh Stats").clicked() {
+                app.worker.send(WorkerCommand::LibraryRefreshStats { db_path });
+            }
         });
+    });
+
+    let mut rm_dir: Option<usize> = None;
+    let dirs_h = (ui.available_height() - 2.0).max(100.0);
+    krate_scroll_vertical_fill(ui, "lib_include_dirs_scroll", dirs_h, |ui| {
+        for (idx, d) in app.settings.library_include_dirs.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(d.display().to_string());
+                if small_icon_button(ui, IconKind::Clear, true)
+                    .on_hover_text("Remove folder")
+                    .clicked()
+                {
+                    rm_dir = Some(idx);
+                }
+            });
+        }
+    });
     if let Some(idx) = rm_dir {
         app.settings.library_include_dirs.remove(idx);
     }
-    ui.horizontal(|ui| {
-        if ui.button("+ Add Folder...").clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            && !app.settings.library_include_dirs.contains(&dir)
-        {
-            app.settings.library_include_dirs.push(dir);
-        }
-        if ui.button("Cleanup (Remove Missing)").clicked() {
-            app.worker.send(WorkerCommand::LibraryCleanup {
-                db_path: db_path.clone(),
-            });
-        }
-        if ui.button("Clear Cache").clicked() {
-            app.worker.send(WorkerCommand::LibraryClear {
-                db_path: db_path.clone(),
-            });
-        }
-        if ui.button("Refresh Stats").clicked() {
-            app.worker.send(WorkerCommand::LibraryRefreshStats { db_path });
-        }
-    });
 }
 

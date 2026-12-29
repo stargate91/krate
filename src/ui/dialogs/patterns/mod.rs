@@ -10,7 +10,7 @@ use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
 use crate::core::pattern::RenamePreview;
 use crate::ui::KrateApp;
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
+use crate::ui::dialogs::dialog_scroll_box;
 use crate::worker::WorkerCommand;
 
 pub(super) type TagUpdate = (String, String, String);
@@ -24,52 +24,36 @@ pub(super) fn render_rename_preview_grid(
     ui: &mut egui::Ui,
     s: &Strings,
     id_salt: &str,
-    max_height: f32,
     previews: &[RenamePreview],
 ) {
-    let prev_w = ui.available_width();
-    let prev_h = (ui.available_height() - 40.0).max(max_height);
-    ui.allocate_ui_with_layout(
-        egui::vec2(prev_w, prev_h),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                let iw = ui.available_width();
-                let ih = ui.available_height().max(140.0);
-                ui.set_min_size(egui::vec2(iw, ih));
-                krate_scroll_vertical_fill(ui, (id_salt, "rename_scroll"), ih, |ui| {
-                    egui::Grid::new(id_salt)
-                        .striped(true)
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.strong(s.dlg_t2f_old_name);
-                            ui.strong(s.dlg_t2f_new_name);
-                            ui.end_row();
-                            for row in previews.iter().take(200) {
-                                let tokens = rack_ui::theme_tokens(ui.ctx());
-                                ui.label(&row.old_name);
-                                if let Some(err) = &row.error {
-                                    ui.label(
-                                        egui::RichText::new(format!("{} ({err})", row.new_name))
-                                            .color(tokens.danger),
-                                    );
-                                } else if row.changed {
-                                    ui.label(
-                                        egui::RichText::new(&row.new_name).color(tokens.success),
-                                    );
-                                } else {
-                                    ui.label(
-                                        egui::RichText::new(&row.new_name)
-                                            .color(ui.visuals().weak_text_color()),
-                                    );
-                                }
-                                ui.end_row();
-                            }
-                        });
-                });
+    dialog_scroll_box(ui, &format!("{id_salt}_rename_scroll"), |ui| {
+        egui::Grid::new(id_salt)
+            .striped(true)
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.strong(s.dlg_t2f_old_name);
+                ui.strong(s.dlg_t2f_new_name);
+                ui.end_row();
+                for row in previews.iter().take(200) {
+                    let tokens = rack_ui::theme_tokens(ui.ctx());
+                    ui.label(&row.old_name);
+                    if let Some(err) = &row.error {
+                        ui.label(
+                            egui::RichText::new(format!("{} ({err})", row.new_name))
+                                .color(tokens.danger),
+                        );
+                    } else if row.changed {
+                        ui.label(egui::RichText::new(&row.new_name).color(tokens.success));
+                    } else {
+                        ui.label(
+                            egui::RichText::new(&row.new_name)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    }
+                    ui.end_row();
+                }
             });
-        },
-    );
+    });
 }
 
 pub(super) fn dispatch_rename_jobs(
@@ -107,62 +91,48 @@ pub(super) fn render_extracted_tag_preview_grid<'a>(
     ui: &mut egui::Ui,
     s: &Strings,
     id_salt: &str,
-    max_height: f32,
     max_rows: usize,
     rows: impl Iterator<Item = (&'a str, bool, &'a [TagUpdate])>,
     resolve_field_label: bool,
 ) {
-    let prev_w = ui.available_width();
-    let prev_h = (ui.available_height() - 40.0).max(max_height);
-    ui.allocate_ui_with_layout(
-        egui::vec2(prev_w, prev_h),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                let iw = ui.available_width();
-                let ih = ui.available_height().max(140.0);
-                ui.set_min_size(egui::vec2(iw, ih));
-                krate_scroll_vertical_fill(ui, (id_salt, "f2t_scroll"), ih, |ui| {
-                    egui::Grid::new(id_salt)
-                        .striped(true)
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.strong(s.col_filename);
-                            ui.strong(s.dlg_f2t_extracted);
-                            ui.end_row();
-                            for (file_name, matched, updates) in rows.take(max_rows) {
-                                ui.label(file_name);
-                                if matched {
-                                    let summary: Vec<String> = updates
-                                        .iter()
-                                        .map(|(k, _, new_v)| {
-                                            let lbl = if resolve_field_label {
-                                                FieldKey::from_name(k)
-                                                    .map(|fk| s.field_label(fk).to_string())
-                                                    .unwrap_or_else(|| k.clone())
-                                            } else {
-                                                k.clone()
-                                            };
-                                            format!("{lbl}: \"{new_v}\"")
-                                        })
-                                        .collect();
-                                    ui.label(
-                                        egui::RichText::new(summary.join("  |  "))
-                                            .color(rack_ui::theme_tokens(ui.ctx()).success),
-                                    );
+    dialog_scroll_box(ui, &format!("{id_salt}_f2t_scroll"), |ui| {
+        egui::Grid::new(id_salt)
+            .striped(true)
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.strong(s.col_filename);
+                ui.strong(s.dlg_f2t_extracted);
+                ui.end_row();
+                for (file_name, matched, updates) in rows.take(max_rows) {
+                    ui.label(file_name);
+                    if matched {
+                        let summary: Vec<String> = updates
+                            .iter()
+                            .map(|(k, _, new_v)| {
+                                let lbl = if resolve_field_label {
+                                    FieldKey::from_name(k)
+                                        .map(|fk| s.field_label(fk).to_string())
+                                        .unwrap_or_else(|| k.clone())
                                 } else {
-                                    ui.label(
-                                        egui::RichText::new(s.dlg_f2t_no_match)
-                                            .color(ui.visuals().weak_text_color()),
-                                    );
-                                }
-                                ui.end_row();
-                            }
-                        });
-                });
+                                    k.clone()
+                                };
+                                format!("{lbl}: \"{new_v}\"")
+                            })
+                            .collect();
+                        ui.label(
+                            egui::RichText::new(summary.join("  |  "))
+                                .color(rack_ui::theme_tokens(ui.ctx()).success),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(s.dlg_f2t_no_match)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    }
+                    ui.end_row();
+                }
             });
-        },
-    );
+    });
 }
 
 pub(super) fn apply_extracted_tag_updates(
