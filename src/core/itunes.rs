@@ -41,7 +41,7 @@ impl Default for ItunesSearchOptions {
     fn default() -> Self {
         Self {
             country: "us".to_string(),
-            cover_size: 1200,
+            cover_size: 3000,
             apple_music_mode: false,
         }
     }
@@ -242,6 +242,7 @@ pub fn parse_itunes_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, Str
         let track_count = json_extract_string(item, "trackCount")
             .parse::<usize>()
             .unwrap_or(0);
+        let preview_url = json_extract_string(item, "collectionViewUrl");
         out.push(MbReleaseSummary {
             id,
             title,
@@ -252,6 +253,8 @@ pub fn parse_itunes_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, Str
             score: (100usize.saturating_sub(idx * 2)) as u32,
             label: json_extract_string(item, "copyright"),
             catalog_no: String::new(),
+            preview_url,
+            ..Default::default()
         });
     }
     Ok(out)

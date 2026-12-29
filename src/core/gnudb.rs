@@ -56,6 +56,7 @@ pub fn parse_cddb_query_response(body: &str) -> Vec<MbReleaseSummary> {
                 score: 100,
                 label: format!("GnuDB ({cat})"),
                 catalog_no: disc_id.to_string(),
+                ..Default::default()
             });
         }
         return results;
@@ -83,6 +84,7 @@ pub fn parse_cddb_query_response(body: &str) -> Vec<MbReleaseSummary> {
                     score: 90,
                     label: format!("GnuDB ({cat})"),
                     catalog_no: disc_id.to_string(),
+                    ..Default::default()
                 });
             }
         }

@@ -135,7 +135,7 @@ pub fn fetch_cover_art_with_options(
 }
 
 pub fn fetch_cover_art(mbid: &str) -> Result<CoverArt, String> {
-    fetch_cover_art_with_options(mbid, CoverResolution::Medium500, false)?
+    fetch_cover_art_with_options(mbid, CoverResolution::Original, false)?
         .into_iter()
         .next()
         .ok_or_else(|| "No cover art found.".to_string())

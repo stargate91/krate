@@ -4,6 +4,7 @@ mod playlist_tab;
 use eframe::egui;
 
 use crate::core::export::{ExportFormat, PlaylistOptions};
+use crate::ui::dialogs::dialog_window;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use metadata_tab::show_metadata_tab;
@@ -42,11 +43,15 @@ pub fn show_export_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut close_clicked = false;
 
-    egui::Window::new(s.dlg_export_title)
-        .open(&mut open)
-        .default_width(720.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "export_dialog_v2",
+        s.dlg_export_title,
+        &mut open,
+        [740.0, 500.0],
+        [560.0, 380.0],
+    )
+    .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut app.dialogs.export.tab, 0, s.tab_playlist);
                 ui.selectable_value(&mut app.dialogs.export.tab, 1, s.tab_metadata_export);

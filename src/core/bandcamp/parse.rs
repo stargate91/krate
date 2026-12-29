@@ -95,6 +95,13 @@ pub fn parse_bandcamp_search_html(
     let length_re = compile_cached(&LENGTH_RE, r#"(\d+)\s+tracks?"#, true);
     let strip_tags = compile_cached(&STRIP_TAGS_RE, r"<[^>]+>", false);
 
+    if html.contains("<title>Client Challenge</title>") || html.contains("/_fs-ch-") {
+        return Err(
+            "Bandcamp search is gated by an anti-bot JavaScript challenge (Client Challenge) and cannot be queried directly over HTTP."
+                .to_string(),
+        );
+    }
+
     let mut out = Vec::new();
     for (idx, cap) in block_re.captures_iter(html).enumerate() {
         let block = &cap[1];
@@ -141,15 +148,18 @@ pub fn parse_bandcamp_search_html(
             .unwrap_or(if item_type == "TRACK" { 1 } else { 0 });
 
         out.push(MbReleaseSummary {
-            id: url,
+            id: url.clone(),
             title,
             artist,
             date,
             country: String::new(),
             track_count,
             score: (100usize.saturating_sub(idx * 2)) as u32,
-            label: item_type,
+            label: item_type.clone(),
             catalog_no: String::new(),
+            format: item_type,
+            preview_url: url,
+            ..Default::default()
         });
     }
     Ok(out)
@@ -201,6 +211,12 @@ pub fn parse_bandcamp_release_html(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let year = format_bandcamp_date(raw_date, opts.date_format);
+    let full_date = format_bandcamp_date(raw_date, BandcampDateFormat::FullDate);
+    let release_date = if full_date.len() > 4 {
+        full_date
+    } else {
+        String::new()
+    };
 
     let art_id = tralbum.get("art_id").and_then(|v| v.as_u64());
     let cover_url = if let Some(aid) = art_id {
@@ -292,6 +308,7 @@ pub fn parse_bandcamp_release_html(
         title: album_title,
         artist: album_artist,
         year,
+        release_date,
         genre,
         release_type: tralbum
             .get("item_type")
@@ -305,5 +322,17 @@ pub fn parse_bandcamp_release_html(
         ..Default::default()
     };
     Ok((detail, cover_url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_bandcamp_search_html;
+
+    #[test]
+    fn bandcamp_client_challenge_returns_clear_error() {
+        let html = r#"<!DOCTYPE html><html><head><title>Client Challenge</title></head><body><script src="/_fs-ch-123/a.js"></script></body></html>"#;
+        let err = parse_bandcamp_search_html(html, true).unwrap_err();
+        assert!(err.contains("Client Challenge"));
+    }
 }
 

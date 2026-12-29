@@ -22,6 +22,16 @@ struct DiscogsSearchResult {
     catno: Option<String>,
     #[serde(default)]
     label: Vec<String>,
+    #[serde(default)]
+    format: Vec<String>,
+    #[serde(default)]
+    barcode: Vec<String>,
+    #[serde(default)]
+    uri: String,
+    #[serde(default)]
+    cover_image: String,
+    #[serde(default)]
+    thumb: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +157,35 @@ fn parse_discogs_duration_ms(s: &str) -> Option<u64> {
     }
 }
 
+fn extract_discogs_cover_info(cover_image: &str, thumb: &str) -> String {
+    for url in [cover_image, thumb] {
+        let u = url.trim();
+        if u.is_empty() || u.ends_with("spacer.gif") {
+            continue;
+        }
+        let mut h = None;
+        let mut w = None;
+        for seg in u.split('/') {
+            if let Some(val) = seg.strip_prefix("h:")
+                && val.chars().all(|c| c.is_ascii_digit())
+                && !val.is_empty()
+            {
+                h = Some(val);
+            } else if let Some(val) = seg.strip_prefix("w:")
+                && val.chars().all(|c| c.is_ascii_digit())
+                && !val.is_empty()
+            {
+                w = Some(val);
+            }
+        }
+        if let (Some(wv), Some(hv)) = (w, h) {
+            return format!("{wv}x{hv}");
+        }
+        return "Yes".to_string();
+    }
+    String::new()
+}
+
 /// Parses a Discogs `/database/search` JSON payload into release summaries.
 pub fn parse_discogs_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, String> {
     let resp: DiscogsSearchResponse =
@@ -161,6 +200,24 @@ pub fn parse_discogs_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>
                 Some((a, t)) => (a.trim().to_string(), t.trim().to_string()),
                 None => (String::new(), r.title.clone()),
             };
+            let format = r.format.join(", ");
+            let barcode = r
+                .barcode
+                .into_iter()
+                .map(|b| b.trim().to_string())
+                .find(|b| !b.is_empty())
+                .unwrap_or_default();
+            let cover_info = extract_discogs_cover_info(&r.cover_image, &r.thumb);
+            let preview_url = {
+                let u = r.uri.trim();
+                if u.starts_with("http://") || u.starts_with("https://") {
+                    u.to_string()
+                } else if u.starts_with('/') {
+                    format!("https://www.discogs.com{u}")
+                } else {
+                    format!("https://www.discogs.com/release/{}", r.id)
+                }
+            };
             MbReleaseSummary {
                 id: r.id.to_string(),
                 title: tit,
@@ -171,6 +228,10 @@ pub fn parse_discogs_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>
                 score: (100usize.saturating_sub(idx * 3)) as u32,
                 label: r.label.into_iter().next().unwrap_or_default(),
                 catalog_no: r.catno.unwrap_or_default(),
+                format,
+                barcode,
+                cover_info,
+                preview_url,
             }
         })
         .collect())
@@ -402,6 +463,50 @@ pub fn parse_discogs_image_urls(json_str: &str) -> Result<Vec<(CoverKind, String
 #[cfg(test)]
 mod tests {
     use super::{normalize_discogs_released, parse_discogs_release_json};
+
+    #[test]
+    fn discogs_search_extracts_format_barcode_cover_and_preview_url() {
+        let json = r#"{
+            "results": [
+                {
+                    "id": 34665859,
+                    "title": "Ishome - Carpet Watcher",
+                    "year": "2025",
+                    "country": "Russia",
+                    "catno": "GXD006",
+                    "label": ["Galaxiid"],
+                    "format": ["File", "FLAC", "Album"],
+                    "barcode": [],
+                    "uri": "/release/34665859-Ishome-Carpet-Watcher",
+                    "cover_image": "https://i.discogs.com/abc/rs:fit/g:sm/q:90/h:600/w:600/x.jpeg"
+                },
+                {
+                    "id": 34571524,
+                    "title": "Ishome - Carpet Watcher",
+                    "year": "2025",
+                    "country": "Russia",
+                    "catno": "GXD006",
+                    "label": ["Galaxiid"],
+                    "format": ["Vinyl", "12\"", "Album"],
+                    "barcode": ["406384 1A GXD006"],
+                    "uri": "/release/34571524-Ishome-Carpet-Watcher",
+                    "thumb": "https://i.discogs.com/thumb.jpeg"
+                }
+            ]
+        }"#;
+        let items = super::parse_discogs_search_json(json).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].format, "File, FLAC, Album");
+        assert_eq!(items[0].cover_info, "600x600");
+        assert_eq!(items[0].catalog_no, "GXD006");
+        assert_eq!(
+            items[0].preview_url,
+            "https://www.discogs.com/release/34665859-Ishome-Carpet-Watcher"
+        );
+        assert_eq!(items[1].format, "Vinyl, 12\", Album");
+        assert_eq!(items[1].barcode, "406384 1A GXD006");
+        assert_eq!(items[1].cover_info, "Yes");
+    }
 
     #[test]
     fn discogs_release_extracts_releasetime_id_and_url() {

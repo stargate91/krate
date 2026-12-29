@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CoverResolution {
     Thumb250,
-    #[default]
     Medium500,
     Large1200,
+    #[default]
     Original,
 }
 
@@ -49,7 +49,7 @@ impl OnlineProvider {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MbReleaseSummary {
     pub id: String,
     pub title: String,
@@ -60,6 +60,14 @@ pub struct MbReleaseSummary {
     pub score: u32,
     pub label: String,
     pub catalog_no: String,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub barcode: String,
+    #[serde(default)]
+    pub cover_info: String,
+    #[serde(default)]
+    pub preview_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,34 +125,81 @@ pub struct OnlineImportFields {
     pub track: bool,
     pub disc: bool,
     pub genre: bool,
-    pub label_catno: bool,
-    pub ids_and_isrc: bool,
+    #[serde(default = "default_true")]
+    pub publisher: bool,
+    #[serde(default = "default_true")]
+    pub catalog_number: bool,
+    #[serde(default = "default_true")]
+    pub barcode: bool,
+    #[serde(default = "default_true")]
+    pub country: bool,
+    #[serde(default = "default_true")]
+    pub release_type: bool,
+    #[serde(default = "default_true")]
+    pub isrc: bool,
+    #[serde(default = "default_true")]
+    pub mb_track_id: bool,
+    #[serde(default = "default_true")]
+    pub mb_album_id: bool,
+    #[serde(default = "default_true")]
+    pub mb_artist_id: bool,
+    #[serde(default = "default_true")]
+    pub mb_release_group_id: bool,
     #[serde(default = "default_true")]
     pub release_url: bool,
     #[serde(default = "default_true")]
     pub discogs_release_id: bool,
-    pub release_meta: bool,
+    #[serde(default = "default_true")]
+    pub credits_default_enabled: bool,
+    #[serde(default)]
+    pub credit_overrides: std::collections::BTreeMap<String, bool>,
     pub cover: bool,
+}
+
+impl OnlineImportFields {
+    pub fn all(enabled: bool) -> Self {
+        Self {
+            title: enabled,
+            artist: enabled,
+            album: enabled,
+            album_artist: enabled,
+            year: enabled,
+            release_time: enabled,
+            track: enabled,
+            disc: enabled,
+            genre: enabled,
+            publisher: enabled,
+            catalog_number: enabled,
+            barcode: enabled,
+            country: enabled,
+            release_type: enabled,
+            isrc: enabled,
+            mb_track_id: enabled,
+            mb_album_id: enabled,
+            mb_artist_id: enabled,
+            mb_release_group_id: enabled,
+            release_url: enabled,
+            discogs_release_id: enabled,
+            credits_default_enabled: enabled,
+            credit_overrides: std::collections::BTreeMap::new(),
+            cover: enabled,
+        }
+    }
+
+    pub fn is_credit_enabled(&self, key: &str) -> bool {
+        *self
+            .credit_overrides
+            .get(key)
+            .unwrap_or(&self.credits_default_enabled)
+    }
+
+    pub fn set_credit_enabled(&mut self, key: &str, enabled: bool) {
+        self.credit_overrides.insert(key.to_string(), enabled);
+    }
 }
 
 impl Default for OnlineImportFields {
     fn default() -> Self {
-        Self {
-            title: true,
-            artist: true,
-            album: true,
-            album_artist: true,
-            year: true,
-            release_time: true,
-            track: true,
-            disc: true,
-            genre: true,
-            label_catno: true,
-            ids_and_isrc: true,
-            release_url: true,
-            discogs_release_id: true,
-            release_meta: true,
-            cover: true,
-        }
+        Self::all(true)
     }
 }

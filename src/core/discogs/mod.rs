@@ -68,6 +68,15 @@ impl DiscogsSearchMode {
             Self::ReleaseId => "Release ID:",
         }
     }
+
+    pub fn secondary_hint(self) -> &'static str {
+        match self {
+            Self::ArtistAlbum => "album title",
+            Self::ArtistTitle => "track title",
+            Self::ArtistYear => "e.g. 2025",
+            Self::ReleaseId => "numeric ID or Discogs URL (e.g. 34665859)",
+        }
+    }
 }
 
 pub fn clean_discogs_release_id(raw: &str) -> String {
@@ -241,6 +250,9 @@ pub fn search_discogs_with_mode(
             score: 100,
             label: detail.label,
             catalog_no: detail.catalog_no,
+            barcode: detail.barcode,
+            preview_url: detail.release_url,
+            ..Default::default()
         }]);
     }
 

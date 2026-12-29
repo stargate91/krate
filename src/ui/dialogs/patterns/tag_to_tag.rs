@@ -2,8 +2,10 @@ use eframe::egui;
 
 use crate::core::model::FieldKey;
 use crate::core::pattern::{preview_tag_to_filename_with_rules, preview_tag_to_tag};
-use crate::ui::dialogs::{common_extended_field_suggestions, dialog_footer, format_string_field};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::dialogs::{
+    common_extended_field_suggestions, dialog_footer, dialog_window, format_string_field,
+};
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::dispatch_rename_jobs;
@@ -13,11 +15,15 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
 
-    egui::Window::new(s.dlg_t2t_title)
-        .open(&mut open)
-        .default_width(700.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "tag_to_tag_v2",
+        s.dlg_t2t_title,
+        &mut open,
+        [720.0, 450.0],
+        [540.0, 340.0],
+    )
+    .show(ctx, |ui| {
             egui::Grid::new("t2t_inputs").num_columns(2).show(ui, |ui| {
                 ui.label(s.dlg_t2t_target_lbl);
                 ui.horizontal(|ui| {
@@ -88,39 +94,55 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             };
             let changed_rows = rows.iter().filter(|r| r.changed).count();
 
-            krate_scroll_vertical(ui, "t2t_preview_scroll", Some(240.0), |ui| {
-                egui::Grid::new("t2t_preview_grid")
-                    .striped(true)
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        ui.strong(s.col_file);
-                        ui.strong(s.col_old);
-                        ui.strong(s.col_new);
-                        ui.end_row();
-                        for row in rows.iter().take(180) {
-                            let tokens = rack_ui::theme_tokens(ui.ctx());
-                            ui.label(&row.file_name);
-                            ui.label(&row.old_value);
-                            if let Some(err) = &row.error {
-                                ui.label(
-                                    egui::RichText::new(format!("{} ({err})", row.new_value))
-                                        .color(tokens.danger),
-                                );
-                            } else if row.changed {
-                                ui.label(
-                                    egui::RichText::new(&row.new_value)
-                                        .color(tokens.success),
-                                );
-                            } else {
-                                ui.label(
-                                    egui::RichText::new(&row.new_value)
-                                        .color(ui.visuals().weak_text_color()),
-                                );
-                            }
-                            ui.end_row();
-                        }
+            let prev_w = ui.available_width();
+            let prev_h = (ui.available_height() - 40.0).max(180.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(prev_w, prev_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let iw = ui.available_width();
+                        let ih = ui.available_height().max(160.0);
+                        ui.set_min_size(egui::vec2(iw, ih));
+                        krate_scroll_vertical_fill(ui, "t2t_preview_scroll", ih, |ui| {
+                            egui::Grid::new("t2t_preview_grid")
+                                .striped(true)
+                                .num_columns(3)
+                                .show(ui, |ui| {
+                                    ui.strong(s.col_file);
+                                    ui.strong(s.col_old);
+                                    ui.strong(s.col_new);
+                                    ui.end_row();
+                                    for row in rows.iter().take(180) {
+                                        let tokens = rack_ui::theme_tokens(ui.ctx());
+                                        ui.label(&row.file_name);
+                                        ui.label(&row.old_value);
+                                        if let Some(err) = &row.error {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} ({err})",
+                                                    row.new_value
+                                                ))
+                                                .color(tokens.danger),
+                                            );
+                                        } else if row.changed {
+                                            ui.label(
+                                                egui::RichText::new(&row.new_value)
+                                                    .color(tokens.success),
+                                            );
+                                        } else {
+                                            ui.label(
+                                                egui::RichText::new(&row.new_value)
+                                                    .color(ui.visuals().weak_text_color()),
+                                            );
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
                     });
-            });
+                },
+            );
 
             ui.separator();
             dialog_footer(ui, |ui| {

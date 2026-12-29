@@ -27,6 +27,8 @@ pub struct OnlineDialogPrefs {
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
     pub import_fields: OnlineImportFields,
+    #[serde(default)]
+    pub cover_max_v1: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,7 +3,7 @@ use eframe::egui;
 use crate::core::settings::{FieldMappingRule, TagFamily};
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.label(
@@ -16,7 +16,8 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 
     let mut remove_idx: Option<usize> = None;
-    krate_scroll_vertical(ui, "field_mappings_scroll", Some(220.0), |ui| {
+    let list_h = (ui.available_height() - 56.0).max(160.0);
+    krate_scroll_vertical_fill(ui, "field_mappings_scroll", list_h, |ui| {
             egui::Grid::new("field_mappings_grid")
                 .striped(true)
                 .num_columns(4)

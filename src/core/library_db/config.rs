@@ -168,7 +168,6 @@ impl LibraryDb {
             save_kv_field(&mut kv, "show_only_dirty", &s.show_only_dirty, now)?;
             save_kv_field(&mut kv, "tag_config", &s.tag_config, now)?;
             save_kv_field(&mut kv, "preserve_mtime", &s.preserve_mtime, now)?;
-            save_kv_field(&mut kv, "acoustid_api_key", &s.acoustid_api_key, now)?;
             save_kv_field(&mut kv, "playlist_batch_pattern", &s.playlist_batch_pattern, now)?;
             save_kv_field(&mut kv, "locale", &s.locale, now)?;
             save_kv_field(&mut kv, "numbering_options", &s.numbering_options, now)?;
@@ -320,7 +319,6 @@ impl LibraryDb {
         load_kv_field(&map, "show_only_dirty", &mut s.show_only_dirty);
         load_kv_field(&map, "tag_config", &mut s.tag_config);
         load_kv_field(&map, "preserve_mtime", &mut s.preserve_mtime);
-        load_kv_field(&map, "acoustid_api_key", &mut s.acoustid_api_key);
         load_kv_field(&map, "playlist_batch_pattern", &mut s.playlist_batch_pattern);
         load_kv_field(&map, "locale", &mut s.locale);
         load_kv_field(&map, "numbering_options", &mut s.numbering_options);

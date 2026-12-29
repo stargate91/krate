@@ -274,13 +274,6 @@ pub(super) fn render_row_context_menu(
                 None,
             ));
         }
-        if ctx_menu_item(ui, true, None, "Bandcamp...") {
-            *context_action = Some(RowContextAction::OpenTagSource(
-                track_id,
-                OnlineProvider::Bandcamp,
-                None,
-            ));
-        }
         if ctx_menu_item(ui, true, None, "Deezer...") {
             *context_action = Some(RowContextAction::OpenTagSource(
                 track_id,
@@ -293,13 +286,6 @@ pub(super) fn render_row_context_menu(
             *context_action = Some(RowContextAction::OpenTagSource(
                 track_id,
                 OnlineProvider::AcoustId,
-                None,
-            ));
-        }
-        if ctx_menu_item(ui, true, None, "GnuDB / Freedb (TOC)...") {
-            *context_action = Some(RowContextAction::OpenTagSource(
-                track_id,
-                OnlineProvider::GnuDb,
                 None,
             ));
         }

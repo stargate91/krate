@@ -50,6 +50,7 @@ pub fn parse_websource_search_json(
             score: (100usize.saturating_sub(idx * 2)) as u32,
             label: json_extract_string(item, &def.search_mappings.label),
             catalog_no: String::new(),
+            ..Default::default()
         });
     }
     Ok(out)

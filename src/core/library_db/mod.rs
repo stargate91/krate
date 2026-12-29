@@ -452,7 +452,7 @@ mod tests {
 
         let mut db = LibraryDb::open(&db_path).unwrap();
         let mut settings = AppSettings::default();
-        settings.acoustid_api_key = "aid-123".to_string();
+        settings.playlist_batch_pattern = "custom.m3u8".to_string();
         settings.custom_genres = vec!["Synthpop".to_string()];
         db.save_app_settings(&settings).unwrap();
 
@@ -508,7 +508,7 @@ mod tests {
         assert!(db.get_fingerprint(&audio_path).is_none());
 
         let loaded_settings = db.load_app_settings().unwrap().unwrap();
-        assert_eq!(loaded_settings.acoustid_api_key, "aid-123");
+        assert_eq!(loaded_settings.playlist_batch_pattern, "custom.m3u8");
         assert_eq!(loaded_settings.custom_genres, vec!["Synthpop".to_string()]);
         let loaded_sess = db.load_workspace_session().unwrap().unwrap();
         assert_eq!(loaded_sess.filter_query, "artist:foo");
@@ -542,6 +542,7 @@ mod tests {
             score: 98,
             label: "Label".to_string(),
             catalog_no: "CAT-1".to_string(),
+            ..Default::default()
         }];
         db.put_online_search("search|MusicBrainz|artist y|album x", "MusicBrainz", &summaries)
             .unwrap();
@@ -689,7 +690,7 @@ mod tests {
         let mut db = LibraryDb::open(&db_path).unwrap();
 
         let mut s = AppSettings::default();
-        s.acoustid_api_key = "key-xyz".to_string();
+        s.playlist_batch_pattern = "p.m3u".to_string();
         s.recent_folders = vec!["C:/Music/A".to_string(), "C:/Music/B".to_string()];
         db.save_app_settings(&s).unwrap();
 
@@ -702,7 +703,7 @@ mod tests {
             .unwrap();
 
         let loaded = db.load_app_settings().unwrap().unwrap();
-        assert_eq!(loaded.acoustid_api_key, "key-xyz");
+        assert_eq!(loaded.playlist_batch_pattern, "p.m3u");
         assert_eq!(loaded.theme, AppSettings::default().theme);
 
         db.record_history_item(HistoryKind::RecentFolder, "C:/Music/A", false)

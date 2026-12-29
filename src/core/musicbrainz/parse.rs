@@ -138,6 +138,7 @@ pub fn parse_mb_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Str
                 .first()
                 .and_then(|li| li.catalog_number.clone())
                 .unwrap_or_default();
+            let preview_url = format!("https://musicbrainz.org/release/{}", r.id);
             MbReleaseSummary {
                 id: r.id,
                 title: r.title,
@@ -148,6 +149,8 @@ pub fn parse_mb_search_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Str
                 score: r.score.unwrap_or(0),
                 label,
                 catalog_no,
+                preview_url,
+                ..Default::default()
             }
         })
         .collect())

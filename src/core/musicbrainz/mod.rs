@@ -9,7 +9,42 @@ pub use crate::core::cover_art_archive::{fetch_cover_art, fetch_cover_art_with_o
 pub use parse::{parse_mb_release_json, parse_mb_search_json};
 
 const USER_AGENT: &str = "Krate/0.1.0 (https://github.com/stargate91/krate)";
-static MB_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1100));
+static MB_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1150));
+
+fn mb_get_json(url: &str, err_prefix: &str) -> Result<String, String> {
+    let agent = build_agent();
+    let max_attempts = 3usize;
+    for attempt in 0..max_attempts {
+        MB_RATE_LIMITER.wait();
+        match agent
+            .get(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .call()
+        {
+            Ok(resp) => {
+                return resp
+                    .into_body()
+                    .read_to_string()
+                    .map_err(|e| format!("{err_prefix} read error: {e}"));
+            }
+            Err(ureq::Error::StatusCode(code)) if (code == 503 || code == 429) && attempt + 1 < max_attempts => {
+                let backoff_ms = 1500 * (attempt as u64 + 1);
+                tracing::debug!(code, attempt, backoff_ms, "MusicBrainz returned transient busy/rate status; retrying");
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+            }
+            Err(ureq::Error::StatusCode(503)) => {
+                return Err(format!(
+                    "{err_prefix}: MusicBrainz server is temporarily busy (HTTP 503). Please try again in a few seconds."
+                ));
+            }
+            Err(e) => {
+                return Err(format!("{err_prefix}: {e}"));
+            }
+        }
+    }
+    Err(format!("{err_prefix}: MusicBrainz request failed after retries."))
+}
 
 pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary>, String> {
     let artist_t = artist.trim().replace('"', "");
@@ -35,18 +70,7 @@ pub fn search_releases(artist: &str, album: &str) -> Result<Vec<MbReleaseSummary
         encode_query_component(&query)
     );
 
-    let agent = build_agent();
-    MB_RATE_LIMITER.wait();
-    let body = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("MusicBrainz search failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("MusicBrainz read error: {e}"))?;
-
+    let body = mb_get_json(&url, "MusicBrainz search failed")?;
     parse_mb_search_json(&body)
 }
 
@@ -59,17 +83,7 @@ pub fn fetch_release_detail(mbid: &str) -> Result<MbReleaseDetail, String> {
         "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels+release-groups+isrcs&fmt=json",
         encode_query_component(trimmed)
     );
-    let agent = build_agent();
-    MB_RATE_LIMITER.wait();
-    let body = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("MusicBrainz release lookup failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("MusicBrainz release read error: {e}"))?;
+    let body = mb_get_json(&url, "MusicBrainz release lookup failed")?;
     parse_mb_release_json(&body)
 }
 

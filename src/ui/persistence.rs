@@ -44,15 +44,34 @@ pub(super) fn apply_loaded_ui_prefs(
     last_clicked_edit_field: &mut String,
 ) {
     if let Some(p) = db.get_ui_pref::<OnlineDialogPrefs>(UI_PREF_ONLINE_DIALOG) {
-        dialogs.online.provider = p.provider.clone();
-        dialogs.online.last_provider = p.provider;
-        dialogs.online.cover_resolution = p.cover_resolution;
+        let provider = if matches!(
+            p.provider,
+            crate::core::online_types::OnlineProvider::Bandcamp
+                | crate::core::online_types::OnlineProvider::GnuDb
+        ) {
+            crate::core::online_types::OnlineProvider::MusicBrainz
+        } else {
+            p.provider
+        };
+        dialogs.online.provider = provider.clone();
+        dialogs.online.last_provider = provider;
+        dialogs.online.cover_resolution = if p.cover_max_v1 {
+            p.cover_resolution
+        } else {
+            crate::core::online_types::CoverResolution::Original
+        };
         dialogs.online.fetch_all_covers = p.fetch_all_covers;
         dialogs.online.fetch_cover = p.fetch_cover;
         dialogs.online.apply_cover = p.apply_cover;
         dialogs.online.discogs_mode = p.discogs_mode;
         dialogs.online.itunes_opts = p.itunes_opts;
+        if !p.cover_max_v1 {
+            dialogs.online.itunes_opts.cover_size = 3000;
+        }
         dialogs.online.bandcamp_opts = p.bandcamp_opts;
+        if !p.cover_max_v1 {
+            dialogs.online.bandcamp_opts.highest_quality_cover = true;
+        }
         dialogs.online.import_fields = p.import_fields;
     }
     if let Some(p) = db.get_ui_pref::<ExportDialogPrefs>(UI_PREF_EXPORT_DIALOG) {
@@ -273,6 +292,7 @@ impl KrateApp {
             itunes_opts: self.dialogs.online.itunes_opts.clone(),
             bandcamp_opts: self.dialogs.online.bandcamp_opts.clone(),
             import_fields: self.dialogs.online.import_fields.clone(),
+            cover_max_v1: true,
         };
         let export_prefs = ExportDialogPrefs {
             tab: self.dialogs.export.tab,

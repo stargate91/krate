@@ -7,12 +7,13 @@ use crate::core::platform::{
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.strong("External Tools (Ctrl+1 .. Ctrl+0):");
     let mut del_tool: Option<usize> = None;
-    krate_scroll_vertical(ui, "ext_tools_scroll", Some(150.0), |ui| {
+    let tools_h = (ui.available_height() - 220.0).max(90.0);
+    krate_scroll_vertical_fill(ui, "ext_tools_scroll", tools_h, |ui| {
             for (idx, tool) in app.settings.external_tools.iter().enumerate() {
                 let shortcut = if idx < 9 {
                     format!("Ctrl+{}", idx + 1)

@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::core::pattern::{preview_filename_to_tag_any, preview_text_file_to_tag};
 use crate::core::text_util::decode_text_bytes_lossy;
-use crate::ui::dialogs::{dialog_footer, format_string_field};
+use crate::ui::dialogs::{dialog_footer, dialog_window, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{
@@ -14,11 +14,15 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
 
-    egui::Window::new(s.dlg_f2t_title)
-        .open(&mut open)
-        .default_width(700.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "filename_to_tag_v2",
+        s.dlg_f2t_title,
+        &mut open,
+        [720.0, 450.0],
+        [540.0, 340.0],
+    )
+    .show(ctx, |ui| {
             ui.label(s.dlg_f2t_pattern_help);
             format_string_field(
                 ui,
@@ -130,11 +134,15 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
 
-    egui::Window::new(s.dlg_text2tag_title)
-        .open(&mut open)
-        .default_width(720.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "text_to_tag_v2",
+        s.dlg_text2tag_title,
+        &mut open,
+        [740.0, 490.0],
+        [560.0, 360.0],
+    )
+    .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(s.dlg_text2tag_load_btn).clicked()
                     && let Some(path) = rfd::FileDialog::new()

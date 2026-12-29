@@ -10,7 +10,7 @@ use eframe::egui;
 
 use crate::core::platform::default_library_db_path;
 use crate::core::settings::{FieldSize, TagFamily, TagInputKind};
-use crate::ui::dialogs::dialog_footer;
+use crate::ui::dialogs::{dialog_footer, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -78,46 +78,107 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
     let mut open = true;
 
-    egui::Window::new("Options")
-        .open(&mut open)
-        .default_width(640.0)
-        .resizable(true)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Tags, "Tags (MPEG / Encoding)");
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Mappings, "Field Mappings");
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::TagPanel, "Tag Panel");
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::Genres, "Genres");
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::TagSources, "Tag Sources");
-                ui.selectable_value(&mut app.dialogs.options.tab, OptionsTab::ToolsBackup, "Tools / Backup");
-                if ui
-                    .selectable_value(&mut app.dialogs.options.tab, OptionsTab::Library, "Library")
-                    .clicked()
-                {
-                    app.worker.send(WorkerCommand::LibraryRefreshStats {
-                        db_path: default_library_db_path(),
+    dialog_window(
+        ctx,
+        "options_dialog_v2",
+        "Options",
+        &mut open,
+        [780.0, 480.0],
+        [640.0, 380.0],
+    )
+    .show(ctx, |ui| {
+        let total_w = ui.available_width();
+        let body_h = (ui.available_height() - 36.0).max(280.0);
+        let gap = ui.spacing().item_spacing.x;
+        let nav_w = 168.0;
+        let content_w = (total_w - nav_w - gap - 2.0).max(380.0);
+
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(nav_w, body_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let inner_w = ui.available_width();
+                        let inner_h = ui.available_height().max(260.0);
+                        ui.set_min_size(egui::vec2(inner_w, inner_h));
+                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::Tags,
+                                "Tags (MPEG / Encoding)",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::Mappings,
+                                "Field Mappings",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::TagPanel,
+                                "Tag Panel",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::Genres,
+                                "Genres",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::TagSources,
+                                "Tag Sources",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::ToolsBackup,
+                                "Tools / Backup",
+                            );
+                            if ui
+                                .selectable_value(
+                                    &mut app.dialogs.options.tab,
+                                    OptionsTab::Library,
+                                    "Library",
+                                )
+                                .clicked()
+                            {
+                                app.worker.send(WorkerCommand::LibraryRefreshStats {
+                                    db_path: default_library_db_path(),
+                                });
+                            }
+                        });
                     });
-                }
-            });
-            ui.separator();
+                },
+            );
 
-            match app.dialogs.options.tab {
-                OptionsTab::Tags => show_tags_tab(app, ui),
-                OptionsTab::Mappings => show_mappings_tab(app, ui),
-                OptionsTab::TagPanel => show_tag_panel_tab(app, ui),
-                OptionsTab::Genres => show_genres_tab(app, ui),
-                OptionsTab::TagSources => show_tag_sources_tab(app, ui),
-                OptionsTab::ToolsBackup => show_tools_backup_tab(app, ui),
-                OptionsTab::Library => show_library_tab(app, ui),
-            }
-
-            ui.separator();
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(content_w, body_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let inner_w = ui.available_width();
+                        let inner_h = ui.available_height().max(260.0);
+                        ui.set_min_size(egui::vec2(inner_w, inner_h));
+                        match app.dialogs.options.tab {
+                            OptionsTab::Tags => show_tags_tab(app, ui),
+                            OptionsTab::Mappings => show_mappings_tab(app, ui),
+                            OptionsTab::TagPanel => show_tag_panel_tab(app, ui),
+                            OptionsTab::Genres => show_genres_tab(app, ui),
+                            OptionsTab::TagSources => show_tag_sources_tab(app, ui),
+                            OptionsTab::ToolsBackup => show_tools_backup_tab(app, ui),
+                            OptionsTab::Library => show_library_tab(app, ui),
+                        }
+                    });
+                },
+            );
         });
+
+        ui.separator();
+        dialog_footer(ui, |ui| {
+            if ui.button(s.btn_close).clicked() {
+                app.dialogs.active = ActiveDialog::None;
+            }
+        });
+    });
 
     if !open {
         app.dialogs.active = ActiveDialog::None;

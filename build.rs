@@ -33,12 +33,17 @@ fn main() {
     println!("cargo:rerun-if-changed=.env.local");
     println!("cargo:rerun-if-env-changed=DISCOGS_CONSUMER_KEY");
     println!("cargo:rerun-if-env-changed=DISCOGS_CONSUMER_SECRET");
+    println!("cargo:rerun-if-env-changed=ACOUSTID_API_KEY");
 
     let mut file_vars = HashMap::new();
     load_env_file(Path::new(".env"), &mut file_vars);
     load_env_file(Path::new(".env.local"), &mut file_vars);
 
-    for key in ["DISCOGS_CONSUMER_KEY", "DISCOGS_CONSUMER_SECRET"] {
+    for key in [
+        "DISCOGS_CONSUMER_KEY",
+        "DISCOGS_CONSUMER_SECRET",
+        "ACOUSTID_API_KEY",
+    ] {
         let val = std::env::var(key)
             .ok()
             .filter(|v| !v.trim().is_empty())

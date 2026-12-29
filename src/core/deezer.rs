@@ -141,16 +141,21 @@ pub fn parse_deezer_search_json(body: &str) -> Result<Vec<MbReleaseSummary>, Str
         .data
         .into_iter()
         .enumerate()
-        .map(|(idx, item)| MbReleaseSummary {
-            id: item.id.to_string(),
-            title: item.title,
-            artist: item.artist.map(|a| a.name).unwrap_or_default(),
-            date: String::new(),
-            country: String::new(),
-            track_count: item.nb_tracks,
-            score: (100usize.saturating_sub(idx * 2)) as u32,
-            label: item.record_type,
-            catalog_no: String::new(),
+        .map(|(idx, item)| {
+            let preview_url = format!("https://www.deezer.com/album/{}", item.id);
+            MbReleaseSummary {
+                id: item.id.to_string(),
+                title: item.title,
+                artist: item.artist.map(|a| a.name).unwrap_or_default(),
+                date: String::new(),
+                country: String::new(),
+                track_count: item.nb_tracks,
+                score: (100usize.saturating_sub(idx * 2)) as u32,
+                label: item.record_type,
+                catalog_no: String::new(),
+                preview_url,
+                ..Default::default()
+            }
         })
         .collect())
 }

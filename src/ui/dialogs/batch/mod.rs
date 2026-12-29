@@ -10,8 +10,8 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, BatchAction, preview_batch_action};
 use crate::core::i18n::Strings;
-use crate::ui::dialogs::dialog_footer;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::dialogs::{dialog_footer, dialog_window};
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use action_editor::{PatternFieldCtx, render_batch_action_editor};
@@ -32,11 +32,15 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
     }
     let mut choice = QuickActionChoice::from_state(&app.dialogs.batch);
 
-    egui::Window::new("Quick Action")
-        .open(&mut open)
-        .default_width(680.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "quick_action_v2",
+        "Quick Action",
+        &mut open,
+        [700.0, 500.0],
+        [540.0, 360.0],
+    )
+    .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("Action type:");
                 egui::ComboBox::from_id_salt("quick_action_type_combo")
@@ -231,28 +235,41 @@ fn render_single_action_preview_and_run(
     match preview_res {
         Ok(changes) => {
             ui.label(format!("Live preview ({} field changes):", changes.len()));
-            krate_scroll_vertical(ui, "batch_preview_scroll", Some(200.0), |ui| {
-                egui::Grid::new("batch_preview_grid")
-                    .striped(true)
-                    .num_columns(4)
-                    .show(ui, |ui| {
-                        ui.strong(s.col_file);
-                        ui.strong(s.col_field);
-                        ui.strong(s.col_old);
-                        ui.strong(s.col_new);
-                        ui.end_row();
-                        for ch in changes.iter().take(150) {
-                            ui.label(&ch.file_name);
-                            ui.label(&ch.field_name);
-                            ui.label(&ch.old_value);
-                            ui.label(
-                                egui::RichText::new(&ch.new_value)
-                                    .color(rack_ui::theme_tokens(ui.ctx()).success),
-                            );
-                            ui.end_row();
-                        }
+            let prev_w = ui.available_width();
+            let prev_h = (ui.available_height() - 40.0).max(160.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(prev_w, prev_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let iw = ui.available_width();
+                        let ih = ui.available_height().max(140.0);
+                        ui.set_min_size(egui::vec2(iw, ih));
+                        krate_scroll_vertical_fill(ui, "batch_preview_scroll", ih, |ui| {
+                            egui::Grid::new("batch_preview_grid")
+                                .striped(true)
+                                .num_columns(4)
+                                .show(ui, |ui| {
+                                    ui.strong(s.col_file);
+                                    ui.strong(s.col_field);
+                                    ui.strong(s.col_old);
+                                    ui.strong(s.col_new);
+                                    ui.end_row();
+                                    for ch in changes.iter().take(150) {
+                                        ui.label(&ch.file_name);
+                                        ui.label(&ch.field_name);
+                                        ui.label(&ch.old_value);
+                                        ui.label(
+                                            egui::RichText::new(&ch.new_value)
+                                                .color(rack_ui::theme_tokens(ui.ctx()).success),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        });
                     });
-            });
+                },
+            );
             ui.separator();
             dialog_footer(ui, |ui| {
                 if ui.button(s.btn_close).clicked() {

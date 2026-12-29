@@ -3,7 +3,7 @@ use eframe::egui;
 use crate::core::pattern::{
     preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
 };
-use crate::ui::dialogs::{dialog_footer, format_string_field};
+use crate::ui::dialogs::{dialog_footer, dialog_window, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{dispatch_rename_jobs, render_rename_preview_grid};
@@ -13,11 +13,15 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_rename = false;
 
-    egui::Window::new(s.dlg_t2f_title)
-        .open(&mut open)
-        .default_width(700.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "tag_to_filename_v2",
+        s.dlg_t2f_title,
+        &mut open,
+        [720.0, 460.0],
+        [540.0, 340.0],
+    )
+    .show(ctx, |ui| {
             ui.label(s.dlg_t2f_pattern_help);
             ui.horizontal(|ui| {
                 format_string_field(
@@ -134,11 +138,15 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_rename = false;
 
-    egui::Window::new(s.dlg_f2f_title)
-        .open(&mut open)
-        .default_width(720.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "filename_to_filename_v2",
+        s.dlg_f2f_title,
+        &mut open,
+        [740.0, 470.0],
+        [560.0, 340.0],
+    )
+    .show(ctx, |ui| {
             egui::Grid::new("f2f_inputs").num_columns(2).show(ui, |ui| {
                 ui.label(s.dlg_f2f_from_lbl);
                 format_string_field(

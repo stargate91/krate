@@ -5,6 +5,7 @@ pub struct PlayerStatus {
     pub is_active: bool,
     pub is_paused: bool,
     pub position_secs: u64,
+    pub position_secs_f64: f64,
     pub duration_secs: u64,
     pub label: String,
     pub supported_internal: bool,
@@ -52,7 +53,7 @@ mod inner {
             }
 
             let file = File::open(path).map_err(|e| format!("Failed to open audio file: {e}"))?;
-            let decoder = Decoder::try_from(BufReader::new(file))
+            let decoder = Decoder::try_from(BufReader::with_capacity(256 * 1024, file))
                 .map_err(|e| format!("Audio decode error: {e}"))?;
 
             let handle = self
@@ -100,8 +101,12 @@ mod inner {
         }
 
         pub fn seek_secs(&mut self, secs: u64) {
+            self.seek_secs_f64(secs as f64);
+        }
+
+        pub fn seek_secs_f64(&mut self, secs: f64) {
             if let Some(p) = &self.player
-                && let Err(e) = p.try_seek(Duration::from_secs(secs))
+                && let Err(e) = p.try_seek(Duration::from_secs_f64(secs.max(0.0)))
             {
                 tracing::warn!(secs, error = ?e, "Audio preview seek failed");
             }
@@ -114,10 +119,12 @@ mod inner {
                     self.label.clear();
                     self.duration_secs = 0;
                 } else {
+                    let pos = p.get_pos();
                     return PlayerStatus {
                         is_active: true,
                         is_paused: p.is_paused(),
-                        position_secs: p.get_pos().as_secs(),
+                        position_secs: pos.as_secs(),
+                        position_secs_f64: pos.as_secs_f64(),
                         duration_secs: self.duration_secs,
                         label: self.label.clone(),
                         supported_internal: true,
@@ -128,6 +135,7 @@ mod inner {
                 is_active: false,
                 is_paused: false,
                 position_secs: 0,
+                position_secs_f64: 0.0,
                 duration_secs: 0,
                 label: String::new(),
                 supported_internal: true,
@@ -162,6 +170,8 @@ mod inner {
         }
 
         pub fn seek_secs(&mut self, _secs: u64) {}
+
+        pub fn seek_secs_f64(&mut self, _secs: f64) {}
 
         pub fn status(&mut self) -> PlayerStatus {
             PlayerStatus::default()

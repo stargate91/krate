@@ -76,6 +76,7 @@ impl KrateApp {
                 .play(&track.path, label.clone(), track.properties.duration_secs)
             {
                 Ok(()) => {
+                    self.player_scrub_secs = None;
                     self.status_message = format!("{} {label}", s.previewing_prefix);
                 }
                 Err(err) => {

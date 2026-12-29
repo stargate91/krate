@@ -164,6 +164,7 @@ pub struct KrateApp {
     pub pending_strip_ids: Vec<u64>,
 
     pub player: AudioPreviewPlayer,
+    pub player_scrub_secs: Option<f32>,
     pub scan_error_log: Vec<(PathBuf, String)>,
 
     pub allow_close: bool,
@@ -310,6 +311,7 @@ impl KrateApp {
             pending_delete_ids: Vec::new(),
             pending_strip_ids: Vec::new(),
             player,
+            player_scrub_secs: None,
             scan_error_log: Vec::new(),
             allow_close: false,
             pending_close_after_save: false,

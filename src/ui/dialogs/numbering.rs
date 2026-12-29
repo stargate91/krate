@@ -3,9 +3,8 @@ use std::collections::HashMap;
 use eframe::egui;
 
 use crate::core::numbering::{NumberingOptions, apply_track_numbering, preview_track_numbering};
-use crate::ui::dialogs::format_string_field;
-use crate::ui::dialogs::dialog_footer;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::dialogs::{dialog_footer, dialog_window, format_string_field};
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
@@ -13,11 +12,15 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
 
-    egui::Window::new(s.dlg_num_title)
-        .open(&mut open)
-        .default_width(640.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "track_numbering_v2",
+        s.dlg_num_title,
+        &mut open,
+        [680.0, 500.0],
+        [540.0, 380.0],
+    )
+    .show(ctx, |ui| {
             ui.columns(2, |cols| {
                 cols[0].checkbox(&mut app.dialogs.numbering.enable_track, "Number Tracks");
                 cols[0].add_enabled_ui(app.dialogs.numbering.enable_track, |ui| {
@@ -90,56 +93,73 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             };
             ui.label(format!("Live preview ({} tracks):", previews.len()));
 
-            krate_scroll_vertical(ui, "numbering_preview_scroll", Some(240.0), |ui| {
-                egui::Grid::new("numbering_preview_grid")
-                    .striped(true)
-                    .num_columns(5)
-                    .show(ui, |ui| {
-                        ui.strong(s.col_filename);
-                        ui.strong("Old Track");
-                        ui.strong("New Track");
-                        ui.strong("Old Disc");
-                        ui.strong("New Disc");
-                        ui.end_row();
-                        for row in previews.iter().take(200) {
-                            ui.label(&row.file_name);
-                            let old_fmt = if row.old_total.is_empty() {
-                                row.old_track.clone()
-                            } else {
-                                format!("{}/{}", row.old_track, row.old_total)
-                            };
-                            let new_fmt = if app.dialogs.numbering.enable_track && app.dialogs.numbering.save_total {
-                                format!("{}/{}", row.new_track, row.new_total)
-                            } else {
-                                row.new_track.clone()
-                            };
-                            let old_d = if row.old_disc_total.is_empty() {
-                                row.old_disc.clone()
-                            } else {
-                                format!("{}/{}", row.old_disc, row.old_disc_total)
-                            };
-                            let new_d = if app.dialogs.numbering.enable_disc && app.dialogs.numbering.save_disc_total {
-                                format!("{}/{}", row.new_disc, row.new_disc_total)
-                            } else {
-                                row.new_disc.clone()
-                            };
-                            let tokens = rack_ui::theme_tokens(ui.ctx());
-                            ui.label(old_fmt);
-                            ui.label(
-                                egui::RichText::new(new_fmt)
-                                    .monospace()
-                                    .color(tokens.success),
-                            );
-                            ui.label(old_d);
-                            ui.label(
-                                egui::RichText::new(new_d)
-                                    .monospace()
-                                    .color(tokens.accent_text),
-                            );
-                            ui.end_row();
-                        }
+            let prev_w = ui.available_width();
+            let prev_h = (ui.available_height() - 40.0).max(180.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(prev_w, prev_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let iw = ui.available_width();
+                        let ih = ui.available_height().max(160.0);
+                        ui.set_min_size(egui::vec2(iw, ih));
+                        krate_scroll_vertical_fill(ui, "numbering_preview_scroll", ih, |ui| {
+                            egui::Grid::new("numbering_preview_grid")
+                                .striped(true)
+                                .num_columns(5)
+                                .show(ui, |ui| {
+                                    ui.strong(s.col_filename);
+                                    ui.strong("Old Track");
+                                    ui.strong("New Track");
+                                    ui.strong("Old Disc");
+                                    ui.strong("New Disc");
+                                    ui.end_row();
+                                    for row in previews.iter().take(200) {
+                                        ui.label(&row.file_name);
+                                        let old_fmt = if row.old_total.is_empty() {
+                                            row.old_track.clone()
+                                        } else {
+                                            format!("{}/{}", row.old_track, row.old_total)
+                                        };
+                                        let new_fmt = if app.dialogs.numbering.enable_track
+                                            && app.dialogs.numbering.save_total
+                                        {
+                                            format!("{}/{}", row.new_track, row.new_total)
+                                        } else {
+                                            row.new_track.clone()
+                                        };
+                                        let old_d = if row.old_disc_total.is_empty() {
+                                            row.old_disc.clone()
+                                        } else {
+                                            format!("{}/{}", row.old_disc, row.old_disc_total)
+                                        };
+                                        let new_d = if app.dialogs.numbering.enable_disc
+                                            && app.dialogs.numbering.save_disc_total
+                                        {
+                                            format!("{}/{}", row.new_disc, row.new_disc_total)
+                                        } else {
+                                            row.new_disc.clone()
+                                        };
+                                        let tokens = rack_ui::theme_tokens(ui.ctx());
+                                        ui.label(old_fmt);
+                                        ui.label(
+                                            egui::RichText::new(new_fmt)
+                                                .monospace()
+                                                .color(tokens.success),
+                                        );
+                                        ui.label(old_d);
+                                        ui.label(
+                                            egui::RichText::new(new_d)
+                                                .monospace()
+                                                .color(tokens.accent_text),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        });
                     });
-            });
+                },
+            );
 
             ui.separator();
             dialog_footer(ui, |ui| {

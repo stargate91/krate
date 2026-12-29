@@ -6,9 +6,9 @@ use crate::core::cover_ops::load_cover_from_image_file_typed;
 use crate::core::platform::paste_cover_from_clipboard;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
-use crate::ui::dialogs::dialog_footer;
+use crate::ui::dialogs::{dialog_footer, dialog_window};
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 #[derive(Default)]
@@ -23,11 +23,15 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
 
-    egui::Window::new("Manage Embedded Covers")
-        .open(&mut open)
-        .default_width(640.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "manage_covers_v2",
+        "Manage Embedded Covers",
+        &mut open,
+        [660.0, 460.0],
+        [520.0, 320.0],
+    )
+    .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(format!(
@@ -55,95 +59,117 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             let mut remove_idx: Option<usize> = None;
             let mut export_idx: Option<usize> = None;
 
-            krate_scroll_vertical(ui, "manage_covers_scroll", Some(320.0), |ui| {
-                    if len == 0 {
-                        ui.label("No covers in list.");
-                    }
-                    for idx in 0..len {
-                        let art = &mut app.dialogs.covers.list[idx];
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                // Thumbnail texture cached per index+len
-                                let tex_key = format!("mc_{idx}_{}", art.data.len());
-                                let tex_id = ensure_cached_thumbnail_texture(
-                                    ctx,
-                                    &mut app.dialogs.covers.textures,
-                                    &tex_key,
-                                    &art.data,
-                                    64,
+            let list_w = ui.available_width();
+            let list_h = (ui.available_height() - 80.0).max(200.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(list_w, list_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let iw = ui.available_width();
+                        let ih = ui.available_height().max(180.0);
+                        ui.set_min_size(egui::vec2(iw, ih));
+                        krate_scroll_vertical_fill(ui, "manage_covers_scroll", ih, |ui| {
+                            if len == 0 {
+                                ui.label(
+                                    egui::RichText::new("No covers in list.")
+                                        .color(ui.visuals().weak_text_color()),
                                 );
-                                ui.image((tex_id, egui::vec2(56.0, 56.0)));
-
-                                ui.vertical(|ui| {
+                            }
+                            for idx in 0..len {
+                                let art = &mut app.dialogs.covers.list[idx];
+                                egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(format!("#{}", idx + 1));
-                                        egui::ComboBox::from_id_salt(("mc_kind", idx))
-                                            .width(130.0)
-                                            .selected_text(art.pic_type.label())
-                                            .show_ui(ui, |ui| {
-                                                for k in CoverKind::ALL {
-                                                    ui.selectable_value(
-                                                        &mut art.pic_type,
-                                                        k,
-                                                        k.label(),
-                                                    );
-                                                }
-                                            });
-                                        let dims = match (art.width, art.height) {
-                                            (Some(w), Some(h)) => format!("{w}x{h}"),
-                                            _ => "?".to_string(),
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{} | {dims} | {} KB",
-                                                art.mime_type,
-                                                art.size_kb()
-                                            ))
-                                            .small()
-                                            .color(ui.visuals().weak_text_color()),
+                                        let tex_key = format!("mc_{idx}_{}", art.data.len());
+                                        let tex_id = ensure_cached_thumbnail_texture(
+                                            ctx,
+                                            &mut app.dialogs.covers.textures,
+                                            &tex_key,
+                                            &art.data,
+                                            64,
                                         );
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label("Description:");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut art.description)
-                                                .desired_width(240.0)
-                                                .hint_text("Optional cover description"),
+                                        ui.image((tex_id, egui::vec2(56.0, 56.0)));
+
+                                        let info_w = (ui.available_width() - 150.0).max(200.0);
+                                        ui.vertical(|ui| {
+                                            ui.set_width(info_w);
+                                            ui.horizontal(|ui| {
+                                                ui.label(format!("#{}", idx + 1));
+                                                egui::ComboBox::from_id_salt(("mc_kind", idx))
+                                                    .width(130.0)
+                                                    .selected_text(art.pic_type.label())
+                                                    .show_ui(ui, |ui| {
+                                                        for k in CoverKind::ALL {
+                                                            ui.selectable_value(
+                                                                &mut art.pic_type,
+                                                                k,
+                                                                k.label(),
+                                                            );
+                                                        }
+                                                    });
+                                                let dims = match (art.width, art.height) {
+                                                    (Some(w), Some(h)) => format!("{w}x{h}"),
+                                                    _ => "?".to_string(),
+                                                };
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{} | {dims} | {} KB",
+                                                        art.mime_type,
+                                                        art.size_kb()
+                                                    ))
+                                                    .small()
+                                                    .color(ui.visuals().weak_text_color()),
+                                                );
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("Description:");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(&mut art.description)
+                                                        .desired_width(f32::INFINITY)
+                                                        .hint_text("Optional cover description"),
+                                                );
+                                            });
+                                        });
+
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if small_icon_button(ui, IconKind::Clear, true)
+                                                    .on_hover_text("Remove")
+                                                    .clicked()
+                                                {
+                                                    remove_idx = Some(idx);
+                                                }
+                                                if ui.small_button("Save").clicked() {
+                                                    export_idx = Some(idx);
+                                                }
+                                                if small_icon_button(
+                                                    ui,
+                                                    IconKind::ArrowDown,
+                                                    idx + 1 < len,
+                                                )
+                                                .clicked()
+                                                {
+                                                    swap_pair = Some((idx, idx + 1));
+                                                }
+                                                if small_icon_button(
+                                                    ui,
+                                                    IconKind::ArrowUp,
+                                                    idx > 0,
+                                                )
+                                                .clicked()
+                                                {
+                                                    swap_pair = Some((idx, idx - 1));
+                                                }
+                                            },
                                         );
                                     });
                                 });
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if small_icon_button(ui, IconKind::Clear, true)
-                                            .on_hover_text("Remove")
-                                            .clicked()
-                                        {
-                                            remove_idx = Some(idx);
-                                        }
-                                        if ui.small_button("Save").clicked() {
-                                            export_idx = Some(idx);
-                                        }
-                                        if small_icon_button(
-                                            ui,
-                                            IconKind::ArrowDown,
-                                            idx + 1 < len,
-                                        )
-                                        .clicked()
-                                        {
-                                            swap_pair = Some((idx, idx + 1));
-                                        }
-                                        if small_icon_button(ui, IconKind::ArrowUp, idx > 0).clicked()
-                                        {
-                                            swap_pair = Some((idx, idx - 1));
-                                        }
-                                    },
-                                );
-                            });
+                            }
                         });
-                    }
-                });
+                    });
+                },
+            );
 
             if let Some((a, b)) = swap_pair {
                 app.dialogs.covers.list.swap(a, b);

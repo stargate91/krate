@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_genres_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.checkbox(
@@ -11,7 +11,8 @@ pub(super) fn show_genres_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     );
     ui.add_space(6.0);
     let mut del_genre: Option<usize> = None;
-    krate_scroll_vertical(ui, "custom_genres_scroll", Some(220.0), |ui| {
+    let list_h = (ui.available_height() - 42.0).max(160.0);
+    krate_scroll_vertical_fill(ui, "custom_genres_scroll", list_h, |ui| {
             for (idx, g) in app.settings.custom_genres.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(g);

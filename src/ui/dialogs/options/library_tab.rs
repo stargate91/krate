@@ -3,7 +3,7 @@ use eframe::egui;
 use crate::core::platform::default_library_db_path;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::worker::WorkerCommand;
 
 pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
@@ -27,7 +27,8 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     ui.strong("Include Directories (leave empty to cache all scanned folders):");
     let mut rm_dir: Option<usize> = None;
-    krate_scroll_vertical(ui, "lib_include_dirs_scroll", Some(140.0), |ui| {
+    let dirs_h = (ui.available_height() - 42.0).max(100.0);
+    krate_scroll_vertical_fill(ui, "lib_include_dirs_scroll", dirs_h, |ui| {
             for (idx, d) in app.settings.library_include_dirs.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(d.display().to_string());

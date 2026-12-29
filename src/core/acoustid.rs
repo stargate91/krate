@@ -6,6 +6,16 @@ use serde::Deserialize;
 use crate::core::online_http::{build_agent, encode_query_component};
 use crate::core::online_types::MbReleaseSummary;
 
+const ACOUSTID_APP_API_KEY: &str = match option_env!("ACOUSTID_API_KEY") {
+    Some(v) => v,
+    None => "",
+};
+
+fn app_acoustid_api_key() -> Option<&'static str> {
+    let app_key = ACOUSTID_APP_API_KEY.trim();
+    (!app_key.is_empty()).then_some(app_key)
+}
+
 #[derive(Debug, Deserialize)]
 struct FpCalcOutput {
     duration: f64,
@@ -136,6 +146,7 @@ pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Stri
                         .and_then(|d| d.year)
                         .map(|y| y.to_string())
                         .unwrap_or_default();
+                    let preview_url = format!("https://musicbrainz.org/release/{}", rel.id);
                     out.push(MbReleaseSummary {
                         id: rel.id,
                         title,
@@ -146,6 +157,8 @@ pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Stri
                         score,
                         label: "AcoustID".to_string(),
                         catalog_no: String::new(),
+                        preview_url,
+                        ..Default::default()
                     });
                 }
             }
@@ -157,12 +170,10 @@ pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Stri
 pub fn lookup_acoustid_by_fingerprint(
     duration_secs: u64,
     fingerprint: &str,
-    api_key: &str,
 ) -> Result<Vec<MbReleaseSummary>, String> {
-    let key = api_key.trim();
-    if key.is_empty() {
-        return Err("Enter your AcoustID client API key in Settings / Provider bar.".to_string());
-    }
+    let Some(key) = app_acoustid_api_key() else {
+        return Err("AcoustID API key is missing (set ACOUSTID_API_KEY in .env.local).".to_string());
+    };
     let url = format!(
         "https://api.acoustid.org/v2/lookup?client={}&meta=recordings+releasegroups+releases&duration={}&fingerprint={}",
         encode_query_component(key),
@@ -184,11 +195,21 @@ pub fn lookup_acoustid_by_fingerprint(
     parse_acoustid_json(&body)
 }
 
-pub fn lookup_acoustid(path: &Path, api_key: &str) -> Result<Vec<MbReleaseSummary>, String> {
-    let key = api_key.trim();
-    if key.is_empty() {
-        return Err("Enter your AcoustID client API key in Settings / Provider bar.".to_string());
-    }
+pub fn lookup_acoustid(path: &Path) -> Result<Vec<MbReleaseSummary>, String> {
     let (duration_secs, fingerprint) = run_fpcalc(path)?;
-    lookup_acoustid_by_fingerprint(duration_secs, &fingerprint, key)
+    lookup_acoustid_by_fingerprint(duration_secs, &fingerprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ACOUSTID_APP_API_KEY, app_acoustid_api_key};
+
+    #[test]
+    fn acoustid_api_key_uses_build_time_app_key() {
+        if ACOUSTID_APP_API_KEY.trim().is_empty() {
+            assert_eq!(app_acoustid_api_key(), None);
+        } else {
+            assert_eq!(app_acoustid_api_key(), Some(ACOUSTID_APP_API_KEY.trim()));
+        }
+    }
 }

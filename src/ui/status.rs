@@ -18,7 +18,10 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     if player_status.is_active && !player_status.is_paused {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    if !player_status.is_active {
+        app.player_scrub_secs = None;
     }
 
     let tokens = rack_ui::theme_tokens(ui.ctx());
@@ -92,6 +95,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         .clicked()
                     {
                         app.player.stop();
+                        app.player_scrub_secs = None;
                     }
 
                     let pp_icon = if player_status.is_paused {
@@ -106,12 +110,16 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         app.player.toggle_pause();
                     }
 
-                    let dur = player_status.duration_secs.max(1);
-                    let mut pos_f = player_status.position_secs.min(dur) as f32;
+                    let dur_f = player_status.duration_secs.max(1) as f32;
+                    let mut pos_f = app
+                        .player_scrub_secs
+                        .unwrap_or(player_status.position_secs_f64 as f32)
+                        .clamp(0.0, dur_f);
+                    let display_pos = pos_f.round().max(0.0) as u64;
                     ui.label(
                         egui::RichText::new(format!(
                             "{} / {}",
-                            format_mmss(player_status.position_secs),
+                            format_mmss(display_pos),
                             format_mmss(player_status.duration_secs)
                         ))
                         .monospace()
@@ -119,15 +127,17 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     );
                     let pos_resp = ui
                         .scope(|ui| {
-                            ui.spacing_mut().slider_width = 110.0;
+                            ui.spacing_mut().slider_width = 120.0;
                             ui.add(
-                                egui::Slider::new(&mut pos_f, 0.0..=(dur as f32))
-                                    .show_value(false),
+                                egui::Slider::new(&mut pos_f, 0.0..=dur_f).show_value(false),
                             )
                         })
                         .inner;
-                    if pos_resp.changed() {
-                        app.player.seek_secs(pos_f as u64);
+                    if pos_resp.dragged() {
+                        app.player_scrub_secs = Some(pos_f);
+                    } else if pos_resp.drag_stopped() || pos_resp.changed() {
+                        app.player.seek_secs_f64(pos_f as f64);
+                        app.player_scrub_secs = None;
                     }
 
                     ui.label(egui::RichText::new(player_status.label).small().strong());

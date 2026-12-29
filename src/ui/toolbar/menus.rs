@@ -467,18 +467,12 @@ pub(super) fn show_menu_bar(
             if menu_item(ui, has_tracks, "iTunes Store (Countries)...", "") {
                 app.open_tag_source(OnlineProvider::Itunes, None);
             }
-            if menu_item(ui, has_tracks, "Bandcamp...", "") {
-                app.open_tag_source(OnlineProvider::Bandcamp, None);
-            }
             if menu_item(ui, has_tracks, "Deezer...", "") {
                 app.open_tag_source(OnlineProvider::Deezer, None);
             }
             ui.separator();
             if menu_item(ui, has_tracks, "AcoustID (Fingerprint)...", "") {
                 app.open_tag_source(OnlineProvider::AcoustId, None);
-            }
-            if menu_item(ui, has_tracks, "GnuDB / Freedb (TOC)...", "") {
-                app.open_tag_source(OnlineProvider::GnuDb, None);
             }
             ui.separator();
             let last_lbl = format!("Repeat last ({})", app.dialogs.online.last_provider.label());

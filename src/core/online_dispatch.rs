@@ -26,7 +26,6 @@ pub struct OnlineSearchRequest {
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
     pub bandcamp_opts: BandcampSearchOptions,
-    pub acoustid_api_key: String,
     pub sample_path: Option<PathBuf>,
     pub track_durations_secs: Vec<u64>,
     pub web_sources: Vec<WebSourceDef>,
@@ -62,7 +61,7 @@ fn build_search_cache_key(req: &OnlineSearchRequest, acoustid_fp: Option<(u64, &
             Some(format!("search|GnuDb|{}", durs.join(",")))
         }
         OnlineProvider::Discogs => Some(format!(
-            "search|Discogs|{:?}|{artist}|{album}",
+            "search_v2|Discogs|{:?}|{artist}|{album}",
             req.discogs_mode
         )),
         OnlineProvider::AppleMusic | OnlineProvider::Itunes => Some(format!(
@@ -130,7 +129,7 @@ pub fn execute_online_search_cached(
         {
             return Ok(cached);
         }
-        let res = lookup_acoustid_by_fingerprint(duration_secs, &fingerprint, &req.acoustid_api_key);
+        let res = lookup_acoustid_by_fingerprint(duration_secs, &fingerprint);
         match &res {
             Ok(list) => {
                 if let Some(key) = build_search_cache_key(req, Some((duration_secs, &fingerprint)))
@@ -177,7 +176,7 @@ pub fn execute_online_search_cached(
             search_bandcamp(&req.artist, &req.album, &req.bandcamp_opts)
         }
         OnlineProvider::AcoustId => match &req.sample_path {
-            Some(p) => lookup_acoustid(p, &req.acoustid_api_key),
+            Some(p) => lookup_acoustid(p),
             None => Err("No local track selected for AcoustID fingerprint.".to_string()),
         },
         OnlineProvider::GnuDb => search_gnudb(&req.track_durations_secs),

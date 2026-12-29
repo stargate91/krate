@@ -6,7 +6,7 @@ use crate::core::export::{PlaylistFormat, render_playlist, render_playlist_bytes
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
 use crate::ui::dialogs::dialog_footer;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_playlist_tab(
     app: &mut KrateApp,
@@ -72,15 +72,28 @@ pub(super) fn show_playlist_tab(
 
     ui.separator();
     ui.label(s.lbl_preview_output);
-    krate_scroll_vertical(ui, "playlist_preview_scroll", Some(220.0), |ui| {
-            let mut preview_ro = preview_head;
-            ui.add(
-                egui::TextEdit::multiline(&mut preview_ro)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(f32::INFINITY)
-                    .interactive(false),
-            );
-        });
+    let prev_w = ui.available_width();
+    let prev_h = (ui.available_height() - 74.0).max(160.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(prev_w, prev_h),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let iw = ui.available_width();
+                let ih = ui.available_height().max(140.0);
+                ui.set_min_size(egui::vec2(iw, ih));
+                krate_scroll_vertical_fill(ui, "playlist_preview_scroll", ih, |ui| {
+                    let mut preview_ro = preview_head;
+                    ui.add(
+                        egui::TextEdit::multiline(&mut preview_ro)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(f32::INFINITY)
+                            .interactive(false),
+                    );
+                });
+            });
+        },
+    );
 
     ui.separator();
     ui.horizontal(|ui| {

@@ -1,14 +1,14 @@
 use eframe::egui;
 
-use crate::core::bandcamp::BandcampDateFormat;
 use crate::core::itunes::ITUNES_COUNTRIES;
 use crate::core::online_types::CoverResolution;
 use crate::core::websources::default_websources_dir;
 use crate::ui::KrateApp;
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_tag_sources_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    krate_scroll_vertical(ui, "options_tag_sources_scroll", Some(320.0), |ui| {
+    let scroll_h = ui.available_height().max(260.0);
+    krate_scroll_vertical_fill(ui, "options_tag_sources_scroll", scroll_h, |ui| {
         ui.strong("MusicBrainz / Cover Art Archive");
         ui.horizontal(|ui| {
             ui.label("Cover resolution:");
@@ -30,18 +30,6 @@ pub(super) fn show_tag_sources_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             &mut app.dialogs.online.fetch_all_covers,
             "Fetch all Cover Art Archive types (Front / Back / Media)",
         );
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.strong("AcoustID (Audio Fingerprint)");
-        ui.horizontal(|ui| {
-            ui.label("API Key:");
-            ui.add(
-                egui::TextEdit::singleline(&mut app.settings.acoustid_api_key)
-                    .password(true)
-                    .desired_width(260.0),
-            );
-        });
 
         ui.add_space(8.0);
         ui.separator();
@@ -84,36 +72,6 @@ pub(super) fn show_tag_sources_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                     }
                 });
         });
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.strong("Bandcamp");
-        ui.horizontal(|ui| {
-            ui.label("Year format:");
-            egui::ComboBox::from_id_salt("opt_bandcamp_date_fmt")
-                .width(110.0)
-                .selected_text(app.dialogs.online.bandcamp_opts.date_format.label())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut app.dialogs.online.bandcamp_opts.date_format,
-                        BandcampDateFormat::YearOnly,
-                        BandcampDateFormat::YearOnly.label(),
-                    );
-                    ui.selectable_value(
-                        &mut app.dialogs.online.bandcamp_opts.date_format,
-                        BandcampDateFormat::FullDate,
-                        BandcampDateFormat::FullDate.label(),
-                    );
-                });
-        });
-        ui.checkbox(
-            &mut app.dialogs.online.bandcamp_opts.highest_quality_cover,
-            "Download highest quality cover art (_0)",
-        );
-        ui.checkbox(
-            &mut app.dialogs.online.bandcamp_opts.include_tracks,
-            "Results include albums and individual tracks",
-        );
 
         ui.add_space(8.0);
         ui.separator();

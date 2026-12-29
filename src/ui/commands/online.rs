@@ -66,17 +66,53 @@ impl KrateApp {
         let targets = self.ws.target_tracks_for_tool();
         let ids: Vec<Option<u64>> = targets.iter().map(|t| Some(t.id)).collect();
         let initial = targets.first().map(|first| {
-            let secondary = if self.dialogs.online.provider == OnlineProvider::Discogs {
-                match self.dialogs.online.discogs_mode {
-                    DiscogsSearchMode::ArtistAlbum => first.current_tags.album.clone(),
-                    DiscogsSearchMode::ArtistTitle => first.current_tags.title.clone(),
-                    DiscogsSearchMode::ArtistYear => first.current_tags.year.clone(),
-                    DiscogsSearchMode::ReleaseId => String::new(),
-                }
+            let artist_fallback = if first.current_tags.artist.trim().is_empty() {
+                first.current_tags.album_artist.clone()
             } else {
-                first.current_tags.album.clone()
+                first.current_tags.artist.clone()
             };
-            (first.current_tags.artist.clone(), secondary)
+            match &self.dialogs.online.provider {
+                OnlineProvider::Discogs => match self.dialogs.online.discogs_mode {
+                    DiscogsSearchMode::ArtistAlbum => {
+                        (artist_fallback, first.current_tags.album.clone())
+                    }
+                    DiscogsSearchMode::ArtistTitle => (
+                        first.current_tags.artist.clone(),
+                        first.current_tags.title.clone(),
+                    ),
+                    DiscogsSearchMode::ArtistYear => {
+                        (artist_fallback, first.current_tags.year.clone())
+                    }
+                    DiscogsSearchMode::ReleaseId => {
+                        let existing_id = {
+                            let id = first.current_tags.get_any("DISCOGS_RELEASE_ID");
+                            if !id.trim().is_empty() {
+                                id
+                            } else {
+                                first.current_tags.get_any("DISCOGS_URL")
+                            }
+                        };
+                        (String::new(), existing_id)
+                    }
+                },
+                OnlineProvider::MusicBrainz => {
+                    let secondary = if !first.current_tags.album.trim().is_empty() {
+                        first.current_tags.album.clone()
+                    } else {
+                        first.current_tags.get_any("BARCODE")
+                    };
+                    (artist_fallback, secondary)
+                }
+                OnlineProvider::Bandcamp => {
+                    let secondary = if !first.current_tags.album.trim().is_empty() {
+                        first.current_tags.album.clone()
+                    } else {
+                        first.current_tags.title.clone()
+                    };
+                    (artist_fallback, secondary)
+                }
+                _ => (artist_fallback, first.current_tags.album.clone()),
+            }
         });
         if let Some((artist, album)) = initial {
             self.dialogs.online.artist_query = artist;

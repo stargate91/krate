@@ -2,7 +2,9 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, Track};
-use crate::core::online_match::{align_slots_by_duration, align_slots_by_title};
+use crate::core::online_match::{
+    align_slots_by_duration, align_slots_by_title, grouped_release_credits,
+};
 use crate::core::workspace::WorkspaceState;
 use crate::ui::cover_preview::load_cover_texture_from_bytes;
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
@@ -158,8 +160,18 @@ pub(super) fn render_adjust_tags_view(
                                     ui.end_row();
                                 }
                                 if !tr.isrc.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.ids_and_isrc, "ISRC");
+                                    ui.checkbox(&mut online.import_fields.isrc, "ISRC");
                                     left_cell_label(ui, val_w, 18.0, &tr.isrc);
+                                    ui.end_row();
+                                }
+                                if !tr.recording_id.is_empty() || !tr.track_mbid.is_empty() {
+                                    let mb_id = if !tr.recording_id.is_empty() {
+                                        &tr.recording_id
+                                    } else {
+                                        &tr.track_mbid
+                                    };
+                                    ui.checkbox(&mut online.import_fields.mb_track_id, "MB_TRACKID");
+                                    left_cell_label(ui, val_w, 18.0, mb_id);
                                     ui.end_row();
                                 }
                             });
@@ -210,27 +222,27 @@ pub(super) fn render_adjust_tags_view(
                                     ui.end_row();
                                 }
                                 if !detail.label.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.label_catno, "PUBLISHER");
+                                    ui.checkbox(&mut online.import_fields.publisher, "PUBLISHER");
                                     left_cell_label(ui, val_w, 18.0, &detail.label);
                                     ui.end_row();
                                 }
                                 if !detail.catalog_no.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.label_catno, "CATALOGNUMBER");
+                                    ui.checkbox(&mut online.import_fields.catalog_number, "CATALOGNUMBER");
                                     left_cell_label(ui, val_w, 18.0, &detail.catalog_no);
                                     ui.end_row();
                                 }
                                 if !detail.barcode.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.release_meta, "BARCODE / UPC");
+                                    ui.checkbox(&mut online.import_fields.barcode, "BARCODE / UPC");
                                     left_cell_label(ui, val_w, 18.0, &detail.barcode);
                                     ui.end_row();
                                 }
                                 if !detail.country.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.release_meta, "COUNTRY");
+                                    ui.checkbox(&mut online.import_fields.country, "COUNTRY");
                                     left_cell_label(ui, val_w, 18.0, &detail.country);
                                     ui.end_row();
                                 }
                                 if !detail.release_type.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.release_meta, "RELEASETYPE");
+                                    ui.checkbox(&mut online.import_fields.release_type, "RELEASETYPE");
                                     left_cell_label(ui, val_w, 18.0, &detail.release_type);
                                     ui.end_row();
                                 }
@@ -262,14 +274,30 @@ pub(super) fn render_adjust_tags_view(
                                     left_cell_label(ui, val_w, 18.0, &detail.release_url);
                                     ui.end_row();
                                 }
-                                if !detail.mb_album_id.is_empty() || !detail.credits.is_empty() {
-                                    ui.checkbox(&mut online.import_fields.ids_and_isrc, "IDS / CREDITS");
-                                    let info = if !detail.mb_album_id.is_empty() {
-                                        detail.mb_album_id.as_str()
-                                    } else {
-                                        "Release credits"
-                                    };
-                                    left_cell_label(ui, val_w, 18.0, info);
+                                if !detail.mb_album_id.is_empty() {
+                                    ui.checkbox(&mut online.import_fields.mb_album_id, "MUSICBRAINZ_ALBUMID");
+                                    left_cell_label(ui, val_w, 18.0, &detail.mb_album_id);
+                                    ui.end_row();
+                                }
+                                if !detail.mb_artist_id.is_empty() {
+                                    ui.checkbox(&mut online.import_fields.mb_artist_id, "MUSICBRAINZ_ARTISTID");
+                                    left_cell_label(ui, val_w, 18.0, &detail.mb_artist_id);
+                                    ui.end_row();
+                                }
+                                if !detail.release_group_id.is_empty() {
+                                    ui.checkbox(
+                                        &mut online.import_fields.mb_release_group_id,
+                                        "MUSICBRAINZ_RELEASEGROUPID",
+                                    );
+                                    left_cell_label(ui, val_w, 18.0, &detail.release_group_id);
+                                    ui.end_row();
+                                }
+                                for (cred_key, cred_val) in grouped_release_credits(&detail) {
+                                    let mut enabled = online.import_fields.is_credit_enabled(&cred_key);
+                                    if ui.checkbox(&mut enabled, &cred_key).changed() {
+                                        online.import_fields.set_credit_enabled(&cred_key, enabled);
+                                    }
+                                    left_cell_label(ui, val_w, 18.0, &cred_val);
                                     ui.end_row();
                                 }
                             });

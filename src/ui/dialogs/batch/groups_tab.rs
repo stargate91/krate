@@ -2,9 +2,9 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, default_action_groups, preview_action_group};
 use crate::core::i18n::Strings;
-use crate::ui::dialogs::dialog_footer;
+use crate::ui::dialogs::{dialog_footer, dialog_window};
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::action_editor::{PatternFieldCtx, render_batch_action_editor};
@@ -58,7 +58,7 @@ pub(super) fn show_action_groups_window(
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.set_min_size(egui::vec2(ui.available_width(), 220.0));
-                                krate_scroll_vertical(ui, "action_groups_list", Some(220.0), |ui| {
+                                krate_scroll_vertical_fill(ui, "action_groups_list", 220.0, |ui| {
                                     for (idx, grp) in app.settings.action_groups.iter_mut().enumerate() {
                                         let selected = app.dialogs.batch.selected_group_idx == idx;
                                         ui.horizontal(|ui| {
@@ -284,7 +284,7 @@ fn show_group_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context)
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.set_min_size(egui::vec2(ui.available_width(), 190.0));
-                                krate_scroll_vertical(ui, "group_steps_list", Some(190.0), |ui| {
+                                krate_scroll_vertical_fill(ui, "group_steps_list", 190.0, |ui| {
                                     if draft_len == 0 {
                                         ui.label(
                                             egui::RichText::new("No actions yet. Click '+' to add an action.")
@@ -403,35 +403,51 @@ fn show_select_action_type_modal(app: &mut KrateApp, ctx: &egui::Context) {
     let mut confirmed = false;
     let mut cancelled = false;
 
-    egui::Window::new("Select action type")
-        .id(egui::Id::unique("select_action_type_modal"))
-        .open(&mut modal_open)
-        .default_width(300.0)
-        .resizable(false)
-        .show(ctx, |ui| {
-            krate_scroll_vertical(ui, "select_action_type_scroll", Some(280.0), |ui| {
-                for (idx, choice) in QuickActionChoice::ALL.iter().enumerate() {
-                    let selected = app.dialogs.batch.draft.new_step_choice_idx == idx;
-                    let resp = ui.selectable_label(selected, choice.label());
-                    if resp.clicked() {
-                        app.dialogs.batch.draft.new_step_choice_idx = idx;
-                    }
-                    if resp.double_clicked() {
-                        app.dialogs.batch.draft.new_step_choice_idx = idx;
-                        confirmed = true;
-                    }
-                }
-            });
-            ui.separator();
-            dialog_footer(ui, |ui| {
-                if ui.button(s.btn_cancel).clicked() {
-                    cancelled = true;
-                }
-                if ui.button("OK").clicked() {
-                    confirmed = true;
-                }
-            });
+    dialog_window(
+        ctx,
+        "select_action_type_modal_v2",
+        "Select action type",
+        &mut modal_open,
+        [320.0, 340.0],
+        [260.0, 260.0],
+    )
+    .show(ctx, |ui| {
+        let list_w = ui.available_width();
+        let list_h = (ui.available_height() - 40.0).max(200.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(list_w, list_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    let iw = ui.available_width();
+                    let ih = ui.available_height().max(180.0);
+                    ui.set_min_size(egui::vec2(iw, ih));
+                    krate_scroll_vertical_fill(ui, "select_action_type_scroll", ih, |ui| {
+                        for (idx, choice) in QuickActionChoice::ALL.iter().enumerate() {
+                            let selected = app.dialogs.batch.draft.new_step_choice_idx == idx;
+                            let resp = ui.selectable_label(selected, choice.label());
+                            if resp.clicked() {
+                                app.dialogs.batch.draft.new_step_choice_idx = idx;
+                            }
+                            if resp.double_clicked() {
+                                app.dialogs.batch.draft.new_step_choice_idx = idx;
+                                confirmed = true;
+                            }
+                        }
+                    });
+                });
+            },
+        );
+        ui.separator();
+        dialog_footer(ui, |ui| {
+            if ui.button(s.btn_cancel).clicked() {
+                cancelled = true;
+            }
+            if ui.button("OK").clicked() {
+                confirmed = true;
+            }
         });
+    });
 
     if confirmed {
         let choice = QuickActionChoice::ALL
@@ -460,12 +476,15 @@ fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context) 
         .map(|i| i + 1)
         .unwrap_or(1);
 
-    egui::Window::new(format!("Action #{step_num}"))
-        .id(egui::Id::unique("action_step_editor_modal"))
-        .open(&mut modal_open)
-        .default_width(500.0)
-        .resizable(true)
-        .show(ctx, |ui| {
+    dialog_window(
+        ctx,
+        "action_step_editor_modal_v2",
+        format!("Action #{step_num}"),
+        &mut modal_open,
+        [520.0, 310.0],
+        [400.0, 220.0],
+    )
+    .show(ctx, |ui| {
             if let Some(step_draft) = app.dialogs.batch.draft.editing_step_draft.as_mut() {
                 render_batch_action_editor(
                     ui,
@@ -524,28 +543,40 @@ fn render_group_preview_panel(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui
                 "Group '{grp_name}' preview ({} net field changes):",
                 changes.len()
             ));
-            krate_scroll_vertical(ui, "group_preview_scroll", Some(150.0), |ui| {
-                egui::Grid::new("group_preview_grid")
-                    .striped(true)
-                    .num_columns(4)
-                    .show(ui, |ui| {
-                        ui.strong(s.col_file);
-                        ui.strong(s.col_field);
-                        ui.strong(s.col_old);
-                        ui.strong(s.col_new);
-                        ui.end_row();
-                        for ch in changes.iter().take(100) {
-                            ui.label(&ch.file_name);
-                            ui.label(&ch.field_name);
-                            ui.label(&ch.old_value);
-                            ui.label(
-                                egui::RichText::new(&ch.new_value)
-                                    .color(rack_ui::theme_tokens(ui.ctx()).success),
-                            );
-                            ui.end_row();
-                        }
+            let prev_w = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(prev_w, 150.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        let iw = ui.available_width();
+                        let ih = ui.available_height().max(130.0);
+                        ui.set_min_size(egui::vec2(iw, ih));
+                        krate_scroll_vertical_fill(ui, "group_preview_scroll", ih, |ui| {
+                            egui::Grid::new("group_preview_grid")
+                                .striped(true)
+                                .num_columns(4)
+                                .show(ui, |ui| {
+                                    ui.strong(s.col_file);
+                                    ui.strong(s.col_field);
+                                    ui.strong(s.col_old);
+                                    ui.strong(s.col_new);
+                                    ui.end_row();
+                                    for ch in changes.iter().take(100) {
+                                        ui.label(&ch.file_name);
+                                        ui.label(&ch.field_name);
+                                        ui.label(&ch.old_value);
+                                        ui.label(
+                                            egui::RichText::new(&ch.new_value)
+                                                .color(rack_ui::theme_tokens(ui.ctx()).success),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        });
                     });
-            });
+                },
+            );
         }
         Err(err) => {
             ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ui.ctx()).danger));
