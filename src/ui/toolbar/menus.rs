@@ -97,7 +97,9 @@ pub(super) fn show_menu_bar(
         can_redo,
     } = *st;
 
-    egui::MenuBar::new().ui(ui, |ui| {
+    let tokens = rack_ui::theme_tokens(ctx);
+    ui.horizontal(|ui| {
+        rack_ui::style_titlebar_menu(ui, &tokens);
         ui.menu_button(s.menu_file, |ui| {
             ui.set_min_width(250.0);
             let not_saving = !app.worker_status.saving;

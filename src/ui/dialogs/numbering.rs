@@ -122,17 +122,18 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
                             } else {
                                 row.new_disc.clone()
                             };
+                            let tokens = rack_ui::theme_tokens(ui.ctx());
                             ui.label(old_fmt);
                             ui.label(
                                 egui::RichText::new(new_fmt)
                                     .monospace()
-                                    .color(egui::Color32::from_rgb(100, 200, 130)),
+                                    .color(tokens.success),
                             );
                             ui.label(old_d);
                             ui.label(
                                 egui::RichText::new(new_d)
                                     .monospace()
-                                    .color(egui::Color32::from_rgb(100, 180, 235)),
+                                    .color(tokens.accent_text),
                             );
                             ui.end_row();
                         }

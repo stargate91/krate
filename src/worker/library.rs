@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::core::io::read_covers_from_disk;
 use crate::core::library_db::{LibraryDb, LibraryStats};
-use crate::core::model::CoverArt;
+use crate::core::model::{CoverArt, DecodedThumb, decode_cover_thumbnail};
 
 use super::WorkerEvent;
 
@@ -72,57 +72,56 @@ impl WorkerLibraryState {
         }
     }
 
-    pub fn sync_rename_jobs(&mut self, jobs: &[(u64, PathBuf, String)]) {
+    pub fn sync_exact_moves(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        if moves.is_empty() {
+            return;
+        }
+        if let Some(db) = self.active_db_mut()
+            && let Err(e) = db.rename_paths_batch(moves)
+        {
+            tracing::warn!(count = moves.len(), error = %e, "Failed syncing exact moves to library DB");
+        }
+    }
+
+    pub fn sync_dir_renames(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        if moves.is_empty() {
+            return;
+        }
         if let Some(db) = self.active_db_mut() {
-            let moves: Vec<(PathBuf, PathBuf)> = jobs
-                .iter()
-                .filter_map(|(_, old_p, new_name)| {
-                    let p = Path::new(new_name);
-                    if p.is_absolute() {
-                        Some((old_p.clone(), p.to_path_buf()))
-                    } else if let Some(parent) = old_p.parent() {
-                        Some((old_p.clone(), parent.join(new_name)))
-                    } else {
-                        tracing::warn!(old = %old_p.display(), new_name = %new_name, "Skipping library DB rename sync for path without parent");
-                        None
-                    }
-                })
-                .collect();
-            if let Err(e) = db.rename_paths_batch(&moves) {
-                tracing::warn!(count = moves.len(), error = %e, "Failed syncing renamed paths to library DB");
+            for (old_dir, new_dir) in moves {
+                if let Err(e) = db.rename_dir_prefix(old_dir, new_dir) {
+                    tracing::warn!(old = %old_dir.display(), new = %new_dir.display(), error = %e, "Failed syncing directory rename to library DB");
+                }
             }
         }
     }
 
-    pub fn sync_exact_moves(&mut self, jobs: &[(u64, PathBuf, PathBuf)]) {
-        if let Some(db) = self.active_db_mut() {
-            let moves: Vec<(PathBuf, PathBuf)> = jobs
-                .iter()
-                .map(|(_, old_p, new_p)| (old_p.clone(), new_p.clone()))
-                .collect();
-            if let Err(e) = db.rename_paths_batch(&moves) {
-                tracing::warn!(count = moves.len(), error = %e, "Failed syncing exact moves to library DB");
-            }
+    pub fn sync_removals(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        if let Some(db) = self.active_db_mut()
+            && let Err(e) = db.remove_paths_batch(paths)
+        {
+            tracing::warn!(count = paths.len(), error = %e, "Failed syncing track removals to library DB");
         }
     }
 
-    pub fn sync_removals(&mut self, jobs: &[(u64, PathBuf)]) {
-        if let Some(db) = self.active_db_mut() {
-            let paths: Vec<PathBuf> = jobs.iter().map(|(_, p)| p.clone()).collect();
-            if let Err(e) = db.remove_paths_batch(&paths) {
-                tracing::warn!(count = paths.len(), error = %e, "Failed syncing track removals to library DB");
-            }
-        }
-    }
-
-    pub fn load_covers(&mut self, path: &Path) -> Result<Vec<CoverArt>, String> {
-        let cached = self
+    pub fn load_covers_with_thumb(
+        &mut self,
+        path: &Path,
+    ) -> Result<(Vec<CoverArt>, Option<DecodedThumb>), String> {
+        if let Some(cached) = self
             .active_db_mut()
-            .and_then(|db| db.get_covers(path));
-        match cached {
-            Some(list) => Ok(list),
-            None => read_covers_from_disk(path),
+            .and_then(|db| db.get_covers_with_thumb(path))
+        {
+            return Ok(cached);
         }
+        let covers = read_covers_from_disk(path)?;
+        let first_thumb = covers
+            .first()
+            .and_then(|art| decode_cover_thumbnail(&art.data, 360));
+        Ok((covers, first_thumb))
     }
 
     pub fn cleanup(&mut self, db_path: PathBuf, emit: &impl Fn(WorkerEvent)) {

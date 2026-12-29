@@ -13,10 +13,11 @@ pub(super) fn handle_rename(
     prune_empty_dirs: bool,
     move_companion_files: bool,
     emit: &impl Fn(WorkerEvent),
-) {
+) -> Vec<(PathBuf, PathBuf)> {
     let mut renamed = 0usize;
     let mut failed = 0usize;
     let mut moves = Vec::new();
+    let mut db_moves = Vec::new();
     let mut old_parents = Vec::new();
     let mut dir_moves = Vec::new();
 
@@ -32,6 +33,7 @@ pub(super) fn handle_rename(
                         dir_moves.push((old_p.to_path_buf(), new_p.to_path_buf()));
                     }
                 }
+                db_moves.push((old_path.clone(), new_path.clone()));
                 moves.push((track_id, old_path.clone(), new_path.clone()));
                 emit(WorkerEvent::TrackRenamed {
                     track_id,
@@ -63,14 +65,16 @@ pub(super) fn handle_rename(
         record_history: true,
         label: "Tag -> Filename rename".to_string(),
     });
+    db_moves
 }
 
 pub(super) fn handle_rename_directories(
     jobs: Vec<(PathBuf, PathBuf)>,
     emit: &impl Fn(WorkerEvent),
-) {
+) -> Vec<(PathBuf, PathBuf)> {
     let mut renamed = 0usize;
     let mut failed = 0usize;
+    let mut succeeded = Vec::new();
     for (old_dir, new_dir) in jobs {
         if old_dir == new_dir {
             continue;
@@ -153,26 +157,30 @@ pub(super) fn handle_rename_directories(
         };
         if ok {
             renamed += 1;
+            succeeded.push((old_dir.clone(), new_dir.clone()));
             emit(WorkerEvent::DirectoryRenamed { old_dir, new_dir });
         } else {
             failed += 1;
         }
     }
     emit(WorkerEvent::DirectoryRenameFinished { renamed, failed });
+    succeeded
 }
 
 pub(super) fn handle_move_exact(
     jobs: Vec<(u64, PathBuf, PathBuf)>,
     label: String,
     emit: &impl Fn(WorkerEvent),
-) {
+) -> Vec<(PathBuf, PathBuf)> {
     let mut renamed = 0usize;
     let mut failed = 0usize;
+    let mut db_moves = Vec::new();
 
     for (track_id, old_path, target_path) in jobs {
         match rename_track_to_path(&old_path, &target_path) {
             Ok(new_path) => {
                 renamed += 1;
+                db_moves.push((old_path.clone(), new_path.clone()));
                 emit(WorkerEvent::TrackRenamed {
                     track_id,
                     old_path,
@@ -194,20 +202,26 @@ pub(super) fn handle_move_exact(
         record_history: false,
         label,
     });
+    db_moves
 }
 
-pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(WorkerEvent)) {
+pub(super) fn handle_strip_tags(
+    jobs: Vec<(u64, PathBuf)>,
+    emit: &impl Fn(WorkerEvent),
+) -> Vec<PathBuf> {
     use rayon::prelude::*;
-    let results: Vec<(u64, Result<String, String>)> = jobs
+    let results: Vec<(u64, &PathBuf, Result<String, String>)> = jobs
         .par_iter()
-        .map(|(track_id, path)| (*track_id, strip_all_tags_from_path(path)))
+        .map(|(track_id, path)| (*track_id, path, strip_all_tags_from_path(path)))
         .collect();
     let mut stripped = 0usize;
     let mut failed = 0usize;
-    for (track_id, res) in results {
+    let mut removed_paths = Vec::new();
+    for (track_id, path, res) in results {
         match res {
             Ok(summary) => {
                 stripped += 1;
+                removed_paths.push(path.clone());
                 emit(WorkerEvent::TagsStripped {
                     track_id,
                     tag_summary: summary,
@@ -221,6 +235,7 @@ pub(super) fn handle_strip_tags(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Worker
         }
     }
     emit(WorkerEvent::StripFinished { stripped, failed });
+    removed_paths
 }
 
 pub(super) fn handle_optimize_flac(paths: Vec<PathBuf>, emit: &impl Fn(WorkerEvent)) {
@@ -249,12 +264,19 @@ pub(super) fn handle_optimize_flac(paths: Vec<PathBuf>, emit: &impl Fn(WorkerEve
     });
 }
 
-pub(super) fn handle_delete_tracks(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(WorkerEvent)) {
+pub(super) fn handle_delete_tracks(
+    jobs: Vec<(u64, PathBuf)>,
+    emit: &impl Fn(WorkerEvent),
+) -> Vec<PathBuf> {
     let mut deleted_ids = Vec::new();
+    let mut deleted_paths = Vec::new();
     let mut failed = 0usize;
     for (id, path) in jobs {
         match delete_track_file(&path) {
-            Ok(()) => deleted_ids.push(id),
+            Ok(()) => {
+                deleted_ids.push(id);
+                deleted_paths.push(path);
+            }
             Err(error) => {
                 tracing::warn!(track_id = id, path = %path.display(), error = %error, "Track deletion failed");
                 failed += 1;
@@ -269,6 +291,7 @@ pub(super) fn handle_delete_tracks(jobs: Vec<(u64, PathBuf)>, emit: &impl Fn(Wor
         deleted_ids,
         failed,
     });
+    deleted_paths
 }
 
 pub(super) fn handle_copy_or_move(
@@ -276,7 +299,7 @@ pub(super) fn handle_copy_or_move(
     dest_dir: PathBuf,
     copy_only: bool,
     emit: &impl Fn(WorkerEvent),
-) {
+) -> Vec<(PathBuf, PathBuf)> {
     if copy_only {
         let mut copied = 0usize;
         let mut failed = 0usize;
@@ -298,14 +321,17 @@ pub(super) fn handle_copy_or_move(
             failed,
             dest_dir,
         });
+        Vec::new()
     } else {
         let mut moved = 0usize;
         let mut failed = 0usize;
         let mut moves = Vec::new();
+        let mut db_moves = Vec::new();
         for (id, old_path) in jobs {
             match move_track_to_dir(&old_path, &dest_dir) {
                 Ok(new_path) => {
                     moved += 1;
+                    db_moves.push((old_path.clone(), new_path.clone()));
                     moves.push((id, old_path.clone(), new_path.clone()));
                     emit(WorkerEvent::TrackRenamed {
                         track_id: id,
@@ -330,6 +356,7 @@ pub(super) fn handle_copy_or_move(
             record_history: true,
             label: "Move files".to_string(),
         });
+        db_moves
     }
 }
 

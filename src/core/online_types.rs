@@ -1,4 +1,6 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CoverResolution {
     Thumb250,
     #[default]
@@ -18,7 +20,7 @@ impl CoverResolution {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnlineProvider {
     MusicBrainz,
     Discogs,
@@ -47,7 +49,7 @@ impl OnlineProvider {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MbReleaseSummary {
     pub id: String,
     pub title: String,
@@ -60,7 +62,7 @@ pub struct MbReleaseSummary {
     pub catalog_no: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MbTrackEntry {
     pub disc: u32,
     pub position: u32,
@@ -73,7 +75,7 @@ pub struct MbTrackEntry {
     pub isrc: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MbReleaseDetail {
     pub id: String,
     pub title: String,
@@ -93,7 +95,7 @@ pub struct MbReleaseDetail {
     pub credits: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OnlineImportFields {
     pub title: bool,
     pub artist: bool,

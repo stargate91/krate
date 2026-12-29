@@ -102,7 +102,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                     ui.label(
                         egui::RichText::new(s.dlg_t2f_fix_collisions)
                             .small()
-                            .color(egui::Color32::from_rgb(225, 80, 80)),
+                            .color(rack_ui::theme_tokens(ctx).danger),
                     );
                 }
                 if ui.button(s.btn_close).clicked() {
@@ -241,7 +241,7 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                     });
                 }
                 Err(err) => {
-                    ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+                    ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
                 }
             }
         });

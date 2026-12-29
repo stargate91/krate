@@ -1,12 +1,14 @@
 use std::cmp::Ordering;
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
 use crate::core::settings::{ColumnDef, ColumnId};
 pub use crate::core::text_util::{cmp_ignore_case, cmp_natural_ci};
 use crate::core::text_util::parse_leading_num;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SortSpec {
     pub column: ColumnId,
     pub ascending: bool,
@@ -21,7 +23,7 @@ impl Default for SortSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SortColumnSpec {
     pub column_id: String,
     pub builtin: Option<ColumnId>,

@@ -101,7 +101,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui.separator();
 
                 let mut any_field_changed = false;
-                let dirty_color = egui::Color32::from_rgb(235, 165, 50);
+                let dirty_color = rack_ui::theme_tokens(ui.ctx()).warn;
 
                 let visible_indices: Vec<usize> = app
                     .settings

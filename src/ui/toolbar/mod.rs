@@ -24,10 +24,36 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
         can_redo,
     };
 
-    egui::Panel::top("top_toolbar").show(ui, |ui| {
-        show_menu_bar(app, s, ui, &ctx, &menu_state);
+    let tokens = rack_ui::theme_tokens(&ctx);
+    let top_frame = egui::Frame::new()
+        .fill(tokens.bg_header)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .stroke(egui::Stroke::NONE);
 
-        ui.separator();
+    egui::Panel::top("top_toolbar")
+        .frame(top_frame)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(logo) = &app.app_logo_texture {
+                    ui.add(
+                        egui::Image::new(logo)
+                            .fit_to_exact_size(egui::vec2(20.0, 20.0))
+                            .corner_radius(4.0),
+                    )
+                    .on_hover_text("Krate");
+                    ui.add_space(2.0);
+                }
+                show_menu_bar(app, s, ui, &ctx, &menu_state);
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    rack_ui::draw_window_controls(ui, &rack_ui::WindowControlLabels::default());
+                    rack_ui::draw_titlebar_drag_strip(ui, "Krate");
+                });
+            });
+
+            ui.separator();
 
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;

@@ -154,17 +154,20 @@ pub fn parse_acoustid_json(json_str: &str) -> Result<Vec<MbReleaseSummary>, Stri
     Ok(out)
 }
 
-pub fn lookup_acoustid(path: &Path, api_key: &str) -> Result<Vec<MbReleaseSummary>, String> {
+pub fn lookup_acoustid_by_fingerprint(
+    duration_secs: u64,
+    fingerprint: &str,
+    api_key: &str,
+) -> Result<Vec<MbReleaseSummary>, String> {
     let key = api_key.trim();
     if key.is_empty() {
         return Err("Enter your AcoustID client API key in Settings / Provider bar.".to_string());
     }
-    let (duration_secs, fingerprint) = run_fpcalc(path)?;
     let url = format!(
         "https://api.acoustid.org/v2/lookup?client={}&meta=recordings+releasegroups+releases&duration={}&fingerprint={}",
         encode_query_component(key),
         duration_secs,
-        encode_query_component(&fingerprint)
+        encode_query_component(fingerprint)
     );
     let agent = build_agent();
     let body = agent
@@ -179,4 +182,13 @@ pub fn lookup_acoustid(path: &Path, api_key: &str) -> Result<Vec<MbReleaseSummar
         .read_to_string()
         .map_err(|e| format!("AcoustID read error: {e}"))?;
     parse_acoustid_json(&body)
+}
+
+pub fn lookup_acoustid(path: &Path, api_key: &str) -> Result<Vec<MbReleaseSummary>, String> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err("Enter your AcoustID client API key in Settings / Provider bar.".to_string());
+    }
+    let (duration_secs, fingerprint) = run_fpcalc(path)?;
+    lookup_acoustid_by_fingerprint(duration_secs, &fingerprint, key)
 }

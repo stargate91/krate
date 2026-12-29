@@ -32,7 +32,7 @@ impl PlaylistFormat {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistOptions {
     pub format: PlaylistFormat,
     pub relative_paths: bool,

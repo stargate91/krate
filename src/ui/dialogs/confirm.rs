@@ -31,7 +31,7 @@ fn show_destructive_confirm_dialog(
                 if ui
                     .button(
                         egui::RichText::new(confirm_label)
-                            .color(egui::Color32::from_rgb(235, 90, 90)),
+                            .color(rack_ui::theme_tokens(ctx).danger),
                     )
                     .clicked()
                 {
@@ -127,6 +127,7 @@ pub(super) fn show_confirm_close_dialog(app: &mut KrateApp, ctx: &egui::Context)
         app.save_dirty_tracks(false);
         app.dialogs.active = ActiveDialog::None;
     } else if discard_and_close {
+        app.discard_current_workspace_drafts();
         app.allow_close = true;
         app.dialogs.active = ActiveDialog::None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);

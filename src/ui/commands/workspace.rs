@@ -88,6 +88,9 @@ impl KrateApp {
         if paths.is_empty() {
             return;
         }
+        if !append && !self.ws.tracks.is_empty() {
+            self.sync_tag_drafts_to_db();
+        }
         if preserve_order {
             self.ws.manual_order_mode = true;
         } else if !append {

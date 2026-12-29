@@ -1,5 +1,7 @@
 mod parse;
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::online_http::{build_agent, encode_query_component, fetch_cover_from_url};
 use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary};
@@ -8,7 +10,7 @@ pub use parse::{format_bandcamp_date, parse_bandcamp_release_html, parse_bandcam
 
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BandcampDateFormat {
     #[default]
     YearOnly,
@@ -24,7 +26,7 @@ impl BandcampDateFormat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BandcampSearchOptions {
     pub date_format: BandcampDateFormat,
     pub highest_quality_cover: bool,

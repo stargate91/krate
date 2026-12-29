@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -8,7 +9,7 @@ use crate::core::io::{
     ReadOptions, SaveOptions, is_supported_audio, read_tracks_with_chapters_and_covers,
     save_track_with_options,
 };
-use crate::core::library_db::LibraryDb;
+use crate::core::library_db::{CachedFileRow, LibraryDb, normalize_path_key};
 use crate::core::model::{CoverArt, CoverEdit, Track};
 
 use super::library::WorkerLibraryState;
@@ -116,6 +117,7 @@ pub(super) fn handle_scan(
         None
     };
     let norm_include_dirs = LibraryDb::normalize_include_dirs(&library.include_dirs);
+    let mut dir_caches: HashMap<PathBuf, HashMap<String, CachedFileRow>> = HashMap::new();
 
     let mut scanned = 0usize;
     let mut errors = walk_errors.len();
@@ -137,12 +139,22 @@ pub(super) fn handle_scan(
         for path in chunk {
             if let Some(ref db) = lib_db
                 && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs)
+                && let Ok((mtime_ns, file_size)) = LibraryDb::file_mtime_and_size(path)
             {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
-                if let Some(cached_track) = db.get_if_fresh(path, id) {
-                    scanned += 1;
-                    tracks.push(cached_track);
-                    continue;
+                let parent = path.parent().map(PathBuf::from).unwrap_or_default();
+                let dir_map = dir_caches
+                    .entry(parent.clone())
+                    .or_insert_with(|| db.load_dir_cache(&parent));
+                let norm_key = normalize_path_key(path);
+                if let Some(row) = dir_map.get(&norm_key) {
+                    let id = next_id.fetch_add(1, Ordering::Relaxed);
+                    if let Some(cached_track) =
+                        LibraryDb::track_from_cached_row(row, path, mtime_ns, file_size, id)
+                    {
+                        scanned += 1;
+                        tracks.push(cached_track);
+                        continue;
+                    }
                 }
             }
             misses.push(path.clone());

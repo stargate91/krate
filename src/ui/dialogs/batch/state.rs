@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::core::actions::{
     BatchAction, CaseMode, CoverBatchAction, CoverExportOverwrite, FieldTarget,
 };
@@ -7,7 +9,7 @@ use crate::core::model::CoverKind;
 
 use super::group_draft::GroupDraftState;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchTab {
     Case,
     Trim,

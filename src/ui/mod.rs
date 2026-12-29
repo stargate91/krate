@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod editor;
 pub mod events;
 pub mod icons;
+mod persistence;
 pub mod scrollbar;
 pub mod shortcuts;
 pub mod status;
@@ -22,6 +23,7 @@ use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange};
 use crate::core::cover_cache::CoverCache;
 use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat};
 use crate::core::i18n::Strings;
+use crate::core::library_db::{LibraryDb, TagDraftRecord};
 use crate::core::model::{CoverArt, MultiCoverSummary, TagData, TrackSnapshot};
 use crate::core::numbering::{NumberingOptions, NumberingPreviewRow};
 use crate::core::pattern::{
@@ -170,24 +172,76 @@ pub struct KrateApp {
     pub dialogs: DialogState,
     pub definitions: ExternalDefinitions,
     pub ipc_rx: Option<std::sync::mpsc::Receiver<(Vec<PathBuf>, bool)>>,
+
+    pub state_db: Option<LibraryDb>,
+    pub active_drafts_cache: HashMap<String, TagDraftRecord>,
+    pub restored_drafts_count: usize,
+    pub pending_restore_selected_paths: Vec<PathBuf>,
+    pub discarded_drafts_on_close: bool,
+    pub last_persisted_rev: u64,
+    pub last_persist_at: std::time::Instant,
 }
 
 impl KrateApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (mut settings, settings_corrupt) = match cc.storage {
-            Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
-                match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
-                    Some(parsed) => (parsed, false),
-                    None => {
-                        tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
-                        (AppSettings::default(), true)
-                    }
+        let mut state_db = match LibraryDb::open(&crate::core::platform::default_library_db_path()) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed opening state SQLite DB; running without DB state persistence");
+                None
+            }
+        };
+
+        let mut settings_corrupt = false;
+        let mut settings = if let Some(ref db) = state_db {
+            match db.load_app_settings() {
+                Ok(Some(loaded)) => loaded,
+                Ok(None) => {
+                    // One-time import from legacy eframe RON storage if present.
+                    let imported = match cc.storage {
+                        Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
+                            match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
+                                Some(parsed) => parsed,
+                                None => {
+                                    tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
+                                    settings_corrupt = true;
+                                    AppSettings::default()
+                                }
+                            }
+                        }
+                        _ => AppSettings::default(),
+                    };
+                    imported
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed loading AppSettings from SQLite; falling back to defaults");
+                    AppSettings::default()
                 }
             }
-            _ => (AppSettings::default(), false),
+        } else {
+            match cc.storage {
+                Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
+                    match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
+                        Some(parsed) => parsed,
+                        None => {
+                            tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
+                            settings_corrupt = true;
+                            AppSettings::default()
+                        }
+                    }
+                }
+                _ => AppSettings::default(),
+            }
         };
         settings.normalize();
+        if let Some(ref mut db) = state_db
+            && matches!(db.load_app_settings(), Ok(None))
+            && let Err(e) = db.save_app_settings(&settings)
+        {
+            tracing::warn!(error = %e, "Failed seeding initial AppSettings into SQLite");
+        }
 
+        rack_ui::install_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.theme);
 
         let ctx_clone = cc.egui_ctx.clone();
@@ -201,15 +255,31 @@ impl KrateApp {
         } else {
             settings.locale.strings().ready_hint.to_string()
         };
-        let dialogs = DialogState {
+        let mut dialogs = DialogState {
             numbering: settings.numbering_options.clone(),
             ..Default::default()
         };
+        let mut player = AudioPreviewPlayer::default();
+        let mut last_clicked_edit_field = "TITLE".to_string();
+        let mut ws = WorkspaceState::default();
+        if let Some(ref db) = state_db {
+            persistence::apply_loaded_ui_prefs(
+                db,
+                &mut dialogs,
+                &mut player,
+                &mut last_clicked_edit_field,
+            );
+            if let Ok(Some(sess)) = db.load_workspace_session()
+                && !sess.sort_stack.is_empty()
+            {
+                ws.sort_stack = sess.sort_stack;
+            }
+        }
 
         Self {
             settings,
-            ws: WorkspaceState::default(),
-            last_clicked_edit_field: "TITLE".to_string(),
+            ws,
+            last_clicked_edit_field,
             filter_focus_requested: false,
             inline_edit: None,
             tag_clipboard: Vec::new(),
@@ -233,7 +303,7 @@ impl KrateApp {
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
             pending_strip_ids: Vec::new(),
-            player: AudioPreviewPlayer::default(),
+            player,
             scan_error_log: Vec::new(),
             allow_close: false,
             pending_close_after_save: false,
@@ -243,6 +313,13 @@ impl KrateApp {
             dialogs,
             definitions: ExternalDefinitions::load_from_disk(),
             ipc_rx: None,
+            state_db,
+            active_drafts_cache: HashMap::new(),
+            restored_drafts_count: 0,
+            pending_restore_selected_paths: Vec::new(),
+            discarded_drafts_on_close: false,
+            last_persisted_rev: 1,
+            last_persist_at: std::time::Instant::now(),
         }
     }
 
@@ -258,76 +335,7 @@ impl KrateApp {
     }
 }
 
-fn set_widget_colors(
-    w: &mut egui::style::WidgetVisuals,
-    bg: egui::Color32,
-    weak_bg: egui::Color32,
-    border: egui::Color32,
-    fg: egui::Color32,
-    fg_width: f32,
-) {
-    w.bg_fill = bg;
-    w.weak_bg_fill = weak_bg;
-    w.bg_stroke = egui::Stroke::new(1.0, border);
-    w.fg_stroke = egui::Stroke::new(fg_width, fg);
-}
-
-/// Applies a deep blue-tinted obsidian dark palette matching the Krate branding.
-fn apply_midnight_dark_visuals(v: &mut egui::Visuals) {
-    v.extreme_bg_color = egui::Color32::from_rgb(8, 12, 20);
-    v.faint_bg_color = egui::Color32::from_rgb(15, 21, 33);
-    v.panel_fill = egui::Color32::from_rgb(12, 17, 27);
-    v.window_fill = egui::Color32::from_rgb(16, 22, 35);
-    v.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 52, 78));
-    v.weak_text_color = Some(egui::Color32::from_rgb(126, 145, 174));
-    v.hyperlink_color = egui::Color32::from_rgb(90, 172, 255);
-    v.warn_fg_color = egui::Color32::from_rgb(235, 175, 72);
-    v.error_fg_color = egui::Color32::from_rgb(235, 92, 96);
-
-    v.selection.bg_fill = egui::Color32::from_rgb(36, 88, 160);
-    v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(96, 170, 255));
-
-    set_widget_colors(
-        &mut v.widgets.noninteractive,
-        egui::Color32::from_rgb(15, 21, 33),
-        egui::Color32::from_rgb(15, 21, 33),
-        egui::Color32::from_rgb(32, 44, 67),
-        egui::Color32::from_rgb(198, 211, 230),
-        1.0,
-    );
-    set_widget_colors(
-        &mut v.widgets.inactive,
-        egui::Color32::from_rgb(24, 33, 50),
-        egui::Color32::from_rgb(20, 28, 44),
-        egui::Color32::from_rgb(40, 56, 84),
-        egui::Color32::from_rgb(212, 223, 240),
-        1.0,
-    );
-    set_widget_colors(
-        &mut v.widgets.hovered,
-        egui::Color32::from_rgb(34, 48, 74),
-        egui::Color32::from_rgb(29, 41, 64),
-        egui::Color32::from_rgb(76, 134, 212),
-        egui::Color32::from_rgb(238, 245, 255),
-        1.5,
-    );
-    set_widget_colors(
-        &mut v.widgets.active,
-        egui::Color32::from_rgb(42, 64, 102),
-        egui::Color32::from_rgb(36, 54, 86),
-        egui::Color32::from_rgb(104, 174, 250),
-        egui::Color32::from_rgb(248, 251, 255),
-        2.0,
-    );
-    set_widget_colors(
-        &mut v.widgets.open,
-        egui::Color32::from_rgb(28, 40, 62),
-        egui::Color32::from_rgb(24, 35, 55),
-        egui::Color32::from_rgb(66, 114, 182),
-        egui::Color32::from_rgb(232, 241, 255),
-        1.0,
-    );
-}
+pub const KRATE_ACCENT_RGB: [u8; 3] = [56, 118, 194];
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     let pref = match mode {
@@ -335,24 +343,17 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
         ThemeMode::Light => egui::ThemePreference::Light,
         ThemeMode::System => egui::ThemePreference::System,
     };
-    ctx.set_theme(pref);
-
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        apply_midnight_dark_visuals(&mut style.visuals);
-        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        style.spacing.button_padding = egui::vec2(7.0, 3.5);
-        scrollbar::configure_krate_scroll_style(&mut style.spacing.scroll);
-    });
-    ctx.style_mut_of(egui::Theme::Light, |style| {
-        style.visuals.selection.bg_fill = egui::Color32::from_rgb(56, 118, 194);
-        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        style.spacing.button_padding = egui::vec2(7.0, 3.5);
-        scrollbar::configure_krate_scroll_style(&mut style.spacing.scroll);
-    });
+    rack_ui::apply_theme_preference(
+        ctx,
+        &rack_ui::ThemeSpec::graphite(KRATE_ACCENT_RGB),
+        &rack_ui::ThemeSpec::light(KRATE_ACCENT_RGB),
+        pref,
+    );
 }
 
 impl eframe::App for KrateApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.persist_all_state();
         eframe::set_value(storage, eframe::APP_KEY, &self.settings);
     }
 
@@ -387,6 +388,7 @@ impl eframe::App for KrateApp {
         self.handle_close_guard(&ctx);
         self.process_worker_events(&ctx);
         self.handle_shortcuts_and_dnd(&ctx);
+        self.maybe_persist_debounced();
 
         if self.ws.view_dirty || self.editor_sync_needed {
             self.ui_rev = self.ui_rev.wrapping_add(1);
@@ -407,6 +409,7 @@ impl eframe::App for KrateApp {
         table::show_table_panel(self, ui);
         dialogs::show_dialogs(self, &ctx);
 
+        let tokens = rack_ui::theme_tokens(&ctx);
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
             let s = self.strings();
@@ -418,15 +421,22 @@ impl eframe::App for KrateApp {
             painter.rect_filled(
                 screen_rect,
                 0.0,
-                egui::Color32::from_rgba_unmultiplied(24, 82, 148, 120),
+                egui::Color32::from_rgba_unmultiplied(
+                    tokens.accent.r(),
+                    tokens.accent.g(),
+                    tokens.accent.b(),
+                    105,
+                ),
             );
             painter.text(
                 screen_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 s.dnd_overlay,
-                egui::FontId::proportional(18.0),
+                rack_ui::semibold_font(18.0),
                 egui::Color32::WHITE,
             );
         }
+
+        rack_ui::handle_window_resize_edges(&ctx, tokens.border_subtle);
     }
 }

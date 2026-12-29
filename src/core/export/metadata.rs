@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::script::{
     ExportEncoding, ExportOutput, ExportRenderContext, eval_export_for_track,
@@ -7,7 +7,7 @@ use super::script::{
 use crate::core::model::Track;
 use crate::core::pattern::{EvalState, format_track_template};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExportFormat {
     Csv,
     Json,

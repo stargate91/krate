@@ -21,6 +21,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
             .request_repaint_after(std::time::Duration::from_millis(250));
     }
 
+    let tokens = rack_ui::theme_tokens(ui.ctx());
     egui::Panel::bottom("bottom_status_bar").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(format!(
@@ -31,7 +32,7 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 && ui
                     .small_button(
                         egui::RichText::new(format!("{}: {err_count}", s.status_errors))
-                            .color(egui::Color32::from_rgb(225, 95, 95)),
+                            .color(tokens.danger),
                     )
                     .clicked()
             {

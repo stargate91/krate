@@ -2,8 +2,6 @@
 
 mod ipc;
 
-use std::path::PathBuf;
-
 use eframe::egui;
 use krate::core::logging::init_logging;
 use krate::core::platform::{detect_portable_dir, instance_lock_path, parse_cli_args};
@@ -32,6 +30,7 @@ fn main() -> eframe::Result<()> {
             .with_title("Krate")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([860.0, 560.0])
+            .with_decorations(false)
             .with_icon(build_app_icon())
             .with_drag_and_drop(true),
         persistence_path,
@@ -56,15 +55,8 @@ fn main() -> eframe::Result<()> {
             }
             if !initial_paths.is_empty() {
                 app.scan_paths(initial_paths, initial_append);
-            } else if app.settings.reload_last_folder_on_startup
-                && let Some(last) = app.settings.last_folder.clone()
-            {
-                let p = PathBuf::from(last);
-                if p.exists() {
-                    app.scan_paths(vec![p], false);
-                } else {
-                    tracing::warn!(path = %p.display(), "Configured last_folder does not exist on startup");
-                }
+            } else if app.settings.reload_last_folder_on_startup {
+                app.restore_last_workspace_session();
             }
             Ok(Box::new(app))
         }),

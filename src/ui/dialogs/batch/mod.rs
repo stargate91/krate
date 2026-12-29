@@ -58,7 +58,7 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
             render_single_action_tab_body(app, s, ui);
             render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, false);
             if let Some(err) = &app.dialogs.batch.error {
-                ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+                ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
             }
         });
 
@@ -124,7 +124,7 @@ pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
             render_single_action_tab_body(app, s, ui);
             render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, true);
             if let Some(err) = &app.dialogs.batch.error {
-                ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+                ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
             }
         });
 
@@ -267,7 +267,7 @@ fn render_single_action_preview_and_run(
     let action = match app.dialogs.batch.current_batch_action() {
         Ok(a) => a,
         Err(err) => {
-            ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+            ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ui.ctx()).danger));
             return;
         }
     };
@@ -299,7 +299,7 @@ fn render_single_action_preview_and_run(
                             ui.label(&ch.old_value);
                             ui.label(
                                 egui::RichText::new(&ch.new_value)
-                                    .color(egui::Color32::from_rgb(100, 200, 130)),
+                                    .color(rack_ui::theme_tokens(ui.ctx()).success),
                             );
                             ui.end_row();
                         }
@@ -335,7 +335,7 @@ fn render_single_action_preview_and_run(
             });
         }
         Err(err) => {
-            ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+            ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ui.ctx()).danger));
         }
     }
 }

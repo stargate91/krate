@@ -29,7 +29,7 @@ pub fn show_scan_errors_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             ui.label(path.display().to_string());
                             ui.label(
                                 egui::RichText::new(err)
-                                    .color(egui::Color32::from_rgb(225, 80, 80)),
+                                    .color(rack_ui::theme_tokens(ui.ctx()).danger),
                             );
                             ui.end_row();
                         }

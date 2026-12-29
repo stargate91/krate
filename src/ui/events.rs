@@ -34,6 +34,10 @@ impl KrateApp {
                         self.invalidate_selection_caches();
                         self.inline_edit = None;
                         self.scan_error_log.clear();
+                        self.restored_drafts_count = 0;
+                        self.refresh_active_drafts_cache();
+                    } else if self.active_drafts_cache.is_empty() {
+                        self.refresh_active_drafts_cache();
                     }
                     self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.worker_status.scanning = true;
@@ -43,11 +47,12 @@ impl KrateApp {
                     self.status_message = format!("{total_files} {}", s.scan_starting_suffix);
                 }
                 WorkerEvent::ScanBatch {
-                    tracks,
+                    mut tracks,
                     scanned,
                     total,
                     errors,
                 } => {
+                    self.restored_drafts_count += self.apply_matching_drafts(&mut tracks);
                     self.ws.append_scanned_batch(
                         tracks,
                         self.settings.show_filter_bar,
@@ -65,16 +70,22 @@ impl KrateApp {
                     cancelled,
                 } => {
                     self.worker_status.scanning = false;
+                    self.apply_pending_session_selection();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
+                    let draft_note = if self.restored_drafts_count > 0 {
+                        format!(" (restored {} unsaved draft(s))", self.restored_drafts_count)
+                    } else {
+                        String::new()
+                    };
                     self.status_message = if cancelled {
                         format!(
-                            "{} ({total} {}).",
+                            "{} ({total} {}).{draft_note}",
                             s.scan_cancelled_fmt_prefix, s.editor_files_word
                         )
                     } else if errors > 0 {
                         format!(
-                            "{}: {} {}, {} {}.",
+                            "{}: {} {}, {} {}.{draft_note}",
                             s.scan_done_errors_prefix,
                             self.ws.tracks.len(),
                             s.status_tracks.to_lowercase(),
@@ -83,7 +94,7 @@ impl KrateApp {
                         )
                     } else {
                         format!(
-                            "{}: {} {}.",
+                            "{}: {} {}.{draft_note}",
                             s.scan_done_prefix,
                             self.ws.tracks.len(),
                             s.status_tracks.to_lowercase()
@@ -116,9 +127,15 @@ impl KrateApp {
                     self.worker_status.save_total = total;
                 }
                 WorkerEvent::TrackSaved { track_id } => {
-                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                    let saved_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.mark_saved();
                         self.cover_cache.invalidate_track(track_id);
+                        Some(tr.path.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(p) = saved_path {
+                        self.delete_draft_for_track_path(&p);
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
@@ -245,9 +262,15 @@ impl KrateApp {
                     track_id,
                     tag_summary,
                 } => {
-                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                    let stripped_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.clear_tags_after_strip(tag_summary);
                         self.cover_cache.invalidate_track(track_id);
+                        Some(tr.path.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(p) = stripped_path {
+                        self.delete_draft_for_track_path(&p);
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;

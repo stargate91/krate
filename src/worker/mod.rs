@@ -17,8 +17,8 @@ use crate::core::itunes::ItunesSearchOptions;
 use crate::core::library_db::LibraryStats;
 use crate::core::model::{CoverArt, Track};
 use crate::core::online_dispatch::{
-    OnlineReleaseFetchRequest, OnlineSearchRequest, execute_online_release_fetch,
-    execute_online_search,
+    OnlineReleaseFetchRequest, OnlineSearchRequest, execute_online_release_fetch_cached,
+    execute_online_search_cached,
 };
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
@@ -108,6 +108,7 @@ pub enum WorkerCommand {
         sample_path: Option<PathBuf>,
         track_durations_secs: Vec<u64>,
         web_sources: Vec<WebSourceDef>,
+        cache_db_path: Option<PathBuf>,
     },
     FetchOnlineRelease {
         provider: OnlineProvider,
@@ -120,6 +121,7 @@ pub enum WorkerCommand {
         itunes_opts: ItunesSearchOptions,
         bandcamp_opts: BandcampSearchOptions,
         web_sources: Vec<WebSourceDef>,
+        cache_db_path: Option<PathBuf>,
     },
     LibraryCleanup {
         db_path: PathBuf,
@@ -396,32 +398,25 @@ fn dispatch_command(
             prune_empty_dirs,
             move_companion_files,
         } => {
-            lib_state.sync_rename_jobs(&jobs);
-            handle_rename(jobs, prune_empty_dirs, move_companion_files, emit);
+            let moves = handle_rename(jobs, prune_empty_dirs, move_companion_files, emit);
+            lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::RenameDirectories { jobs } => {
-            handle_rename_directories(jobs, emit);
+            let moves = handle_rename_directories(jobs, emit);
+            lib_state.sync_dir_renames(&moves);
         }
         WorkerCommand::MoveTracksExact { jobs, label } => {
-            lib_state.sync_exact_moves(&jobs);
-            handle_move_exact(jobs, label, emit);
+            let moves = handle_move_exact(jobs, label, emit);
+            lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::LoadCovers { track_id, path } => {
-            let covers = lib_state.load_covers(&path);
-            if let Err(ref e) = covers {
-                tracing::warn!(track_id, path = %path.display(), error = %e, "Failed loading covers");
-            }
-            let first_thumb = covers
-                .as_ref()
-                .ok()
-                .and_then(|list| list.first())
-                .and_then(|art| {
-                    let thumb = crate::core::model::decode_cover_thumbnail(&art.data, 360);
-                    if thumb.is_none() {
-                        tracing::warn!(track_id, path = %path.display(), mime = %art.mime_type, "Failed decoding cover thumbnail");
-                    }
-                    thumb
-                });
+            let (covers, first_thumb) = match lib_state.load_covers_with_thumb(&path) {
+                Ok((list, thumb)) => (Ok(list), thumb),
+                Err(e) => {
+                    tracing::warn!(track_id, path = %path.display(), error = %e, "Failed loading covers");
+                    (Err(e), None)
+                }
+            };
             emit(WorkerEvent::CoversLoaded {
                 track_id,
                 covers,
@@ -449,22 +444,23 @@ fn dispatch_command(
             });
         }
         WorkerCommand::StripAllTags { jobs } => {
-            lib_state.sync_removals(&jobs);
-            handle_strip_tags(jobs, emit);
+            let removed = handle_strip_tags(jobs, emit);
+            lib_state.sync_removals(&removed);
         }
         WorkerCommand::OptimizeFlac { paths } => {
             handle_optimize_flac(paths, emit);
         }
         WorkerCommand::DeleteTracks { jobs } => {
-            lib_state.sync_removals(&jobs);
-            handle_delete_tracks(jobs, emit);
+            let removed = handle_delete_tracks(jobs, emit);
+            lib_state.sync_removals(&removed);
         }
         WorkerCommand::CopyOrMoveTracks {
             jobs,
             dest_dir,
             copy_only,
         } => {
-            handle_copy_or_move(jobs, dest_dir, copy_only, emit);
+            let moves = handle_copy_or_move(jobs, dest_dir, copy_only, emit);
+            lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::SearchOnline {
             provider,
@@ -478,6 +474,7 @@ fn dispatch_command(
             sample_path,
             track_durations_secs,
             web_sources,
+            cache_db_path,
         } => {
             let req = OnlineSearchRequest {
                 provider,
@@ -492,7 +489,9 @@ fn dispatch_command(
                 track_durations_secs,
                 web_sources,
             };
-            emit(WorkerEvent::OnlineSearchResult(execute_online_search(&req)));
+            lib_state.set_if_present(&cache_db_path);
+            let db = lib_state.active_db_mut();
+            emit(WorkerEvent::OnlineSearchResult(execute_online_search_cached(&req, db)));
         }
         WorkerCommand::FetchOnlineRelease {
             provider,
@@ -505,6 +504,7 @@ fn dispatch_command(
             itunes_opts,
             bandcamp_opts,
             web_sources,
+            cache_db_path,
         } => {
             let req = OnlineReleaseFetchRequest {
                 provider,
@@ -518,7 +518,9 @@ fn dispatch_command(
                 bandcamp_opts,
                 web_sources,
             };
-            let (detail, covers) = execute_online_release_fetch(&req);
+            lib_state.set_if_present(&cache_db_path);
+            let db = lib_state.active_db_mut();
+            let (detail, covers) = execute_online_release_fetch_cached(&req, db);
             emit(WorkerEvent::OnlineReleaseResult {
                 detail: Box::new(detail),
                 covers,

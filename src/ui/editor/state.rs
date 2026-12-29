@@ -233,6 +233,17 @@ pub(super) fn collect_field_history_values(app: &KrateApp, field_name: &str) -> 
             }
         }
     }
+    if seen.len() < 80
+        && let Some(ref db) = app.state_db
+        && let Ok(db_vals) = db.query_tag_vocab(field_name, "", 80 - seen.len())
+    {
+        for v in db_vals {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                seen.insert(trimmed.to_string());
+            }
+        }
+    }
     seen.into_iter().collect()
 }
 

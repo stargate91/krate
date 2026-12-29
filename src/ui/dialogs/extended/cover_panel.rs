@@ -17,7 +17,7 @@ pub(super) fn render_extended_cover_panel(
         ui.label(
             egui::RichText::new("<keep> (covers differ across selected files)")
                 .small()
-                .color(egui::Color32::from_rgb(230, 180, 90)),
+                .color(rack_ui::theme_tokens(ctx).warn),
         );
     }
 
@@ -194,7 +194,7 @@ pub(super) fn render_extended_cover_panel(
         }
     });
     if let Some(err) = &state.error {
-        ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+        ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
     }
 }
 

@@ -98,17 +98,18 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                         ui.strong(s.col_new);
                         ui.end_row();
                         for row in rows.iter().take(180) {
+                            let tokens = rack_ui::theme_tokens(ui.ctx());
                             ui.label(&row.file_name);
                             ui.label(&row.old_value);
                             if let Some(err) = &row.error {
                                 ui.label(
                                     egui::RichText::new(format!("{} ({err})", row.new_value))
-                                        .color(egui::Color32::from_rgb(225, 80, 80)),
+                                        .color(tokens.danger),
                                 );
                             } else if row.changed {
                                 ui.label(
                                     egui::RichText::new(&row.new_value)
-                                        .color(egui::Color32::from_rgb(100, 200, 130)),
+                                        .color(tokens.success),
                                 );
                             } else {
                                 ui.label(

@@ -2,6 +2,8 @@ mod parse;
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::model::{CoverArt, CoverKind};
 use crate::core::online_dispatch::OnlineReleaseFetchResult;
 use crate::core::online_http::{RateLimiter, build_agent, encode_query_component};
@@ -15,7 +17,7 @@ pub use parse::{
 const USER_AGENT: &str = "Krate/0.1.0 (+https://github.com/stargate91/krate)";
 static DISCOGS_RATE_LIMITER: RateLimiter = RateLimiter::new(Duration::from_millis(1100));
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DiscogsSearchMode {
     #[default]
     ArtistAlbum,

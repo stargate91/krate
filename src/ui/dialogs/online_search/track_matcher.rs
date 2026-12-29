@@ -139,7 +139,7 @@ pub(super) fn render_release_detail_and_matcher(
                 "Cover-only mode active: existing tag fields will not be modified.",
             )
             .small()
-            .color(egui::Color32::from_rgb(100, 180, 235)),
+            .color(rack_ui::theme_tokens(ui.ctx()).accent_text),
         );
     } else {
         ui.horizontal_wrapped(|ui| {

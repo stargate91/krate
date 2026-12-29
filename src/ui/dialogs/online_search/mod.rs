@@ -201,6 +201,10 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         sample_path,
                         track_durations_secs,
                         web_sources: app.definitions.web_sources.clone(),
+                        cache_db_path: app
+                            .settings
+                            .library_enabled
+                            .then(crate::core::platform::default_library_db_path),
                     });
                 }
             });
@@ -220,7 +224,7 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 });
             }
             if let Some(err) = &app.dialogs.online.error {
-                ui.label(egui::RichText::new(err).color(egui::Color32::from_rgb(225, 80, 80)));
+                ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
             }
 
             ui.separator();
@@ -267,6 +271,10 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                 itunes_opts: app.dialogs.online.itunes_opts.clone(),
                                 bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
                                 web_sources: app.definitions.web_sources.clone(),
+                                cache_db_path: app
+                                    .settings
+                                    .library_enabled
+                                    .then(crate::core::platform::default_library_db_path),
                             });
                         }
                     });

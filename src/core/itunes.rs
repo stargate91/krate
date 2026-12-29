@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::model::{CoverArt, CoverKind};
@@ -29,7 +30,7 @@ pub const ITUNES_COUNTRIES: &[(&str, &str)] = &[
     ("kr", "South Korea (KR)"),
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItunesSearchOptions {
     pub country: String,
     pub cover_size: u32,

@@ -36,16 +36,17 @@ pub(super) fn render_rename_preview_grid(
                     ui.strong(s.dlg_t2f_new_name);
                     ui.end_row();
                     for row in previews.iter().take(200) {
+                        let tokens = rack_ui::theme_tokens(ui.ctx());
                         ui.label(&row.old_name);
                         if let Some(err) = &row.error {
                             ui.label(
                                 egui::RichText::new(format!("{} ({err})", row.new_name))
-                                    .color(egui::Color32::from_rgb(225, 80, 80)),
+                                    .color(tokens.danger),
                             );
                         } else if row.changed {
                             ui.label(
                                 egui::RichText::new(&row.new_name)
-                                    .color(egui::Color32::from_rgb(100, 200, 130)),
+                                    .color(tokens.success),
                             );
                         } else {
                             ui.label(
@@ -125,7 +126,7 @@ pub(super) fn render_extracted_tag_preview_grid<'a>(
                                 .collect();
                             ui.label(
                                 egui::RichText::new(summary.join("  |  "))
-                                    .color(egui::Color32::from_rgb(100, 200, 130)),
+                                    .color(rack_ui::theme_tokens(ui.ctx()).success),
                             );
                         } else {
                             ui.label(
