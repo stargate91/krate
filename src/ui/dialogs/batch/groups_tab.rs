@@ -2,7 +2,8 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, default_action_groups, preview_action_group};
 use crate::core::i18n::Strings;
-use crate::ui::KrateApp;
+use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 
@@ -32,6 +33,13 @@ pub(super) fn show_action_groups_tab(
     if let Some(err) = &app.dialogs.batch.error {
         ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ui.ctx()).danger));
     }
+
+    ui.separator();
+    dialog_footer(ui, |ui| {
+        if ui.button(s.btn_close).clicked() {
+            app.dialogs.active = ActiveDialog::None;
+        }
+    });
 }
 
 fn render_groups_list_column(
@@ -274,12 +282,12 @@ fn render_group_steps_builder_column(app: &mut KrateApp, s: &Strings, ui: &mut e
                     favorites: &mut app.settings.favorite_patterns,
                 }),
             );
-            ui.horizontal(|ui| {
-                if ui.small_button("Update Step").clicked() {
-                    commit_step = true;
-                }
+            dialog_footer(ui, |ui| {
                 if ui.small_button("Cancel").clicked() {
                     cancel_step = true;
+                }
+                if ui.small_button("Update Step").clicked() {
+                    commit_step = true;
                 }
             });
         });

@@ -9,6 +9,7 @@ use eframe::egui;
 
 use crate::core::platform::default_library_db_path;
 use crate::core::settings::{FieldSize, TagFamily, TagInputKind};
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -106,7 +107,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             }
 
             ui.separator();
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
                 if ui.button(s.btn_close).clicked() {
                     app.dialogs.active = ActiveDialog::None;
                 }

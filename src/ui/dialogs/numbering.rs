@@ -4,6 +4,7 @@ use eframe::egui;
 
 use crate::core::numbering::{NumberingOptions, apply_track_numbering, preview_track_numbering};
 use crate::ui::dialogs::format_string_field;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -141,7 +142,13 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+                if ui.button("Reset defaults").clicked() {
+                    app.dialogs.numbering = NumberingOptions::default();
+                }
                 let can_apply = !previews.is_empty()
                     && (app.dialogs.numbering.enable_track || app.dialogs.numbering.enable_disc);
                 if ui
@@ -149,12 +156,6 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
                     .clicked()
                 {
                     should_apply = true;
-                }
-                if ui.button("Reset defaults").clicked() {
-                    app.dialogs.numbering = NumberingOptions::default();
-                }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
                 }
             });
         });

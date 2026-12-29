@@ -10,6 +10,7 @@ use eframe::egui;
 
 use crate::core::actions::{ActionGroup, BatchAction, preview_batch_action};
 use crate::core::i18n::Strings;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -306,7 +307,19 @@ fn render_single_action_preview_and_run(
                     });
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
+                if allow_add_to_chain
+                    && ui
+                        .button(s.btn_add_to_chain)
+                        .on_hover_text(s.tip_add_to_chain)
+                        .clicked()
+                {
+                    app.dialogs.batch.draft.draft_group_actions.push(action.clone());
+                    app.dialogs.batch.tab = BatchTab::Groups;
+                }
                 let is_export_step = matches!(
                     action,
                     BatchAction::GeneratePlaylistStep { .. } | BatchAction::ExportStep { .. }
@@ -319,18 +332,6 @@ fn render_single_action_preview_and_run(
                 };
                 if ui.add_enabled(can_run, egui::Button::new(btn_text)).clicked() {
                     *should_apply_single = true;
-                }
-                if allow_add_to_chain
-                    && ui
-                        .button(s.btn_add_to_chain)
-                        .on_hover_text(s.tip_add_to_chain)
-                        .clicked()
-                {
-                    app.dialogs.batch.draft.draft_group_actions.push(action.clone());
-                    app.dialogs.batch.tab = BatchTab::Groups;
-                }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
                 }
             });
         }

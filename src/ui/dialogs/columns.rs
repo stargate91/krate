@@ -1,6 +1,7 @@
 use eframe::egui;
 
 use crate::core::settings::ColumnDef;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -168,12 +169,12 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(s.btn_reset_defaults).clicked() {
-                    app.settings.reset_columns();
-                }
+            dialog_footer(ui, |ui| {
                 if ui.button(s.btn_close).clicked() {
                     app.dialogs.active = ActiveDialog::None;
+                }
+                if ui.button(s.btn_reset_defaults).clicked() {
+                    app.settings.reset_columns();
                 }
             });
         });

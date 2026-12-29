@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::core::export::{PlaylistFormat, render_playlist, render_playlist_bytes};
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::scrollbar::krate_scroll_vertical;
 
 pub(super) fn show_playlist_tab(
@@ -99,15 +100,15 @@ pub(super) fn show_playlist_tab(
             app.batch_generate_playlists_selected();
         }
     });
-    ui.horizontal(|ui| {
+    dialog_footer(ui, |ui| {
+        if ui.button(s.btn_close).clicked() {
+            *close_clicked = true;
+        }
         if ui
             .add_enabled(has_targets, egui::Button::new(s.btn_save_file))
             .clicked()
         {
             save_playlist_clicked = true;
-        }
-        if ui.button(s.btn_close).clicked() {
-            *close_clicked = true;
         }
     });
 

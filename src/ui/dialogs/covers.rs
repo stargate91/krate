@@ -6,6 +6,7 @@ use crate::core::cover_ops::load_cover_from_image_file_typed;
 use crate::core::platform::paste_cover_from_clipboard;
 use crate::core::model::{CoverArt, CoverKind};
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -209,12 +210,12 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(s.btn_apply).clicked() {
-                    should_apply = true;
-                }
+            dialog_footer(ui, |ui| {
                 if ui.button(s.btn_close).clicked() {
                     app.dialogs.active = ActiveDialog::None;
+                }
+                if ui.button(s.btn_apply).clicked() {
+                    should_apply = true;
                 }
             });
         });

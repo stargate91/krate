@@ -15,6 +15,7 @@ pub(super) fn render_dynamic_cell(
     col_def: &ColumnDef,
     (dirty_color, error_color): (egui::Color32, egui::Color32),
 ) {
+    ui.style_mut().interaction.selectable_labels = false;
     if let Some(builtin_id) = col_def.builtin_id
         && col_def.value_pattern == builtin_id.default_value_pattern()
     {

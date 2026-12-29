@@ -3,6 +3,7 @@ use eframe::egui;
 use crate::core::actions::BatchAction;
 use crate::core::i18n::Strings;
 use crate::core::model::Track;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -69,7 +70,19 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
 
     ui.separator();
     let targets: Vec<Track> = app.ws.target_tracks_for_tool().into_iter().cloned().collect();
-    ui.horizontal(|ui| {
+    dialog_footer(ui, |ui| {
+        if ui.button(s.btn_close).clicked() {
+            app.dialogs.active = ActiveDialog::None;
+        }
+        if ui
+            .button(s.btn_add_to_chain)
+            .on_hover_text(s.tip_add_to_chain)
+            .clicked()
+        {
+            let act = BatchAction::Cover(app.dialogs.batch.current_cover_action());
+            app.dialogs.batch.draft.draft_group_actions.push(act);
+            app.dialogs.batch.tab = BatchTab::Groups;
+        }
         if ui
             .add_enabled(
                 !targets.is_empty(),
@@ -83,18 +96,6 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
                 action,
             });
             app.status_message = "Running cover batch action...".to_string();
-        }
-        if ui
-            .button(s.btn_add_to_chain)
-            .on_hover_text(s.tip_add_to_chain)
-            .clicked()
-        {
-            let act = BatchAction::Cover(app.dialogs.batch.current_cover_action());
-            app.dialogs.batch.draft.draft_group_actions.push(act);
-            app.dialogs.batch.tab = BatchTab::Groups;
-        }
-        if ui.button(s.btn_close).clicked() {
-            app.dialogs.active = ActiveDialog::None;
         }
     });
 }

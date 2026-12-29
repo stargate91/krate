@@ -1,5 +1,6 @@
 use eframe::egui;
 
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::{ActiveDialog, KrateApp};
 
 enum DestructiveConfirmOutcome {
@@ -27,7 +28,10 @@ fn show_destructive_confirm_dialog(
         .show(ctx, |ui| {
             ui.label(body);
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(cancel_label).clicked() {
+                    cancelled = true;
+                }
                 if ui
                     .button(
                         egui::RichText::new(confirm_label)
@@ -36,9 +40,6 @@ fn show_destructive_confirm_dialog(
                     .clicked()
                 {
                     confirmed = true;
-                }
-                if ui.button(cancel_label).clicked() {
-                    cancelled = true;
                 }
             });
         });
@@ -109,15 +110,15 @@ pub(super) fn show_confirm_close_dialog(app: &mut KrateApp, ctx: &egui::Context)
         .show(ctx, |ui| {
             ui.label(format!("{dirty} {}", s.dlg_confirm_close_body_suffix));
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button(s.dlg_save_and_quit).clicked() {
-                    save_and_close = true;
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_cancel).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
                 }
                 if ui.button(s.dlg_discard_and_quit).clicked() {
                     discard_and_close = true;
                 }
-                if ui.button(s.btn_cancel).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
+                if ui.button(s.dlg_save_and_quit).clicked() {
+                    save_and_close = true;
                 }
             });
         });

@@ -5,7 +5,7 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
-use crate::ui::dialogs::common_extended_field_suggestions;
+use crate::ui::dialogs::{common_extended_field_suggestions, dialog_footer};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -87,13 +87,14 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
                 {
                     nav_delta = Some(1);
                 }
-                ui.separator();
-                if ui.button(s.btn_apply).clicked() {
-                    should_apply = true;
-                }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
-                }
+                dialog_footer(ui, |ui| {
+                    if ui.button(s.btn_close).clicked() {
+                        app.dialogs.active = ActiveDialog::None;
+                    }
+                    if ui.button(s.btn_apply).clicked() {
+                        should_apply = true;
+                    }
+                });
             });
         });
 
@@ -287,13 +288,13 @@ fn render_edit_field_popup(ext: &mut ExtendedTagsDialogState, s: &Strings, ctx: 
                     .desired_width(f32::INFINITY)
                     .desired_rows(8),
             );
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    ext.edit_popup_orig_key = None;
+                }
                 let valid_name = !ext.edit_popup_name.trim().is_empty();
                 if ui.add_enabled(valid_name, egui::Button::new("OK")).clicked() {
                     save_pop = true;
-                }
-                if ui.button(s.btn_close).clicked() {
-                    ext.edit_popup_orig_key = None;
                 }
             });
         });

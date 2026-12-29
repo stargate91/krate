@@ -152,3 +152,8 @@ pub fn format_string_field(
     });
 }
 
+/// Renders a right-aligned dialog footer row (`right_to_left` layout; add rightmost button first).
+pub fn dialog_footer(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add_contents);
+}
+

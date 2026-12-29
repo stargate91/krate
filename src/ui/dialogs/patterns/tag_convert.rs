@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::core::pattern::{preview_filename_to_tag_any, preview_text_file_to_tag};
 use crate::core::text_util::decode_text_bytes_lossy;
-use crate::ui::dialogs::format_string_field;
+use crate::ui::dialogs::{dialog_footer, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{
@@ -75,7 +75,10 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     );
 
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
+                        if ui.button(s.btn_close).clicked() {
+                            app.dialogs.active = ActiveDialog::None;
+                        }
                         if ui
                             .add_enabled(
                                 matched_count > 0,
@@ -87,9 +90,6 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                             .clicked()
                         {
                             should_apply = true;
-                        }
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
                         }
                     });
                 }
@@ -202,7 +202,10 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     );
 
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
+                        if ui.button(s.btn_close).clicked() {
+                            app.dialogs.active = ActiveDialog::None;
+                        }
                         if ui
                             .add_enabled(
                                 matched_count > 0,
@@ -211,9 +214,6 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                             .clicked()
                         {
                             should_apply = true;
-                        }
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
                         }
                     });
                 }

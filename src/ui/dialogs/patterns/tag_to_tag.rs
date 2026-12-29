@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::core::model::FieldKey;
 use crate::core::pattern::{preview_tag_to_filename_with_rules, preview_tag_to_tag};
-use crate::ui::dialogs::{common_extended_field_suggestions, format_string_field};
+use crate::ui::dialogs::{common_extended_field_suggestions, dialog_footer, format_string_field};
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -123,7 +123,10 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
                 if ui
                     .add_enabled(
                         changed_rows > 0 && !app.settings.t2t_target_field.trim().is_empty(),
@@ -132,9 +135,6 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     .clicked()
                 {
                     should_apply = true;
-                }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
                 }
             });
         });

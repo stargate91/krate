@@ -19,7 +19,7 @@ pub use export::ExportDialogState;
 pub use extended::ExtendedTagsDialogState;
 pub use online_search::OnlineSearchDialogState;
 pub use options::OptionsDialogState;
-pub use widgets::{common_extended_field_suggestions, format_string_field};
+pub use widgets::{common_extended_field_suggestions, dialog_footer, format_string_field};
 
 pub struct PreviewCache<K, V> {
     key: Option<K>,

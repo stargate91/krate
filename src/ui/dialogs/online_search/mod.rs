@@ -12,6 +12,7 @@ use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
 use crate::ui::cover_preview::show_cover_lightbox_window;
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
@@ -292,7 +293,10 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             ui.separator();
             let target_count = app.dialogs.online.local_track_ids.iter().flatten().count();
             let can_apply = app.dialogs.online.selected_detail.is_some() && target_count > 0;
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_close).clicked() {
+                    app.dialogs.active = ActiveDialog::None;
+                }
                 if ui
                     .add_enabled(
                         can_apply,
@@ -301,9 +305,6 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     .clicked()
                 {
                     should_apply_release = true;
-                }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
                 }
             });
         });

@@ -3,7 +3,7 @@ use eframe::egui;
 use crate::core::pattern::{
     preview_filename_to_filename_with_rules, preview_tag_to_filename_with_rules,
 };
-use crate::ui::dialogs::format_string_field;
+use crate::ui::dialogs::{dialog_footer, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{dispatch_rename_jobs, render_rename_preview_grid};
@@ -89,15 +89,6 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
 
             ui.separator();
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
-                        egui::Button::new(format!("{} ({changed_count})", s.dlg_t2f_rename_btn)),
-                    )
-                    .clicked()
-                {
-                    should_rename = true;
-                }
                 if error_count > 0 {
                     ui.label(
                         egui::RichText::new(s.dlg_t2f_fix_collisions)
@@ -105,9 +96,20 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                             .color(rack_ui::theme_tokens(ctx).danger),
                     );
                 }
-                if ui.button(s.btn_close).clicked() {
-                    app.dialogs.active = ActiveDialog::None;
-                }
+                dialog_footer(ui, |ui| {
+                    if ui.button(s.btn_close).clicked() {
+                        app.dialogs.active = ActiveDialog::None;
+                    }
+                    if ui
+                        .add_enabled(
+                            changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
+                            egui::Button::new(format!("{} ({changed_count})", s.dlg_t2f_rename_btn)),
+                        )
+                        .clicked()
+                    {
+                        should_rename = true;
+                    }
+                });
             });
         });
 
@@ -222,7 +224,10 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                     render_rename_preview_grid(ui, s, "f2f_preview_grid", 240.0, previews);
 
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
+                        if ui.button(s.btn_close).clicked() {
+                            app.dialogs.active = ActiveDialog::None;
+                        }
                         if ui
                             .add_enabled(
                                 changed_count > 0 && error_count == 0 && !app.worker_status.renaming,
@@ -234,9 +239,6 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                             .clicked()
                         {
                             should_rename = true;
-                        }
-                        if ui.button(s.btn_close).clicked() {
-                            app.dialogs.active = ActiveDialog::None;
                         }
                     });
                 }

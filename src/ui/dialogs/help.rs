@@ -1,5 +1,6 @@
 use eframe::egui;
 
+use crate::ui::dialogs::dialog_footer;
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -93,7 +94,7 @@ pub fn show_help_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             });
 
             ui.separator();
-            ui.horizontal(|ui| {
+            dialog_footer(ui, |ui| {
                 if ui.button(s.btn_close).clicked() {
                     close_clicked = true;
                 }
