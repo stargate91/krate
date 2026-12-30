@@ -1,68 +1,19 @@
-use serde::{Deserialize, Serialize};
-
-use crate::core::actions::{
-    ActionGroup, BatchAction, BatchPreviewChange, CaseMode, CoverBatchAction,
-    CoverExportOverwrite, FieldTarget,
-};
-use crate::core::cover_ops::CoverTargetFormat;
-use crate::core::export::PlaylistFormat;
+use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange, CoverBatchAction};
 use crate::core::library_db::BatchDialogPrefs;
-use crate::core::model::CoverKind;
 use crate::ui::dialogs::PreviewCache;
 
 use super::group_draft::GroupDraftState;
+use super::registry::{QuickActionChoice, default_action_for_choice};
 
 type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BatchTab {
-    Case,
-    Trim,
-    SimpleReplace,
-    Regex,
-    Format,
-    Guess,
-    Codepage,
-    ImportText,
-    Cleanup,
-    CoverActions,
-    ExportPlaylist,
-    Groups,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CleanupOp {
-    SplitField,
-    MergeDuplicate,
-    RemoveDuplicate,
-    RemoveFields,
-    RemoveFieldsExcept,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CoverBatchOp {
-    ImportFromFile,
-    ExportToFile,
-    AdjustCover,
-    SetProperties,
-}
-
 pub struct BatchDialogState {
-    pub tab: BatchTab,
+    pub(in crate::ui) active_choice: QuickActionChoice,
     pub custom_target: String,
-    pub case: BatchAction,
-    pub trim: BatchAction,
-    pub replace: BatchAction,
-    pub regex: BatchAction,
-    pub format: BatchAction,
-    pub guess: BatchAction,
-    pub codepage: BatchAction,
-    pub import_text: BatchAction,
-    pub cleanup: BatchAction,
-    pub export_is_playlist: bool,
-    pub playlist_step: BatchAction,
-    pub export_step: BatchAction,
-    pub cover: CoverBatchAction,
+    actions: [BatchAction; 19],
+    last_cleanup_choice: QuickActionChoice,
+    last_cover_choice: QuickActionChoice,
+    last_export_is_playlist: bool,
     pub error: Option<String>,
     pub selected_group_idx: usize,
     pub draft: GroupDraftState,
@@ -73,74 +24,12 @@ pub struct BatchDialogState {
 impl Default for BatchDialogState {
     fn default() -> Self {
         Self {
-            tab: BatchTab::Case,
+            active_choice: QuickActionChoice::CaseConversion,
             custom_target: String::new(),
-            case: BatchAction::ChangeCaseCustom {
-                target: FieldTarget::AllTextFields,
-                mode: CaseMode::TitleCase,
-                word_delimiters: String::new(),
-                preserve_uppercase: false,
-                sentence_first_only: false,
-            },
-            trim: BatchAction::TrimWhitespace {
-                target: FieldTarget::AllTextFields,
-                collapse_inner: true,
-            },
-            replace: BatchAction::SimpleReplace {
-                target: FieldTarget::AllTextFields,
-                find: String::new(),
-                replace: String::new(),
-                case_sensitive: false,
-                whole_words: false,
-            },
-            regex: BatchAction::RegexReplace {
-                target: FieldTarget::AllTextFields,
-                pattern: String::new(),
-                replacement: String::new(),
-                case_insensitive: true,
-                whole_words: false,
-            },
-            format: BatchAction::FormatAnyField {
-                field_name: "ALBUMARTIST".to_string(),
-                template: "%artist%".to_string(),
-                pad_track: true,
-            },
-            guess: BatchAction::GuessValues {
-                source_template: "%title%".to_string(),
-                target_pattern: "%artist% - %title%".to_string(),
-            },
-            codepage: BatchAction::ConvertCodepage {
-                target: FieldTarget::AllTextFields,
-                codepage: "windows-1250".to_string(),
-            },
-            import_text: BatchAction::ImportTextFile {
-                target_field: "UNSYNCEDLYRICS".to_string(),
-                file_pattern: "%artist% - %title%.txt".to_string(),
-            },
-            cleanup: BatchAction::SplitFieldBySeparator {
-                field_name: "GENRE".to_string(),
-                separator: "; ".to_string(),
-            },
-            export_is_playlist: true,
-            playlist_step: BatchAction::GeneratePlaylistStep {
-                template_path: "%album%.m3u8".to_string(),
-                format: PlaylistFormat::M3u8,
-                relative_paths: true,
-                title_template: "%artist% - %title%".to_string(),
-                sort_pattern: String::new(),
-                no_create_dirs: false,
-            },
-            export_step: BatchAction::ExportStep {
-                script: "%track%\t%artist%\t%title%\n".to_string(),
-                output_path_pattern: "%_folderpath%export.txt".to_string(),
-                append: false,
-                one_file_per_dir: false,
-            },
-            cover: CoverBatchAction::ImportFromFile {
-                pattern: "folder.jpg".to_string(),
-                pic_type: CoverKind::Front,
-                delete_existing: false,
-            },
+            actions: QuickActionChoice::ALL.map(default_action_for_choice),
+            last_cleanup_choice: QuickActionChoice::SplitFieldBySeparator,
+            last_cover_choice: QuickActionChoice::ImportCoverFromFile,
+            last_export_is_playlist: true,
             error: None,
             selected_group_idx: 0,
             draft: GroupDraftState::default(),
@@ -151,196 +40,215 @@ impl Default for BatchDialogState {
 }
 
 impl BatchDialogState {
-    pub fn cleanup_op(&self) -> CleanupOp {
-        match &self.cleanup {
-            BatchAction::SplitFieldBySeparator { .. } => CleanupOp::SplitField,
-            BatchAction::MergeDuplicateFields { .. } => CleanupOp::MergeDuplicate,
-            BatchAction::RemoveDuplicateFields { .. } => CleanupOp::RemoveDuplicate,
-            BatchAction::RemoveFields { .. } => CleanupOp::RemoveFields,
-            BatchAction::RemoveFieldsExcept { .. } => CleanupOp::RemoveFieldsExcept,
-            other => {
-                tracing::error!(action = ?other, "Unexpected BatchAction stored in BatchDialogState::cleanup");
-                CleanupOp::SplitField
-            }
+    pub(in crate::ui) fn select_choice(&mut self, choice: QuickActionChoice) {
+        self.active_choice = choice;
+        if choice.is_cleanup() {
+            self.last_cleanup_choice = choice;
+        } else if choice.is_cover() {
+            self.last_cover_choice = choice;
+        } else if choice == QuickActionChoice::GeneratePlaylists {
+            self.last_export_is_playlist = true;
+        } else if choice == QuickActionChoice::Export {
+            self.last_export_is_playlist = false;
         }
     }
 
-    pub fn set_cleanup_op(&mut self, op: CleanupOp) {
-        if self.cleanup_op() == op {
-            return;
-        }
-        let field = match &self.cleanup {
-            BatchAction::SplitFieldBySeparator { field_name, .. }
-            | BatchAction::MergeDuplicateFields { field_name, .. } => field_name.clone(),
-            BatchAction::RemoveDuplicateFields { field_name } => {
-                field_name.clone().unwrap_or_else(|| "GENRE".to_string())
-            }
-            _ => "GENRE".to_string(),
-        };
-        self.cleanup = match op {
-            CleanupOp::SplitField => BatchAction::SplitFieldBySeparator {
-                field_name: field,
-                separator: "; ".to_string(),
-            },
-            CleanupOp::MergeDuplicate => BatchAction::MergeDuplicateFields {
-                field_name: field,
-                separator: "; ".to_string(),
-                remove_duplicates: false,
-            },
-            CleanupOp::RemoveDuplicate => BatchAction::RemoveDuplicateFields {
-                field_name: (!field.trim().is_empty()).then_some(field),
-            },
-            CleanupOp::RemoveFields => BatchAction::RemoveFields {
-                fields: vec!["COMMENT".to_string(), "ENCODER".to_string()],
-            },
-            CleanupOp::RemoveFieldsExcept => BatchAction::RemoveFieldsExcept {
-                keep_fields: vec!["TITLE".to_string(), "ARTIST".to_string(), "ALBUM".to_string()],
-            },
-        };
+    pub fn select_cover_adjust(&mut self) {
+        self.select_choice(QuickActionChoice::AdjustCover);
     }
 
-    pub fn cover_op(&self) -> CoverBatchOp {
-        match &self.cover {
-            CoverBatchAction::ImportFromFile { .. } => CoverBatchOp::ImportFromFile,
-            CoverBatchAction::ExportToFile { .. } => CoverBatchOp::ExportToFile,
-            CoverBatchAction::AdjustCover { .. } => CoverBatchOp::AdjustCover,
-            CoverBatchAction::SetCoverProperties { .. } => CoverBatchOp::SetProperties,
-        }
+    pub fn active_action(&self) -> &BatchAction {
+        &self.actions[self.active_choice.index()]
     }
 
-    pub fn set_cover_op(&mut self, op: CoverBatchOp) {
-        if self.cover_op() == op {
-            return;
-        }
-        self.cover = match op {
-            CoverBatchOp::ImportFromFile => CoverBatchAction::ImportFromFile {
-                pattern: "folder.jpg".to_string(),
-                pic_type: CoverKind::Front,
-                delete_existing: false,
-            },
-            CoverBatchOp::ExportToFile => CoverBatchAction::ExportToFile {
-                pattern: "folder.jpg".to_string(),
-                filter_kind: None,
-                export_all: false,
-                overwrite_mode: CoverExportOverwrite::Rename,
-                skip_duplicates: false,
-            },
-            CoverBatchOp::AdjustCover => CoverBatchAction::AdjustCover {
-                max_dim: Some(1000),
-                target_format: CoverTargetFormat::Jpeg,
-                quality: 90,
-                max_size_kb: None,
-                filter_kind: None,
-            },
-            CoverBatchOp::SetProperties => CoverBatchAction::SetCoverProperties {
-                pic_type: CoverKind::Front,
-                description: None,
-                update_type: true,
-                filter_kind: None,
-            },
-        };
+    pub fn active_action_mut(&mut self) -> &mut BatchAction {
+        &mut self.actions[self.active_choice.index()]
+    }
+
+    pub fn set_active_action(&mut self, action: BatchAction) {
+        self.actions[self.active_choice.index()] = action;
     }
 
     pub fn current_batch_action(&self) -> Result<BatchAction, String> {
-        match self.tab {
-            BatchTab::Case => Ok(self.case.clone()),
-            BatchTab::Trim => Ok(self.trim.clone()),
-            BatchTab::SimpleReplace => Ok(self.replace.clone()),
-            BatchTab::Regex => Ok(self.regex.clone()),
-            BatchTab::Guess => Ok(self.guess.clone()),
-            BatchTab::Codepage => Ok(self.codepage.clone()),
-            BatchTab::ImportText => Ok(self.import_text.clone()),
-            BatchTab::Cleanup => Ok(self.cleanup.clone()),
-            BatchTab::ExportPlaylist => {
-                if self.export_is_playlist {
-                    Ok(self.playlist_step.clone())
-                } else {
-                    Ok(self.export_step.clone())
-                }
+        match self.active_action() {
+            BatchAction::Cover(_) => {
+                tracing::error!(choice = ?self.active_choice, "current_batch_action called on cover action");
+                Err("Current choice is a cover batch action.".to_string())
             }
-            BatchTab::Format => match &self.format {
-                BatchAction::FormatAnyField {
-                    field_name,
-                    template,
-                    pad_track,
-                } => Ok(BatchAction::FormatAnyField {
-                    field_name: field_name.trim().to_ascii_uppercase(),
-                    template: template.clone(),
-                    pad_track: *pad_track,
-                }),
-                other => Ok(other.clone()),
-            },
-            BatchTab::CoverActions | BatchTab::Groups => {
-                tracing::error!(tab = ?self.tab, "current_batch_action called on non-single-action tab");
-                Err("Current tab does not represent a single batch action.".to_string())
-            }
+            BatchAction::FormatAnyField {
+                field_name,
+                template,
+                pad_track,
+            } => Ok(BatchAction::FormatAnyField {
+                field_name: field_name.trim().to_ascii_uppercase(),
+                template: template.clone(),
+                pad_track: *pad_track,
+            }),
+            other => Ok(other.clone()),
         }
     }
 
-    pub fn current_cover_action(&self) -> CoverBatchAction {
-        self.cover.clone()
+    pub fn current_cover_action(&self) -> Option<CoverBatchAction> {
+        match self.active_action() {
+            BatchAction::Cover(c) => Some(c.clone()),
+            _ => None,
+        }
     }
 
     pub fn apply_prefs(&mut self, p: BatchDialogPrefs) {
-        self.tab = BATCH_TABS_ORDER
-            .get(p.tab_index)
-            .copied()
-            .unwrap_or(BatchTab::Case);
         self.custom_target = p.custom_target;
-        self.case = p.case;
-        self.trim = p.trim;
-        self.replace = p.replace;
-        self.regex = p.regex;
-        self.format = p.format;
-        self.guess = p.guess;
-        self.codepage = p.codepage;
-        self.import_text = p.import_text;
-        self.cleanup = p.cleanup;
-        self.export_is_playlist = p.export_is_playlist;
-        self.playlist_step = p.playlist_step;
-        self.export_step = p.export_step;
-        self.cover = p.cover;
+        self.actions[QuickActionChoice::CaseConversion.index()] = p.case;
+        self.actions[QuickActionChoice::TrimWhitespace.index()] = p.trim;
+        self.actions[QuickActionChoice::Replace.index()] = p.replace;
+        self.actions[QuickActionChoice::ReplaceWithRegex.index()] = p.regex;
+        self.actions[QuickActionChoice::FormatValue.index()] = p.format;
+        self.actions[QuickActionChoice::GuessValues.index()] = p.guess;
+        self.actions[QuickActionChoice::ConvertCodepage.index()] = p.codepage;
+        self.actions[QuickActionChoice::ImportTextFile.index()] = p.import_text;
+        self.actions[QuickActionChoice::GeneratePlaylists.index()] = p.playlist_step;
+        self.actions[QuickActionChoice::Export.index()] = p.export_step;
+
+        let cleanup_choice = QuickActionChoice::from_cleanup_action(&p.cleanup);
+        self.actions[cleanup_choice.index()] = p.cleanup;
+        self.last_cleanup_choice = cleanup_choice;
+
+        let cover_choice = QuickActionChoice::from_cover_action(&p.cover);
+        self.actions[cover_choice.index()] = BatchAction::Cover(p.cover);
+        self.last_cover_choice = cover_choice;
+
+        self.last_export_is_playlist = p.export_is_playlist;
         self.selected_group_idx = p.selected_group_idx;
+
+        self.active_choice = match p.tab_index {
+            0 | 11 => QuickActionChoice::CaseConversion,
+            1 => QuickActionChoice::TrimWhitespace,
+            2 => QuickActionChoice::Replace,
+            3 => QuickActionChoice::ReplaceWithRegex,
+            4 => QuickActionChoice::FormatValue,
+            5 => QuickActionChoice::GuessValues,
+            6 => QuickActionChoice::ConvertCodepage,
+            7 => QuickActionChoice::ImportTextFile,
+            8 => cleanup_choice,
+            9 => cover_choice,
+            10 => {
+                if p.export_is_playlist {
+                    QuickActionChoice::GeneratePlaylists
+                } else {
+                    QuickActionChoice::Export
+                }
+            }
+            _ => QuickActionChoice::CaseConversion,
+        };
     }
 
     pub fn to_prefs(&self) -> BatchDialogPrefs {
-        let tab_index = BATCH_TABS_ORDER
-            .iter()
-            .position(|t| *t == self.tab)
-            .unwrap_or(0);
+        let tab_index = match self.active_choice {
+            QuickActionChoice::CaseConversion => 0,
+            QuickActionChoice::TrimWhitespace => 1,
+            QuickActionChoice::Replace => 2,
+            QuickActionChoice::ReplaceWithRegex => 3,
+            QuickActionChoice::FormatValue => 4,
+            QuickActionChoice::GuessValues => 5,
+            QuickActionChoice::ConvertCodepage => 6,
+            QuickActionChoice::ImportTextFile => 7,
+            c if c.is_cleanup() => 8,
+            c if c.is_cover() => 9,
+            QuickActionChoice::GeneratePlaylists | QuickActionChoice::Export => 10,
+            _ => 0,
+        };
+        let export_is_playlist = match self.active_choice {
+            QuickActionChoice::GeneratePlaylists => true,
+            QuickActionChoice::Export => false,
+            _ => self.last_export_is_playlist,
+        };
+        let cleanup_choice = if self.active_choice.is_cleanup() {
+            self.active_choice
+        } else {
+            self.last_cleanup_choice
+        };
+        let cover_choice = if self.active_choice.is_cover() {
+            self.active_choice
+        } else {
+            self.last_cover_choice
+        };
+        let cover = match &self.actions[cover_choice.index()] {
+            BatchAction::Cover(c) => c.clone(),
+            _ => match default_action_for_choice(QuickActionChoice::ImportCoverFromFile) {
+                BatchAction::Cover(c) => c,
+                _ => unreachable!(),
+            },
+        };
+
         BatchDialogPrefs {
             tab_index,
             custom_target: self.custom_target.clone(),
-            case: self.case.clone(),
-            trim: self.trim.clone(),
-            replace: self.replace.clone(),
-            regex: self.regex.clone(),
-            format: self.format.clone(),
-            guess: self.guess.clone(),
-            codepage: self.codepage.clone(),
-            import_text: self.import_text.clone(),
-            cleanup: self.cleanup.clone(),
-            export_is_playlist: self.export_is_playlist,
-            playlist_step: self.playlist_step.clone(),
-            export_step: self.export_step.clone(),
-            cover: self.cover.clone(),
+            case: self.actions[QuickActionChoice::CaseConversion.index()].clone(),
+            trim: self.actions[QuickActionChoice::TrimWhitespace.index()].clone(),
+            replace: self.actions[QuickActionChoice::Replace.index()].clone(),
+            regex: self.actions[QuickActionChoice::ReplaceWithRegex.index()].clone(),
+            format: self.actions[QuickActionChoice::FormatValue.index()].clone(),
+            guess: self.actions[QuickActionChoice::GuessValues.index()].clone(),
+            codepage: self.actions[QuickActionChoice::ConvertCodepage.index()].clone(),
+            import_text: self.actions[QuickActionChoice::ImportTextFile.index()].clone(),
+            cleanup: self.actions[cleanup_choice.index()].clone(),
+            export_is_playlist,
+            playlist_step: self.actions[QuickActionChoice::GeneratePlaylists.index()].clone(),
+            export_step: self.actions[QuickActionChoice::Export.index()].clone(),
+            cover,
             selected_group_idx: self.selected_group_idx,
         }
     }
 }
 
-const BATCH_TABS_ORDER: [BatchTab; 12] = [
-    BatchTab::Case,
-    BatchTab::Trim,
-    BatchTab::SimpleReplace,
-    BatchTab::Regex,
-    BatchTab::Format,
-    BatchTab::Guess,
-    BatchTab::Codepage,
-    BatchTab::ImportText,
-    BatchTab::Cleanup,
-    BatchTab::CoverActions,
-    BatchTab::ExportPlaylist,
-    BatchTab::Groups,
-];
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::cover_ops::CoverTargetFormat;
+    use crate::core::model::CoverKind;
 
+    #[test]
+    fn prefs_roundtrip_preserves_cleanup_cover_and_export_choices() {
+        let mut st = BatchDialogState::default();
+        st.select_choice(QuickActionChoice::RemoveFields);
+        st.set_active_action(BatchAction::RemoveFields {
+            fields: vec!["ENCODER".to_string()],
+        });
+        st.select_choice(QuickActionChoice::AdjustCover);
+        st.set_active_action(BatchAction::Cover(CoverBatchAction::AdjustCover {
+            max_dim: Some(800),
+            target_format: CoverTargetFormat::Png,
+            quality: 85,
+            max_size_kb: Some(250),
+            filter_kind: Some(CoverKind::Front),
+        }));
+
+        let prefs = st.to_prefs();
+        assert_eq!(prefs.tab_index, 9);
+
+        let mut restored = BatchDialogState::default();
+        restored.apply_prefs(prefs);
+        assert_eq!(restored.active_choice, QuickActionChoice::AdjustCover);
+        assert!(matches!(
+            restored.current_cover_action(),
+            Some(CoverBatchAction::AdjustCover {
+                max_dim: Some(800),
+                target_format: CoverTargetFormat::Png,
+                ..
+            })
+        ));
+
+        restored.select_choice(QuickActionChoice::RemoveFields);
+        assert_eq!(
+            restored.active_action(),
+            &BatchAction::RemoveFields {
+                fields: vec!["ENCODER".to_string()],
+            }
+        );
+
+        let mut legacy_groups_prefs = restored.to_prefs();
+        legacy_groups_prefs.tab_index = 11;
+        legacy_groups_prefs.export_is_playlist = false;
+        restored.apply_prefs(legacy_groups_prefs);
+        assert_eq!(restored.active_choice, QuickActionChoice::CaseConversion);
+    }
+}

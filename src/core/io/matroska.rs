@@ -1,120 +1,12 @@
 use std::fs;
 use std::path::Path;
 
+use super::ebml::{
+    ebml_elem, iter_children, read_float_be, read_uint_be, read_vint_from_file, read_vint_id,
+    read_vint_size, update_size_vint, void_ebml_ranges,
+};
 use crate::core::model::{AudioProperties, ChapterInfo, CoverArt, CoverEdit, CoverKind, TagData};
 use crate::core::settings::{FieldMappingRule, TagFamily};
-
-fn read_vint_id(b: &[u8], pos: usize) -> Option<(u32, usize)> {
-    let first = *b.get(pos)?;
-    let len = first.leading_zeros() as usize + 1;
-    if len > 4 || pos + len > b.len() {
-        return None;
-    }
-    let mut id = 0u32;
-    for &byte in &b[pos..pos + len] {
-        id = (id << 8) | (byte as u32);
-    }
-    Some((id, pos + len))
-}
-
-fn read_vint_size(b: &[u8], pos: usize) -> Option<(u64, usize, bool)> {
-    let first = *b.get(pos)?;
-    let len = first.leading_zeros() as usize + 1;
-    if len > 8 || pos + len > b.len() {
-        return None;
-    }
-    let mask = if len == 8 { 0 } else { 0xFFu8 >> len };
-    let mut val = (first & mask) as u64;
-    let mut all_ones = (first & mask) == mask;
-    for &byte in &b[pos + 1..pos + len] {
-        if byte != 0xFF {
-            all_ones = false;
-        }
-        val = (val << 8) | (byte as u64);
-    }
-    Some((val, pos + len, all_ones))
-}
-
-fn read_uint_be(b: &[u8]) -> u64 {
-    let mut v = 0u64;
-    for &byte in b.iter().take(8) {
-        v = (v << 8) | (byte as u64);
-    }
-    v
-}
-
-fn read_float_be(b: &[u8]) -> f64 {
-    if b.len() == 4 {
-        f32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64
-    } else if b.len() == 8 {
-        f64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
-    } else {
-        tracing::warn!(len = b.len(), "Unexpected EBML float byte width");
-        0.0
-    }
-}
-
-fn encode_vint_id(id: u32) -> Vec<u8> {
-    if id <= 0xFF {
-        vec![id as u8]
-    } else if id <= 0xFFFF {
-        (id as u16).to_be_bytes().to_vec()
-    } else if id <= 0xFF_FFFF {
-        let b = id.to_be_bytes();
-        vec![b[1], b[2], b[3]]
-    } else {
-        id.to_be_bytes().to_vec()
-    }
-}
-
-fn encode_vint_size(len: u64) -> Vec<u8> {
-    if len < 0x7F {
-        vec![0x80 | (len as u8)]
-    } else if len < 0x3FFF {
-        let v = 0x4000u16 | (len as u16);
-        v.to_be_bytes().to_vec()
-    } else if len < 0x1F_FFFF {
-        let v = 0x20_0000u32 | (len as u32);
-        let b = v.to_be_bytes();
-        vec![b[1], b[2], b[3]]
-    } else {
-        let v = 0x1000_0000u32 | (len as u32);
-        v.to_be_bytes().to_vec()
-    }
-}
-
-fn ebml_elem(id: u32, payload: &[u8]) -> Vec<u8> {
-    let id_b = encode_vint_id(id);
-    let sz_b = encode_vint_size(payload.len() as u64);
-    let mut out = Vec::with_capacity(id_b.len() + sz_b.len() + payload.len());
-    out.extend_from_slice(&id_b);
-    out.extend_from_slice(&sz_b);
-    out.extend_from_slice(payload);
-    out
-}
-
-fn iter_children(data: &[u8], mut f: impl FnMut(u32, &[u8], usize, usize)) {
-    let mut pos = 0usize;
-    while pos < data.len() {
-        let elem_start = pos;
-        let Some((id, p1)) = read_vint_id(data, pos) else {
-            break;
-        };
-        let Some((sz, p2, unknown)) = read_vint_size(data, p1) else {
-            break;
-        };
-        let end = if unknown {
-            data.len()
-        } else {
-            p2.saturating_add(sz as usize).min(data.len())
-        };
-        f(id, &data[p2..end], elem_start, end);
-        pos = end;
-        if unknown {
-            break;
-        }
-    }
-}
 
 fn parse_simple_tag(data: &[u8], tags: &mut TagData, rules: &[FieldMappingRule]) {
     let mut name = String::new();
@@ -174,43 +66,6 @@ pub(super) fn read_matroska_tags_scan(
     parse_chapters: bool,
 ) -> Result<MatroskaScanResult, String> {
     read_matroska_tags_internal(path, rules, parse_covers, parse_chapters)
-}
-
-fn read_vint_from_file(f: &mut fs::File, is_size: bool) -> Result<Option<(u64, usize, bool)>, String> {
-    use std::io::Read;
-    let mut first = [0u8; 1];
-    match f.read_exact(&mut first) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(format!("Failed reading Matroska VINT lead byte: {e}")),
-    }
-    let len = first[0].leading_zeros() as usize + 1;
-    let max_len = if is_size { 8 } else { 4 };
-    if len > max_len {
-        return Err(format!("Invalid Matroska VINT length {len} (max {max_len})"));
-    }
-    let mut rest = [0u8; 7];
-    if len > 1 {
-        f.read_exact(&mut rest[..len - 1])
-            .map_err(|e| format!("Failed reading Matroska VINT payload: {e}"))?;
-    }
-    if !is_size {
-        let mut id = first[0] as u64;
-        for &b in &rest[..len - 1] {
-            id = (id << 8) | (b as u64);
-        }
-        return Ok(Some((id, len, false)));
-    }
-    let mask = if len == 8 { 0 } else { 0xFFu8 >> len };
-    let mut val = (first[0] & mask) as u64;
-    let mut all_ones = (first[0] & mask) == mask;
-    for &b in &rest[..len - 1] {
-        if b != 0xFF {
-            all_ones = false;
-        }
-        val = (val << 8) | (b as u64);
-    }
-    Ok(Some((val, len, all_ones)))
 }
 
 fn read_matroska_tags_internal(
@@ -526,32 +381,7 @@ pub fn save_matroska_tags_with_mappings(
         }
     });
 
-    for (abs_s, abs_e) in void_ranges {
-        let span = abs_e - abs_s;
-        if span >= 2 {
-            // Void element: ID 0xEC (1 byte) + VINT size
-            let size_bytes = if span - 2 < 0x7F {
-                vec![0xEC, 0x80 | ((span - 2) as u8)]
-            } else if span - 3 < 0x3FFF {
-                let v = 0x4000u16 | ((span - 3) as u16);
-                let b = v.to_be_bytes();
-                vec![0xEC, b[0], b[1]]
-            } else if span >= 5 {
-                let v = 0x1000_0000u32 | ((span - 5) as u32);
-                let b = v.to_be_bytes();
-                vec![0xEC, b[0], b[1], b[2], b[3]]
-            } else {
-                tracing::warn!(abs_s, abs_e, span, "Cannot void old Matroska element span; skipping");
-                continue;
-            };
-            bytes[abs_s..abs_s + size_bytes.len()].copy_from_slice(&size_bytes);
-            for b in &mut bytes[abs_s + size_bytes.len()..abs_e] {
-                *b = 0;
-            }
-        } else {
-            tracing::warn!(abs_s, abs_e, span, "Matroska element span < 2 bytes; cannot void");
-        }
-    }
+    void_ebml_ranges(&mut bytes, &void_ranges);
 
     let mut appended = build_matroska_tags_elem(tags, rules);
     if let CoverEdit::Modified(covers) = cover_edit
@@ -567,30 +397,8 @@ pub fn save_matroska_tags_with_mappings(
     out.extend_from_slice(&bytes[seg_end..]);
 
     if !seg_unknown {
-        let size_len = seg_body_start - p_after_id;
         let new_seg_payload_len = (seg_end - seg_body_start + appended.len()) as u64;
-        let max_fit = if size_len >= 8 {
-            u64::MAX >> 8
-        } else {
-            (1u64 << (7 * size_len)).saturating_sub(1)
-        };
-        if (1..=8).contains(&size_len) && new_seg_payload_len < max_fit {
-            let marker = if size_len == 8 {
-                0x0100_0000_0000_0000u64
-            } else {
-                1u64 << (7 * size_len)
-            };
-            let v = (marker | new_seg_payload_len).to_be_bytes();
-            out[p_after_id..seg_body_start].copy_from_slice(&v[8 - size_len..8]);
-        } else {
-            // Upgrade Segment size VINT to 8-byte VINT (relative Segment payload offsets stay identical)
-            let v = (0x0100_0000_0000_0000u64 | new_seg_payload_len).to_be_bytes();
-            let mut upgraded = Vec::with_capacity(out.len() + 8);
-            upgraded.extend_from_slice(&out[..p_after_id]);
-            upgraded.extend_from_slice(&v);
-            upgraded.extend_from_slice(&out[seg_body_start..]);
-            out = upgraded;
-        }
+        out = update_size_vint(out, p_after_id, seg_body_start, new_seg_payload_len);
     }
 
     crate::core::fs_ops::write_file_atomic(path, &out, "Matroska")

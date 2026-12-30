@@ -5,20 +5,15 @@ use crate::core::i18n::Strings;
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_scroll_box, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
 
-use super::action_editor::{PatternFieldCtx, render_batch_action_editor};
+use super::action_editor::{ActionEditorEvent, PatternFieldCtx, render_batch_action_editor};
 use super::cover_tab::show_cover_actions_tab;
 use super::registry::QuickActionChoice;
-use super::state::{BatchTab, CleanupOp};
 
 pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();
     let mut open = true;
     let mut should_apply_single = false;
-
-    if app.dialogs.batch.tab == BatchTab::Groups {
-        app.dialogs.batch.tab = BatchTab::Case;
-    }
-    let mut choice = QuickActionChoice::from_state(&app.dialogs.batch);
+    let mut choice = app.dialogs.batch.active_choice;
 
     dialog_window(
         ctx,
@@ -37,18 +32,18 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
                 .show_ui(ui, |ui| {
                     for opt in QuickActionChoice::ALL {
                         if ui.selectable_value(&mut choice, opt, opt.label()).clicked() {
-                            opt.apply_to_state(&mut app.dialogs.batch);
+                            app.dialogs.batch.select_choice(opt);
                         }
                     }
                 });
         });
         ui.separator();
 
-        if app.dialogs.batch.tab == BatchTab::CoverActions {
+        if choice.is_cover() {
             show_cover_actions_tab(app, s, ui);
             return;
         }
-        render_single_action_tab_body(app, s, ui);
+        render_single_action_tab_body(app, s, ui, choice);
         render_single_action_preview_and_run(app, s, ui, &mut should_apply_single, false);
         if let Some(err) = &app.dialogs.batch.error {
             ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
@@ -62,108 +57,57 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
     }
 }
 
-fn render_single_action_tab_body(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
-    let tab = app.dialogs.batch.tab;
-    if tab == BatchTab::Cleanup {
-        let mut op = app.dialogs.batch.cleanup_op();
-        let op_label = match op {
-            CleanupOp::SplitField => "Split field by separator",
-            CleanupOp::MergeDuplicate => "Merge duplicate fields",
-            CleanupOp::RemoveDuplicate => "Remove duplicate fields",
-            CleanupOp::RemoveFields => "Remove fields",
-            CleanupOp::RemoveFieldsExcept => "Remove fields except",
-        };
-        ui.horizontal(|ui| {
-            ui.label(s.lbl_cleanup_op);
-            egui::ComboBox::from_id_salt("cleanup_op_combo")
-                .selected_text(op_label)
-                .show_ui(ui, |ui| {
-                    for (variant, lbl) in [
-                        (CleanupOp::SplitField, "Split field by separator"),
-                        (CleanupOp::MergeDuplicate, "Merge duplicate fields"),
-                        (CleanupOp::RemoveDuplicate, "Remove duplicate fields"),
-                        (CleanupOp::RemoveFields, "Remove fields"),
-                        (CleanupOp::RemoveFieldsExcept, "Remove fields except"),
-                    ] {
-                        if ui.selectable_value(&mut op, variant, lbl).clicked() {
-                            app.dialogs.batch.set_cleanup_op(variant);
-                        }
-                    }
-                });
-        });
-    } else if tab == BatchTab::ExportPlaylist {
-        ui.horizontal(|ui| {
-            ui.radio_value(
-                &mut app.dialogs.batch.export_is_playlist,
-                true,
-                "Generate Playlists",
-            );
-            ui.radio_value(
-                &mut app.dialogs.batch.export_is_playlist,
-                false,
-                "Export Metadata Step",
-            );
-        });
-    }
-
+fn render_single_action_tab_body(
+    app: &mut KrateApp,
+    s: &Strings,
+    ui: &mut egui::Ui,
+    choice: QuickActionChoice,
+) {
     let export_templates = &app.definitions.export_templates;
     let b = &mut app.dialogs.batch;
-    let custom_buf = &mut b.custom_target;
-    let act: &mut BatchAction = match tab {
-        BatchTab::Case => &mut b.case,
-        BatchTab::Trim => &mut b.trim,
-        BatchTab::SimpleReplace => &mut b.replace,
-        BatchTab::Regex => &mut b.regex,
-        BatchTab::Format => &mut b.format,
-        BatchTab::Guess => &mut b.guess,
-        BatchTab::Codepage => &mut b.codepage,
-        BatchTab::ImportText => &mut b.import_text,
-        BatchTab::Cleanup => &mut b.cleanup,
-        BatchTab::ExportPlaylist => {
-            if b.export_is_playlist {
-                &mut b.playlist_step
-            } else {
-                &mut b.export_step
-            }
-        }
-        BatchTab::CoverActions | BatchTab::Groups => unreachable!(),
-    };
-
-    render_batch_action_editor(
+    let mut act = b.active_action().clone();
+    let editor_event = render_batch_action_editor(
         ui,
         s,
         "single",
-        act,
-        custom_buf,
+        &mut act,
+        &mut b.custom_target,
         export_templates,
         Some(PatternFieldCtx {
             history: &app.settings.history.pattern_history,
             favorites: &mut app.settings.presets.favorite_patterns,
         }),
     );
+    if let Some(ActionEditorEvent::BrowseImportTextFile) = editor_event
+        && let BatchAction::ImportTextFile { file_pattern, .. } = &mut act
+        && let Some(path) = crate::ui::commands::pick_text_or_lyrics_file_dialog()
+    {
+        *file_pattern = path.display().to_string();
+    }
+    b.set_active_action(act);
 
-    if tab == BatchTab::Format {
+    if choice == QuickActionChoice::FormatValue {
         ui.horizontal_wrapped(|ui| {
             ui.label(s.lbl_examples);
             if ui.small_button("%artist% -> Album Artist").clicked() {
-                app.dialogs.batch.format = BatchAction::FormatAnyField {
+                app.dialogs.batch.set_active_action(BatchAction::FormatAnyField {
                     field_name: "ALBUMARTIST".to_string(),
                     template: "%artist%".to_string(),
                     pad_track: true,
-                };
+                });
             }
             if ui
                 .small_button("$if(%albumartist%,%albumartist%,%artist%)")
                 .clicked()
             {
-                app.dialogs.batch.format = BatchAction::FormatAnyField {
+                app.dialogs.batch.set_active_action(BatchAction::FormatAnyField {
                     field_name: "ALBUMARTIST".to_string(),
                     template: "$if(%albumartist%,%albumartist%,%artist%)".to_string(),
                     pad_track: true,
-                };
+                });
             }
         });
-    } else if tab == BatchTab::Cleanup {
+    } else if choice.is_cleanup() {
         ui.add_space(4.0);
         if ui.button(s.btn_strip_all_tags).clicked() {
             app.strip_all_tags_selected();
@@ -210,7 +154,7 @@ fn render_single_action_preview_and_run(
                             .clicked()
                     {
                         app.dialogs.batch.draft.draft_group_actions.push(action.clone());
-                        app.dialogs.batch.tab = BatchTab::Groups;
+                        app.dialogs.active = ActiveDialog::BatchActions;
                     }
                     let is_export_step = matches!(
                         action,

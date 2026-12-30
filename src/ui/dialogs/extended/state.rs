@@ -2,8 +2,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use eframe::egui;
 
-use crate::core::model::{CoverArt, CoverEdit, FieldKey, Track};
+use crate::core::cover_files::load_cover_from_image_file_typed;
+use crate::core::model::{CoverArt, CoverEdit, CoverKind, FieldKey, Track};
+use crate::core::platform::paste_cover_from_clipboard;
+use crate::ui::commands::{pick_cover_image_dialog, save_cover_to_dialog};
 use crate::ui::{ActiveDialog, KrateApp};
+
+use super::cover_panel::ExtendedCoverAction;
 
 #[derive(Default)]
 pub struct ExtendedTagsDialogState {
@@ -204,6 +209,79 @@ impl KrateApp {
         self.ws.scroll_to_vis_idx = Some(next_vis);
         self.editor.sync_needed = true;
         self.load_extended_tags_for_ids(vec![next_id]);
+    }
+}
+
+impl ExtendedTagsDialogState {
+    pub(super) fn handle_cover_action(&mut self, action: ExtendedCoverAction) {
+        match action {
+            ExtendedCoverAction::AddFromDialog => {
+                if let Some(path) = pick_cover_image_dialog() {
+                    match load_cover_from_image_file_typed(&path, CoverKind::Front) {
+                        Ok(art) => self.push_cover_slot(art),
+                        Err(e) => {
+                            tracing::warn!(path = %path.display(), error = %e, "Failed adding cover in Extended Tags");
+                            self.error = Some(e);
+                        }
+                    }
+                }
+            }
+            ExtendedCoverAction::ReplaceFromDialog => {
+                let keep_kind = self
+                    .covers
+                    .get(self.cover_idx)
+                    .map(|c| c.pic_type)
+                    .unwrap_or(CoverKind::Front);
+                if let Some(path) = pick_cover_image_dialog() {
+                    match load_cover_from_image_file_typed(&path, keep_kind) {
+                        Ok(art) => {
+                            if let Some(slot) = self.covers.get_mut(self.cover_idx) {
+                                *slot = art;
+                            }
+                            self.covers_dirty = true;
+                            self.covers_keep = false;
+                            self.cover_textures.clear();
+                            self.error = None;
+                        }
+                        Err(e) => {
+                            tracing::warn!(path = %path.display(), error = %e, "Failed replacing cover in Extended Tags");
+                            self.error = Some(e);
+                        }
+                    }
+                }
+            }
+            ExtendedCoverAction::PasteFromClipboard => {
+                match paste_cover_from_clipboard(CoverKind::Front) {
+                    Ok(art) => self.push_cover_slot(art),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Failed pasting cover in Extended Tags");
+                        self.error = Some(e);
+                    }
+                }
+            }
+            ExtendedCoverAction::ExportToDialog => {
+                if let Some(art) = self.covers.get(self.cover_idx)
+                    && let Some(res) = save_cover_to_dialog(art, "cover")
+                {
+                    match res {
+                        Ok(_) => self.error = None,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Failed exporting cover from Extended Tags");
+                            self.error = Some(format!("Failed saving cover: {e}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_cover_slot(&mut self, art: CoverArt) {
+        self.covers.push(art);
+        self.cover_idx = self.covers.len() - 1;
+        self.covers_dirty = true;
+        self.covers_keep = false;
+        self.cover_textures.clear();
+        self.error = None;
     }
 }
 

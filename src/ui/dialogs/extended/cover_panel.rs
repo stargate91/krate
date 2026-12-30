@@ -1,17 +1,23 @@
 use eframe::egui;
 
-use crate::core::cover_files::load_cover_from_image_file_typed;
-use crate::core::platform::paste_cover_from_clipboard;
 use crate::core::model::CoverKind;
 use crate::ui::cover_preview::ensure_cached_thumbnail_texture;
 
 use super::ExtendedTagsDialogState;
 
+pub(super) enum ExtendedCoverAction {
+    AddFromDialog,
+    ReplaceFromDialog,
+    PasteFromClipboard,
+    ExportToDialog,
+}
+
 pub(super) fn render_extended_cover_panel(
     state: &mut ExtendedTagsDialogState,
     ctx: &egui::Context,
     ui: &mut egui::Ui,
-) {
+) -> Option<ExtendedCoverAction> {
+    let mut action = None;
     ui.strong("Cover Art");
     if state.covers_keep {
         ui.label(
@@ -98,63 +104,17 @@ pub(super) fn render_extended_cover_panel(
         if ui.add_enabled(cov_len > 1, egui::Button::new(">")).clicked() {
             state.cover_idx = (state.cover_idx + 1) % cov_len;
         }
-        if ui.small_button("Add...").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Images", &["jpg", "jpeg", "png", "webp"])
-                .pick_file()
-        {
-            match load_cover_from_image_file_typed(&path, CoverKind::Front) {
-                Ok(art) => {
-                    state.covers.push(art);
-                    state.cover_idx = state.covers.len() - 1;
-                    state.covers_dirty = true;
-                    state.covers_keep = false;
-                    state.cover_textures.clear();
-                    state.error = None;
-                }
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), error = %e, "Failed adding cover in Extended Tags");
-                    state.error = Some(e);
-                }
-            }
+        if ui.small_button("Add...").clicked() {
+            action = Some(ExtendedCoverAction::AddFromDialog);
         }
         if ui
             .add_enabled(cov_len > 0, egui::Button::new("Replace...").small())
             .clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Images", &["jpg", "jpeg", "png", "webp"])
-                .pick_file()
         {
-            match load_cover_from_image_file_typed(&path, CoverKind::Front) {
-                Ok(art) => {
-                    let idx = state.cover_idx;
-                    state.covers[idx] = art;
-                    state.covers_dirty = true;
-                    state.covers_keep = false;
-                    state.cover_textures.clear();
-                    state.error = None;
-                }
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), error = %e, "Failed replacing cover in Extended Tags");
-                    state.error = Some(e);
-                }
-            }
+            action = Some(ExtendedCoverAction::ReplaceFromDialog);
         }
         if ui.small_button("Paste").clicked() {
-            match paste_cover_from_clipboard(CoverKind::Front) {
-                Ok(art) => {
-                    state.covers.push(art);
-                    state.cover_idx = state.covers.len() - 1;
-                    state.covers_dirty = true;
-                    state.covers_keep = false;
-                    state.cover_textures.clear();
-                    state.error = None;
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed pasting cover in Extended Tags");
-                    state.error = Some(e);
-                }
-            }
+            action = Some(ExtendedCoverAction::PasteFromClipboard);
         }
         if ui
             .add_enabled(cov_len > 0, egui::Button::new("Remove").small())
@@ -171,30 +131,12 @@ pub(super) fn render_extended_cover_panel(
             .add_enabled(cov_len > 0, egui::Button::new("Export...").small())
             .clicked()
         {
-            let art = &state.covers[state.cover_idx];
-            let ext = match art.mime_type.as_str() {
-                "image/png" => "png",
-                "image/webp" => "webp",
-                _ => "jpg",
-            };
-            if let Some(dest) = rfd::FileDialog::new()
-                .set_file_name(format!("cover.{ext}"))
-                .save_file()
-            {
-                match std::fs::write(&dest, art.data.as_ref()) {
-                    Ok(()) => {
-                        state.error = None;
-                    }
-                    Err(e) => {
-                        tracing::warn!(path = %dest.display(), error = %e, "Failed exporting cover from Extended Tags");
-                        state.error = Some(format!("Failed saving cover: {e}"));
-                    }
-                }
-            }
+            action = Some(ExtendedCoverAction::ExportToDialog);
         }
     });
     if let Some(err) = &state.error {
         ui.label(egui::RichText::new(err).color(rack_ui::theme_tokens(ctx).danger));
     }
+    action
 }
 

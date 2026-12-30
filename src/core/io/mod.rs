@@ -5,6 +5,7 @@ mod audio_props;
 mod chapters;
 mod containers;
 mod covers;
+mod ebml;
 mod flac;
 mod formats;
 mod generic;

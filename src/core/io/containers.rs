@@ -5,15 +5,17 @@ use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::AudioFile;
 use lofty::id3::v1::Id3v1Tag;
 use lofty::id3::v2::Id3v2Tag;
+use lofty::iff::aiff::{AiffFile, AiffTextChunks};
+use lofty::iff::wav::{RiffInfoList, WavFile};
 use lofty::musepack::MpcFile;
 use lofty::ogg::tag::VorbisComments;
 use lofty::ogg::{OpusFile, SpeexFile, VorbisFile};
 use lofty::probe::Probe;
-use lofty::tag::Tag;
+use lofty::tag::{Tag, TagType};
 use lofty::wavpack::WavPackFile;
 
 use super::ape::{build_updated_ape, read_ape_into};
-use super::generic::read_generic_tag_into;
+use super::generic::{populate_generic_tag, read_generic_tag_into};
 use super::id3v1::populate_id3v1;
 use super::id3v2::{build_updated_id3v2, read_id3v2_into};
 use super::read::ReadOptions;
@@ -380,4 +382,114 @@ pub(super) fn apply_id3v1_slot<C: Id3v1Slot>(
         populate_id3v1(&mut v1, track);
         container.set_id3v1_slot(v1);
     }
+}
+
+pub(super) trait Id3v2FallbackContainer: AudioFile + Id3v2Slot {
+    const SECONDARY_LABEL: &'static str;
+    const SECONDARY_TAG_TYPE: TagType;
+    const TAG_FAMILY: Option<TagFamily>;
+
+    fn secondary_as_tag(&self) -> Option<Tag>;
+    fn set_secondary_from_tag(&mut self, tag: Tag);
+    fn remove_secondary_tag(&mut self);
+}
+
+impl Id3v2FallbackContainer for WavFile {
+    const SECONDARY_LABEL: &'static str = "RIFF";
+    const SECONDARY_TAG_TYPE: TagType = TagType::RiffInfo;
+    const TAG_FAMILY: Option<TagFamily> = Some(TagFamily::Riff);
+
+    fn secondary_as_tag(&self) -> Option<Tag> {
+        self.riff_info().cloned().map(Tag::from)
+    }
+    fn set_secondary_from_tag(&mut self, tag: Tag) {
+        self.set_riff_info(RiffInfoList::from(tag));
+    }
+    fn remove_secondary_tag(&mut self) {
+        self.remove_riff_info();
+    }
+}
+
+impl Id3v2FallbackContainer for AiffFile {
+    const SECONDARY_LABEL: &'static str = "AIFF";
+    const SECONDARY_TAG_TYPE: TagType = TagType::AiffText;
+    const TAG_FAMILY: Option<TagFamily> = None;
+
+    fn secondary_as_tag(&self) -> Option<Tag> {
+        self.text_chunks().cloned().map(Tag::from)
+    }
+    fn set_secondary_from_tag(&mut self, tag: Tag) {
+        self.set_text_chunks(AiffTextChunks::from(tag));
+    }
+    fn remove_secondary_tag(&mut self) {
+        self.remove_text_chunks();
+    }
+}
+
+pub(super) fn read_id3v2_fallback_container<F: Id3v2FallbackContainer>(
+    probe: Probe<std::io::BufReader<std::fs::File>>,
+    parse_opts: ParseOptions,
+    format_name: &str,
+    path: &Path,
+    opts: &ReadOptions,
+    acc: &mut TagReadAccum,
+) -> Result<F, String> {
+    let mut r = probe.into_inner();
+    let container = F::read_from(&mut r, parse_opts)
+        .map_err(|e| format!("Failed to read {format_name} ({}): {e}", path.display()))?;
+    let id3v2 = container.id3v2_cloned();
+    let secondary = container.secondary_as_tag();
+    if id3v2.is_some() {
+        acc.record_present("ID3v2");
+    }
+    if secondary.is_some() {
+        acc.record_present(F::SECONDARY_LABEL);
+    }
+    if opts.tag_config.read.id3v2
+        && let Some(ref v2) = id3v2
+    {
+        acc.read_id3v2(v2, opts);
+    } else if let Some(sec) = secondary {
+        acc.read_generic_fallback(F::SECONDARY_LABEL, sec, F::TAG_FAMILY, opts);
+    }
+    Ok(container)
+}
+
+pub(super) fn write_id3v2_fallback_container<F: Id3v2FallbackContainer>(
+    probe: Probe<std::io::BufReader<std::fs::File>>,
+    parse_opts: ParseOptions,
+    format_name: &str,
+    track: &Track,
+    opts: &SaveOptions,
+    write_opts: WriteOptions,
+) -> Result<(), String> {
+    let mut r = probe.into_inner();
+    let mut container = F::read_from(&mut r, parse_opts)
+        .map_err(|e| format!("Failed to read {format_name} before save: {e}"))?;
+    drop(r);
+
+    apply_id3v2_slot(&mut container, track, opts)?;
+    if opts.remove_others && opts.tag_config.write.id3v2 {
+        container.remove_secondary_tag();
+    } else {
+        let mut tag = container
+            .secondary_as_tag()
+            .unwrap_or_else(|| Tag::new(F::SECONDARY_TAG_TYPE));
+        let unmapped =
+            populate_generic_tag(&mut tag, track, F::TAG_FAMILY, &opts.field_mappings, false)?;
+        for (k, vals) in unmapped {
+            if vals.iter().any(|v| !v.trim().is_empty()) {
+                tracing::warn!(
+                    path = %track.path.display(),
+                    format = %format_name,
+                    field = %k,
+                    "Skipping unsupported custom field in fallback tag"
+                );
+            }
+        }
+        container.set_secondary_from_tag(tag);
+    }
+    container
+        .save_to_path(&track.path, write_opts)
+        .map_err(|e| format!("Failed to save {format_name} ({}): {e}", track.path.display()))
 }

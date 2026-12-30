@@ -22,6 +22,7 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut should_apply = false;
     let mut nav_delta: Option<isize> = None;
+    let mut cover_action = None;
 
     let win_title = if app.dialogs.extended.header_title.is_empty() {
         format!(
@@ -126,13 +127,17 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
                         let iw = ui.available_width();
                         let ih = ui.available_height().max(200.0);
                         ui.set_min_size(egui::vec2(iw, ih));
-                        render_extended_cover_panel(&mut app.dialogs.extended, ctx, ui);
+                        cover_action =
+                            render_extended_cover_panel(&mut app.dialogs.extended, ctx, ui);
                     });
                 },
             );
         });
     });
 
+    if let Some(act) = cover_action {
+        app.dialogs.extended.handle_cover_action(act);
+    }
     render_edit_field_popup(&mut app.dialogs.extended, s, ctx);
 
     if let Some(delta) = nav_delta {

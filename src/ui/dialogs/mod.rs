@@ -13,7 +13,7 @@ mod patterns;
 mod scan_errors;
 mod widgets;
 
-pub use batch::{BatchDialogState, BatchTab};
+pub use batch::BatchDialogState;
 pub use columns::ColumnsDialogState;
 pub use covers::ManageCoversDialogState;
 pub use export::ExportDialogState;

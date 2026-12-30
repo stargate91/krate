@@ -16,8 +16,7 @@ use crate::ui::{ActiveDialog, KrateApp};
 use groups_tab::show_action_groups_window;
 
 pub use quick_action::show_quick_action;
-pub use state::{BatchDialogState, BatchTab};
-use state::{CleanupOp, CoverBatchOp};
+pub use state::BatchDialogState;
 
 pub fn show_batch_actions(app: &mut KrateApp, ctx: &egui::Context) {
     let s = app.strings();

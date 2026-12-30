@@ -7,7 +7,7 @@ use crate::ui::dialogs::{dialog_footer, dialog_scroll_box, dialog_shell};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
-use super::action_editor::{PatternFieldCtx, render_batch_action_editor};
+use super::action_editor::{ActionEditorEvent, PatternFieldCtx, render_batch_action_editor};
 use super::registry::{QuickActionChoice, default_action_for_choice};
 
 pub(super) fn show_group_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui::Context) {
@@ -262,7 +262,7 @@ pub(super) fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui
         },
         |app, ui| {
             if let Some(step_draft) = app.dialogs.batch.draft.editing_step_draft.as_mut() {
-                render_batch_action_editor(
+                let editor_event = render_batch_action_editor(
                     ui,
                     s,
                     "modal_step",
@@ -274,6 +274,13 @@ pub(super) fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui
                         favorites: &mut app.settings.presets.favorite_patterns,
                     }),
                 );
+                if let Some(ActionEditorEvent::BrowseImportTextFile) = editor_event
+                    && let crate::core::actions::BatchAction::ImportTextFile { file_pattern, .. } =
+                        step_draft
+                    && let Some(path) = crate::ui::commands::pick_text_or_lyrics_file_dialog()
+                {
+                    *file_pattern = path.display().to_string();
+                }
             }
         },
     );

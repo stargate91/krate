@@ -9,7 +9,6 @@ use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer};
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
-use super::results_step::dispatch_fetch_release;
 use super::state::{OnlineSearchDialogState, OnlineSearchStep};
 use super::track_matcher::render_track_matcher_panes;
 use super::left_cell_label;
@@ -147,7 +146,7 @@ pub(super) fn render_step_adjust_tags(
         app.dialogs.online.error = None;
         app.dialogs.online.step = OnlineSearchStep::ResultsList;
     } else if fetch_all_covers_now {
-        dispatch_fetch_release(app, detail.id, true);
+        app.fetch_online_release(detail.id, true);
     }
 }
 

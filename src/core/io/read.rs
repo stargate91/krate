@@ -21,7 +21,9 @@ use lofty::wavpack::WavPackFile;
 use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags_scan};
 use super::asf::read_asf_tags_scan;
 use super::audio_props::detect_vbr_and_channel_mode;
-use super::containers::{TagReadAccum, read_ape_id3v1_container, read_vorbis_container};
+use super::containers::{
+    TagReadAccum, read_ape_id3v1_container, read_id3v2_fallback_container, read_vorbis_container,
+};
 use super::covers::pictures_to_cover_arts;
 use super::formats::{format_label, is_asf_path, is_matroska_path, tag_type_label};
 use super::generic::read_generic_tag_into;
@@ -117,6 +119,19 @@ pub fn read_track_with_options(
     Ok(tr)
 }
 
+fn finalize_extracted_covers(
+    extract_covers: bool,
+    cover_count: usize,
+    mut covers: Vec<CoverArt>,
+) -> Option<Vec<CoverArt>> {
+    if extract_covers && cover_count > 0 {
+        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
+        Some(covers)
+    } else {
+        None
+    }
+}
+
 pub fn read_track_and_covers_with_options(
     path: &Path,
     id: u64,
@@ -126,14 +141,8 @@ pub fn read_track_and_covers_with_options(
     let fmeta = FileMeta::from_path(path);
 
     if is_asf_path(path) {
-        let (tags, cover_count, mut covers, properties) =
+        let (tags, cover_count, covers, properties) =
             read_asf_tags_scan(path, &opts.field_mappings, extract_covers)?;
-        let out_covs = if extract_covers && cover_count > 0 {
-            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-            Some(covers)
-        } else {
-            None
-        };
         return Ok((
             fmeta.into_track(
                 id,
@@ -143,19 +152,13 @@ pub fn read_track_and_covers_with_options(
                 properties,
                 ("WMA".to_string(), "ASF".to_string()),
             ),
-            out_covs,
+            finalize_extracted_covers(extract_covers, cover_count, covers),
         ));
     }
 
     if is_matroska_path(path) {
-        let (tags, cover_count, mut covers, properties, _chapters) =
+        let (tags, cover_count, covers, properties, _chapters) =
             read_matroska_tags_scan(path, &opts.field_mappings, extract_covers, false)?;
-        let out_covs = if extract_covers && cover_count > 0 {
-            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-            Some(covers)
-        } else {
-            None
-        };
         return Ok((
             fmeta.into_track(
                 id,
@@ -165,19 +168,13 @@ pub fn read_track_and_covers_with_options(
                 properties,
                 ("Matroska".to_string(), "Matroska".to_string()),
             ),
-            out_covs,
+            finalize_extracted_covers(extract_covers, cover_count, covers),
         ));
     }
 
     if is_ape_ext_path(path) {
-        let (tags, cover_count, mut covers, properties, tag_summary, tag_read) =
+        let (tags, cover_count, covers, properties, tag_summary, tag_read) =
             read_ape_ext_tags_scan(path, &opts.tag_config, &opts.field_mappings, extract_covers)?;
-        let out_covs = if extract_covers && cover_count > 0 {
-            covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-            Some(covers)
-        } else {
-            None
-        };
         return Ok((
             fmeta.into_track(
                 id,
@@ -187,7 +184,7 @@ pub fn read_track_and_covers_with_options(
                 properties,
                 (tag_summary, tag_read),
             ),
-            out_covs,
+            finalize_extracted_covers(extract_covers, cover_count, covers),
         ));
     }
 
@@ -291,46 +288,19 @@ pub fn read_track_and_covers_with_options(
             tagged_file_opt = Some(mpc.into());
         }
         Some(FileType::Wav) => {
-            let mut r = probe.into_inner();
-            let wav = WavFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read WAV ({}): {e}", path.display()))?;
-            if wav.id3v2().is_some() {
-                acc.record_present("ID3v2");
-            }
-            if wav.riff_info().is_some() {
-                acc.record_present("RIFF");
-            }
-            if opts.tag_config.read.id3v2
-                && let Some(id3v2) = wav.id3v2()
-            {
-                acc.read_id3v2(id3v2, opts);
-            } else if let Some(riff) = wav.riff_info() {
-                acc.read_generic_fallback(
-                    "RIFF",
-                    Tag::from(riff.clone()),
-                    Some(crate::core::settings::TagFamily::Riff),
-                    opts,
-                );
-            }
+            let wav =
+                read_id3v2_fallback_container::<WavFile>(probe, parse_opts, "WAV", path, opts, &mut acc)?;
             tagged_file_opt = Some(wav.into());
         }
         Some(FileType::Aiff) => {
-            let mut r = probe.into_inner();
-            let aiff = AiffFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read AIFF ({}): {e}", path.display()))?;
-            if aiff.id3v2().is_some() {
-                acc.record_present("ID3v2");
-            }
-            if aiff.text_chunks().is_some() {
-                acc.record_present("AIFF");
-            }
-            if opts.tag_config.read.id3v2
-                && let Some(id3v2) = aiff.id3v2()
-            {
-                acc.read_id3v2(id3v2, opts);
-            } else if let Some(chunks) = aiff.text_chunks() {
-                acc.read_generic_fallback("AIFF", Tag::from(chunks.clone()), None, opts);
-            }
+            let aiff = read_id3v2_fallback_container::<AiffFile>(
+                probe,
+                parse_opts,
+                "AIFF",
+                path,
+                opts,
+                &mut acc,
+            )?;
             tagged_file_opt = Some(aiff.into());
         }
         Some(FileType::Dsf) => {

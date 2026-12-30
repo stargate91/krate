@@ -3,6 +3,7 @@ use crate::core::online_match::apply_online_release_to_tracks;
 use crate::core::online_types::OnlineProvider;
 use crate::ui::dialogs::OnlineSearchStep;
 use crate::ui::{ActiveDialog, KrateApp};
+use crate::worker::WorkerCommand;
 
 impl KrateApp {
     pub(in crate::ui) fn apply_selected_online_release(&mut self) {
@@ -140,6 +141,26 @@ impl KrateApp {
             tracing::warn!(url = %url, error = %e, "Failed opening preview URL");
             self.dialogs.online.error = Some(format!("Failed opening preview URL: {e}"));
         }
+    }
+
+    pub(in crate::ui) fn fetch_online_release(&mut self, rel_id: String, force_all_covers: bool) {
+        self.dialogs.online.reset_for_release_fetch();
+        self.worker.send(WorkerCommand::FetchOnlineRelease {
+            provider: self.dialogs.online.provider.clone(),
+            id: rel_id,
+            fetch_cover: true,
+            mb_cover_resolution: self.dialogs.online.cover_resolution,
+            mb_fetch_all_covers: force_all_covers || self.dialogs.online.fetch_all_covers,
+            discogs_multi_cover: force_all_covers,
+            itunes_opts: self.dialogs.online.itunes_opts.clone(),
+            bandcamp_opts: self.dialogs.online.bandcamp_opts.clone(),
+            web_sources: self.definitions.web_sources.clone(),
+            cache_db_path: self
+                .settings
+                .io
+                .library_enabled
+                .then(crate::core::platform::default_library_db_path),
+        });
     }
 }
 

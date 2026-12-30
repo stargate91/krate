@@ -2,7 +2,6 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::CoverKind;
-use crate::ui::dialogs::BatchTab;
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub(super) enum CoverCtxAction {
@@ -163,7 +162,7 @@ pub(super) fn dispatch_cover_ctx_action(
         }
         CoverCtxAction::Extract => app.export_selected_cover(),
         CoverCtxAction::Adjust => {
-            app.dialogs.batch.tab = BatchTab::CoverActions;
+            app.dialogs.batch.select_cover_adjust();
             app.dialogs.active = ActiveDialog::QuickAction;
         }
         CoverCtxAction::Cut => app.cut_selected_cover(),

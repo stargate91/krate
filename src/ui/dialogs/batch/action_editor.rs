@@ -8,6 +8,10 @@ use crate::ui::dialogs::format_string_field;
 
 use super::cover_editor::render_cover_action_editor;
 
+pub(super) enum ActionEditorEvent {
+    BrowseImportTextFile,
+}
+
 pub(super) struct PatternFieldCtx<'a> {
     pub history: &'a [String],
     pub favorites: &'a mut Vec<String>,
@@ -86,7 +90,8 @@ pub(super) fn render_batch_action_editor(
     custom_buf: &mut String,
     export_templates: &[(String, String)],
     mut pat_ctx: Option<PatternFieldCtx<'_>>,
-) {
+) -> Option<ActionEditorEvent> {
+    let mut event = None;
     match act {
         BatchAction::ChangeCaseCustom {
             target,
@@ -329,10 +334,8 @@ pub(super) fn render_batch_action_editor(
                             240.0,
                             &mut pat_ctx,
                         );
-                        if ui.small_button("Browse...").clicked()
-                            && let Some(path) = crate::ui::commands::pick_text_or_lyrics_file_dialog()
-                        {
-                            *file_pattern = path.display().to_string();
+                        if ui.small_button("Browse...").clicked() {
+                            event = Some(ActionEditorEvent::BrowseImportTextFile);
                         }
                     });
                     ui.end_row();
@@ -490,6 +493,7 @@ pub(super) fn render_batch_action_editor(
             render_cover_action_editor(ui, s, id_prefix, cov, pat_ctx);
         }
     }
+    event
 }
 
 fn render_cleanup_field_and_sep(

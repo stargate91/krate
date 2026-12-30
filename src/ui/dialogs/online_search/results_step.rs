@@ -4,33 +4,8 @@ use egui_extras::{Column, TableBuilder};
 use crate::core::i18n::Strings;
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer};
 use crate::ui::{ActiveDialog, KrateApp};
-use crate::worker::WorkerCommand;
 
 use super::state::OnlineSearchStep;
-
-pub(super) fn dispatch_fetch_release(
-    app: &mut KrateApp,
-    rel_id: String,
-    force_all_covers: bool,
-) {
-    app.dialogs.online.reset_for_release_fetch();
-    app.worker.send(WorkerCommand::FetchOnlineRelease {
-        provider: app.dialogs.online.provider.clone(),
-        id: rel_id,
-        fetch_cover: true,
-        mb_cover_resolution: app.dialogs.online.cover_resolution,
-        mb_fetch_all_covers: force_all_covers || app.dialogs.online.fetch_all_covers,
-        discogs_multi_cover: force_all_covers,
-        itunes_opts: app.dialogs.online.itunes_opts.clone(),
-        bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
-        web_sources: app.definitions.web_sources.clone(),
-        cache_db_path: app
-            .settings
-            .io
-            .library_enabled
-            .then(crate::core::platform::default_library_db_path),
-    });
-}
 
 pub(super) fn render_step_results_list(
     app: &mut KrateApp,
@@ -215,7 +190,7 @@ pub(super) fn render_step_results_list(
         && let Some(rel) = app.dialogs.online.results.get(idx)
     {
         let rel_id = rel.id.clone();
-        dispatch_fetch_release(app, rel_id, false);
+        app.fetch_online_release(rel_id, false);
     }
 }
 

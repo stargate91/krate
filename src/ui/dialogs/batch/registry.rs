@@ -5,11 +5,10 @@ use crate::core::cover_ops::CoverTargetFormat;
 use crate::core::export::PlaylistFormat;
 use crate::core::model::CoverKind;
 
-use super::{BatchTab, CleanupOp, CoverBatchOp};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum QuickActionChoice {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::ui) enum QuickActionChoice {
     AdjustCover,
+    #[default]
     CaseConversion,
     ConvertCodepage,
     Export,
@@ -53,6 +52,10 @@ impl QuickActionChoice {
         Self::TrimWhitespace,
     ];
 
+    pub(super) const fn index(self) -> usize {
+        self as usize
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::AdjustCover => "Adjust cover",
@@ -77,93 +80,47 @@ impl QuickActionChoice {
         }
     }
 
-    pub(super) fn from_state(b: &super::BatchDialogState) -> Self {
-        match b.tab {
-            BatchTab::Case | BatchTab::Groups => Self::CaseConversion,
-            BatchTab::Trim => Self::TrimWhitespace,
-            BatchTab::SimpleReplace => Self::Replace,
-            BatchTab::Regex => Self::ReplaceWithRegex,
-            BatchTab::Format => Self::FormatValue,
-            BatchTab::Guess => Self::GuessValues,
-            BatchTab::Codepage => Self::ConvertCodepage,
-            BatchTab::ImportText => Self::ImportTextFile,
-            BatchTab::Cleanup => match b.cleanup_op() {
-                CleanupOp::SplitField => Self::SplitFieldBySeparator,
-                CleanupOp::MergeDuplicate => Self::MergeDuplicateFields,
-                CleanupOp::RemoveDuplicate => Self::RemoveDuplicateFields,
-                CleanupOp::RemoveFields => Self::RemoveFields,
-                CleanupOp::RemoveFieldsExcept => Self::RemoveFieldsExcept,
-            },
-            BatchTab::CoverActions => match b.cover_op() {
-                CoverBatchOp::ImportFromFile => Self::ImportCoverFromFile,
-                CoverBatchOp::ExportToFile => Self::ExportCoverToFile,
-                CoverBatchOp::AdjustCover => Self::AdjustCover,
-                CoverBatchOp::SetProperties => Self::SetCoverProperties,
-            },
-            BatchTab::ExportPlaylist => {
-                if b.export_is_playlist {
-                    Self::GeneratePlaylists
-                } else {
-                    Self::Export
-                }
+    pub(super) fn is_cleanup(self) -> bool {
+        matches!(
+            self,
+            Self::SplitFieldBySeparator
+                | Self::MergeDuplicateFields
+                | Self::RemoveDuplicateFields
+                | Self::RemoveFields
+                | Self::RemoveFieldsExcept
+        )
+    }
+
+    pub(super) fn is_cover(self) -> bool {
+        matches!(
+            self,
+            Self::AdjustCover
+                | Self::ExportCoverToFile
+                | Self::ImportCoverFromFile
+                | Self::SetCoverProperties
+        )
+    }
+
+    pub(super) fn from_cleanup_action(act: &BatchAction) -> Self {
+        match act {
+            BatchAction::SplitFieldBySeparator { .. } => Self::SplitFieldBySeparator,
+            BatchAction::MergeDuplicateFields { .. } => Self::MergeDuplicateFields,
+            BatchAction::RemoveDuplicateFields { .. } => Self::RemoveDuplicateFields,
+            BatchAction::RemoveFields { .. } => Self::RemoveFields,
+            BatchAction::RemoveFieldsExcept { .. } => Self::RemoveFieldsExcept,
+            other => {
+                tracing::error!(action = ?other, "Unexpected BatchAction stored in BatchDialogPrefs::cleanup");
+                Self::SplitFieldBySeparator
             }
         }
     }
 
-    pub(super) fn apply_to_state(self, b: &mut super::BatchDialogState) {
-        match self {
-            Self::AdjustCover => {
-                b.tab = BatchTab::CoverActions;
-                b.set_cover_op(CoverBatchOp::AdjustCover);
-            }
-            Self::CaseConversion => b.tab = BatchTab::Case,
-            Self::ConvertCodepage => b.tab = BatchTab::Codepage,
-            Self::Export => {
-                b.tab = BatchTab::ExportPlaylist;
-                b.export_is_playlist = false;
-            }
-            Self::ExportCoverToFile => {
-                b.tab = BatchTab::CoverActions;
-                b.set_cover_op(CoverBatchOp::ExportToFile);
-            }
-            Self::FormatValue => b.tab = BatchTab::Format,
-            Self::GeneratePlaylists => {
-                b.tab = BatchTab::ExportPlaylist;
-                b.export_is_playlist = true;
-            }
-            Self::GuessValues => b.tab = BatchTab::Guess,
-            Self::ImportCoverFromFile => {
-                b.tab = BatchTab::CoverActions;
-                b.set_cover_op(CoverBatchOp::ImportFromFile);
-            }
-            Self::ImportTextFile => b.tab = BatchTab::ImportText,
-            Self::MergeDuplicateFields => {
-                b.tab = BatchTab::Cleanup;
-                b.set_cleanup_op(CleanupOp::MergeDuplicate);
-            }
-            Self::RemoveDuplicateFields => {
-                b.tab = BatchTab::Cleanup;
-                b.set_cleanup_op(CleanupOp::RemoveDuplicate);
-            }
-            Self::RemoveFields => {
-                b.tab = BatchTab::Cleanup;
-                b.set_cleanup_op(CleanupOp::RemoveFields);
-            }
-            Self::RemoveFieldsExcept => {
-                b.tab = BatchTab::Cleanup;
-                b.set_cleanup_op(CleanupOp::RemoveFieldsExcept);
-            }
-            Self::Replace => b.tab = BatchTab::SimpleReplace,
-            Self::ReplaceWithRegex => b.tab = BatchTab::Regex,
-            Self::SetCoverProperties => {
-                b.tab = BatchTab::CoverActions;
-                b.set_cover_op(CoverBatchOp::SetProperties);
-            }
-            Self::SplitFieldBySeparator => {
-                b.tab = BatchTab::Cleanup;
-                b.set_cleanup_op(CleanupOp::SplitField);
-            }
-            Self::TrimWhitespace => b.tab = BatchTab::Trim,
+    pub(super) fn from_cover_action(act: &CoverBatchAction) -> Self {
+        match act {
+            CoverBatchAction::ImportFromFile { .. } => Self::ImportCoverFromFile,
+            CoverBatchAction::ExportToFile { .. } => Self::ExportCoverToFile,
+            CoverBatchAction::AdjustCover { .. } => Self::AdjustCover,
+            CoverBatchAction::SetCoverProperties { .. } => Self::SetCoverProperties,
         }
     }
 }

@@ -8,22 +8,17 @@ use crate::core::actions::{
 use crate::core::cue::{apply_cue_sheet_to_tracks, parse_cue_sheet};
 use crate::core::export::generate_playlists_per_folder;
 use crate::core::model::Track;
-use crate::ui::dialogs::BatchTab;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
 impl KrateApp {
     pub fn open_action_groups_dialog(&mut self) {
         self.dialogs.batch.error = None;
-        self.dialogs.batch.tab = BatchTab::Groups;
         self.dialogs.active = ActiveDialog::BatchActions;
     }
 
     pub fn open_quick_action_dialog(&mut self) {
         self.dialogs.batch.error = None;
-        if self.dialogs.batch.tab == BatchTab::Groups {
-            self.dialogs.batch.tab = BatchTab::Case;
-        }
         self.dialogs.active = ActiveDialog::QuickAction;
     }
 

@@ -8,9 +8,9 @@ use lofty::config::{ParseOptions, WriteOptions};
 use lofty::dsf::DsfFile;
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;
-use lofty::iff::aiff::{AiffFile, AiffTextChunks};
+use lofty::iff::aiff::AiffFile;
 use lofty::iff::dff::DffFile;
-use lofty::iff::wav::{RiffInfoList, WavFile};
+use lofty::iff::wav::WavFile;
 use lofty::mp4::Mp4File;
 use lofty::mpeg::MpegFile;
 use lofty::musepack::MpcFile;
@@ -24,7 +24,8 @@ use super::ape::build_updated_ape;
 use super::ape_ext::{is_ape_ext_path, save_ape_ext_tags, strip_ape_ext_tags};
 use super::asf::{save_asf_tags, save_asf_tags_with_mappings};
 use super::containers::{
-    apply_id3v1_slot, apply_id3v2_slot, write_ape_id3v1_container, write_vorbis_container,
+    apply_id3v1_slot, apply_id3v2_slot, write_ape_id3v1_container,
+    write_id3v2_fallback_container, write_vorbis_container,
 };
 use super::covers::cover_kind_to_lofty;
 use super::formats::{is_asf_path, is_matroska_path};
@@ -33,7 +34,7 @@ use super::matroska::{save_matroska_tags, save_matroska_tags_with_mappings};
 use super::mp4::build_updated_ilst;
 use super::vorbis::build_updated_vorbis;
 use crate::core::model::{CoverEdit, TagData, Track};
-use crate::core::settings::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily};
+use crate::core::settings::{FieldMappingRule, Id3v2Encoding, TagConfig};
 
 fn with_preserved_mtime(
     path: &Path,
@@ -235,68 +236,24 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
             write_ape_id3v1_container::<MpcFile>(probe, parse_opts, "MPC", track, opts, write_opts)?;
         }
         Some(FileType::Wav) => {
-            let mut r = probe.into_inner();
-            let mut wav = WavFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read WAV before save: {e}"))?;
-            drop(r);
-
-            apply_id3v2_slot(&mut wav, track, opts)?;
-            if opts.remove_others && opts.tag_config.write.id3v2 {
-                wav.remove_riff_info();
-            } else {
-                let mut riff_tag = wav
-                    .riff_info()
-                    .cloned()
-                    .map(Tag::from)
-                    .unwrap_or_else(|| Tag::new(TagType::RiffInfo));
-                let unmapped = populate_generic_tag(
-                    &mut riff_tag,
-                    track,
-                    Some(TagFamily::Riff),
-                    &opts.field_mappings,
-                    false,
-                )?;
-                for (k, vals) in unmapped {
-                    if vals.iter().any(|v| !v.trim().is_empty()) {
-                        tracing::warn!(path = %track.path.display(), field = %k, "Skipping unsupported custom field in WAV RIFF INFO");
-                    }
-                }
-                wav.set_riff_info(RiffInfoList::from(riff_tag));
-            }
-            wav.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save WAV ({}): {e}", track.path.display()))?;
+            write_id3v2_fallback_container::<WavFile>(
+                probe,
+                parse_opts,
+                "WAV",
+                track,
+                opts,
+                write_opts,
+            )?;
         }
         Some(FileType::Aiff) => {
-            let mut r = probe.into_inner();
-            let mut aiff = AiffFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read AIFF before save: {e}"))?;
-            drop(r);
-
-            apply_id3v2_slot(&mut aiff, track, opts)?;
-            if opts.remove_others && opts.tag_config.write.id3v2 {
-                aiff.remove_text_chunks();
-            } else {
-                let mut text_tag = aiff
-                    .text_chunks()
-                    .cloned()
-                    .map(Tag::from)
-                    .unwrap_or_else(|| Tag::new(TagType::AiffText));
-                let unmapped = populate_generic_tag(
-                    &mut text_tag,
-                    track,
-                    None,
-                    &opts.field_mappings,
-                    false,
-                )?;
-                for (k, vals) in unmapped {
-                    if vals.iter().any(|v| !v.trim().is_empty()) {
-                        tracing::warn!(path = %track.path.display(), field = %k, "Skipping unsupported custom field in AIFF text chunks");
-                    }
-                }
-                aiff.set_text_chunks(AiffTextChunks::from(text_tag));
-            }
-            aiff.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save AIFF ({}): {e}", track.path.display()))?;
+            write_id3v2_fallback_container::<AiffFile>(
+                probe,
+                parse_opts,
+                "AIFF",
+                track,
+                opts,
+                write_opts,
+            )?;
         }
         Some(FileType::Dsf) => {
             let mut r = probe.into_inner();
