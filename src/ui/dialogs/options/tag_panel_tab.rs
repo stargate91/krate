@@ -101,11 +101,11 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.dialogs.options.tp_new_label.clear();
                 app.dialogs.options.tp_new_field.clear();
                 app.dialogs.options.tp_new_default.clear();
-                app.editor_sync_needed = true;
+                app.editor.sync_needed = true;
             }
             if ui.button("Reset Defaults").clicked() {
                 app.settings.tag_panel_fields = default_tag_panel_fields();
-                app.editor_sync_needed = true;
+                app.editor.sync_needed = true;
             }
         });
     });
@@ -145,11 +145,11 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     if let Some((a, b)) = swap_action {
         app.settings.tag_panel_fields.swap(a, b);
-        app.editor_sync_needed = true;
+        app.editor.sync_needed = true;
     }
     if let Some(idx) = remove_idx {
         app.settings.tag_panel_fields.remove(idx);
-        app.editor_sync_needed = true;
+        app.editor.sync_needed = true;
     }
 }
 

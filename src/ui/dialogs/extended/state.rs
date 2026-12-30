@@ -66,11 +66,10 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     }
 
     app.ws.push_tag_history(s.hist_extended_tags, before, None);
-    app.editor_sync_needed = true;
+    app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
-    app.cover_zoom_texture = None;
-    app.cached_cover_summary = None;
+    app.covers.invalidate_selection();
     app.status_message = format!("Updated extended tags on {} track(s).", ids.len());
     app.maybe_auto_save();
 }
@@ -203,7 +202,7 @@ impl KrateApp {
         self.ws.selected_ids.insert(next_id);
         self.ws.selection_anchor_vis_idx = Some(next_vis);
         self.ws.scroll_to_vis_idx = Some(next_vis);
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.load_extended_tags_for_ids(vec![next_id]);
     }
 }

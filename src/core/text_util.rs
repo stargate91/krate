@@ -224,3 +224,50 @@ pub fn decode_text_bytes_lossy(bytes: &[u8]) -> String {
     encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()
 }
 
+/// Zero-allocation case-insensitive substring check.
+/// Expects `needle_lower` to already be lowercased.
+pub fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        return h
+            .windows(n.len())
+            .any(|win| win.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b));
+    }
+
+    for (start_idx, _) in haystack.char_indices() {
+        let mut h_lower = haystack[start_idx..].chars().flat_map(|c| c.to_lowercase());
+        let mut n_chars = needle_lower.chars();
+        let matched = loop {
+            match n_chars.next() {
+                None => break true,
+                Some(nc) => match h_lower.next() {
+                    Some(hc) if hc == nc => continue,
+                    _ => break false,
+                },
+            }
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
+}
+
+/// Zero-allocation case-insensitive equality check.
+/// Expects `b_lower` to already be lowercased.
+pub fn eq_ignore_case(a: &str, b_lower: &str) -> bool {
+    if a.is_ascii() && b_lower.is_ascii() {
+        return a.len() == b_lower.len() && a.eq_ignore_ascii_case(b_lower);
+    }
+    a.chars()
+        .flat_map(|c| c.to_lowercase())
+        .eq(b_lower.chars())
+}
+

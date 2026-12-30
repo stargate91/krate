@@ -1,6 +1,30 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::core::library_db::LibraryDb;
 use crate::core::model::{FieldKey, Track};
-use crate::core::settings::{TagInputKind, TagPanelFieldDef};
+use crate::core::settings::{AppSettings, TagInputKind, TagPanelFieldDef};
+use crate::core::workspace::WorkspaceState;
 use crate::ui::KrateApp;
+
+pub struct EditorPanelState {
+    pub buffers: HashMap<String, String>,
+    pub keep: HashMap<String, bool>,
+    pub dirty_fields: HashSet<String>,
+    pub extra_dirty: bool,
+    pub sync_needed: bool,
+}
+
+impl Default for EditorPanelState {
+    fn default() -> Self {
+        Self {
+            buffers: HashMap::new(),
+            keep: HashMap::new(),
+            dirty_fields: HashSet::new(),
+            extra_dirty: false,
+            sync_needed: true,
+        }
+    }
+}
 
 const GENRE_PRESETS: &[&str] = &[
     "Alternative",
@@ -41,26 +65,29 @@ fn aggregate_field_dyn(tracks: &[&Track], field_name: &str) -> (String, bool) {
     (val, false)
 }
 
-pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
-    app.editor_buffers.clear();
-    app.editor_keep.clear();
-    app.editor_dirty_fields.clear();
-    app.editor_extra_dirty = false;
-    if app.ws.selected_ids.is_empty() {
-        app.editor_sync_needed = false;
+pub(super) fn sync_editor_buffers(
+    editor: &mut EditorPanelState,
+    ws: &WorkspaceState,
+    settings: &AppSettings,
+) {
+    editor.buffers.clear();
+    editor.keep.clear();
+    editor.dirty_fields.clear();
+    editor.extra_dirty = false;
+    if ws.selected_ids.is_empty() {
+        editor.sync_needed = false;
         return;
     }
 
-    let selected: Vec<&Track> = app
-        .ws
+    let selected: Vec<&Track> = ws
         .selected_ids
         .iter()
-        .filter_map(|id| app.ws.track_by_id(*id))
+        .filter_map(|id| ws.track_by_id(*id))
         .collect();
 
-    app.editor_extra_dirty = selected.iter().any(|t| !t.extra_diffs().is_empty());
+    editor.extra_dirty = selected.iter().any(|t| !t.extra_diffs().is_empty());
 
-    for def in &app.settings.tag_panel_fields {
+    for def in &settings.tag_panel_fields {
         let key = def.field_name.trim().to_ascii_uppercase();
         if key.is_empty() {
             continue;
@@ -82,12 +109,12 @@ pub(super) fn sync_editor_buffers(app: &mut KrateApp) {
             }
         }
         if is_field_dirty_in_tracks(&selected, &key) {
-            app.editor_dirty_fields.insert(key.clone());
+            editor.dirty_fields.insert(key.clone());
         }
-        app.editor_buffers.insert(key.clone(), val);
-        app.editor_keep.insert(key, keep);
+        editor.buffers.insert(key.clone(), val);
+        editor.keep.insert(key, keep);
     }
-    app.editor_sync_needed = false;
+    editor.sync_needed = false;
 }
 
 fn is_field_dirty_in_tracks(tracks: &[&Track], field_name: &str) -> bool {
@@ -100,33 +127,35 @@ fn is_field_dirty_in_tracks(tracks: &[&Track], field_name: &str) -> bool {
     }
 }
 
-pub(super) fn is_field_dirty_in_selection(app: &KrateApp, field_name: &str) -> bool {
-    app.editor_dirty_fields.contains(field_name)
+pub(super) fn is_field_dirty_in_selection(editor: &EditorPanelState, field_name: &str) -> bool {
+    editor.dirty_fields.contains(field_name)
 }
 
-pub(super) fn refresh_field_dirty_flag(app: &mut KrateApp, field_name: &str) {
+pub(super) fn refresh_field_dirty_flag(
+    editor: &mut EditorPanelState,
+    ws: &WorkspaceState,
+    field_name: &str,
+) {
     let dirty = if let Some(fk) = FieldKey::from_name(field_name) {
-        app.ws
-            .selected_ids
+        ws.selected_ids
             .iter()
-            .any(|id| app.ws.track_by_id(*id).is_some_and(|t| t.is_field_dirty(fk)))
+            .any(|id| ws.track_by_id(*id).is_some_and(|t| t.is_field_dirty(fk)))
     } else {
-        app.ws.selected_ids.iter().any(|id| {
-            app.ws.track_by_id(*id).is_some_and(|t| {
+        ws.selected_ids.iter().any(|id| {
+            ws.track_by_id(*id).is_some_and(|t| {
                 t.current_tags.get_extra_joined(field_name)
                     != t.original_tags.get_extra_joined(field_name)
             })
         })
     };
     if dirty {
-        app.editor_dirty_fields.insert(field_name.to_string());
+        editor.dirty_fields.insert(field_name.to_string());
     } else {
-        app.editor_dirty_fields.remove(field_name);
+        editor.dirty_fields.remove(field_name);
     }
     if FieldKey::from_name(field_name).is_none() {
-        app.editor_extra_dirty = app.ws.selected_ids.iter().any(|id| {
-            app.ws
-                .track_by_id(*id)
+        editor.extra_dirty = ws.selected_ids.iter().any(|id| {
+            ws.track_by_id(*id)
                 .is_some_and(|t| !t.extra_diffs().is_empty())
         });
     }
@@ -187,7 +216,7 @@ pub(super) fn apply_field_to_selection(
             coalesce_tag,
         );
     }
-    refresh_field_dirty_flag(app, field_name);
+    refresh_field_dirty_flag(&mut app.editor, &app.ws, field_name);
     app.ui_rev = app.ui_rev.wrapping_add(1);
 }
 
@@ -203,7 +232,7 @@ pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, la
     }
     app.ws
         .push_tag_history(format!("{label} {}", s.hist_revert_suffix), before, None);
-    app.editor_sync_needed = true;
+    app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
     app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -221,9 +250,13 @@ pub(super) fn collect_genre_options(app: &KrateApp) -> Vec<String> {
     out
 }
 
-pub(super) fn collect_field_history_values(app: &KrateApp, field_name: &str) -> Vec<String> {
+pub(super) fn collect_field_history_values(
+    ws: &WorkspaceState,
+    db: Option<&LibraryDb>,
+    field_name: &str,
+) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
-    for tr in app.ws.tracks.iter().take(5000) {
+    for tr in ws.tracks.iter().take(5000) {
         let v = tr.current_tags.get_any(field_name);
         let trimmed = v.trim();
         if !trimmed.is_empty() {
@@ -234,7 +267,7 @@ pub(super) fn collect_field_history_values(app: &KrateApp, field_name: &str) -> 
         }
     }
     if seen.len() < 80
-        && let Some(ref db) = app.state_db
+        && let Some(db) = db
         && let Ok(db_vals) = db.query_tag_vocab(field_name, "", 80 - seen.len())
     {
         for v in db_vals {

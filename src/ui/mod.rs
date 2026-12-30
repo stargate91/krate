@@ -14,18 +14,15 @@ pub mod table;
 pub mod toolbar;
 pub mod view_state;
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
 
 use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange};
-use crate::core::cover_cache::CoverCache;
 use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat};
 use crate::core::i18n::Strings;
-use crate::core::library_db::{LibraryDb, TagDraftRecord};
-use crate::core::model::{CoverArt, MultiCoverSummary, TagData, TrackSnapshot};
+use crate::core::model::{CoverArt, TagData};
 use crate::core::numbering::{NumberingOptions, NumberingPreviewRow};
 use crate::core::pattern::{
     ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
@@ -34,8 +31,12 @@ use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
 use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
+use cover_preview::CoverUiState;
 use definitions::ExternalDefinitions;
 use dialogs::PreviewCache;
+use editor::EditorPanelState;
+use persistence::AppPersistenceState;
+use table::{InlineCellEdit, TableInteractionState};
 
 pub use crate::core::platform::split_command_args;
 
@@ -70,12 +71,16 @@ pub enum ActiveDialog {
     HelpShortcuts,
 }
 
-#[derive(Debug, Clone)]
-pub struct InlineCellEdit {
-    pub track_id: u64,
-    pub field_name: String,
-    pub buffer: String,
-    pub just_started: bool,
+#[derive(Debug, Default)]
+pub struct WorkerStatus {
+    pub scanning: bool,
+    pub scan_done: usize,
+    pub scan_total: usize,
+    pub scan_errors: usize,
+    pub saving: bool,
+    pub save_done: usize,
+    pub save_total: usize,
+    pub renaming: bool,
 }
 
 type CharReplaceRules = Vec<(String, String)>;
@@ -119,49 +124,21 @@ pub struct DialogState {
     pub batch_group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
 }
 
-#[derive(Debug, Default)]
-pub struct WorkerStatus {
-    pub scanning: bool,
-    pub scan_done: usize,
-    pub scan_total: usize,
-    pub scan_errors: usize,
-    pub saving: bool,
-    pub save_done: usize,
-    pub save_total: usize,
-    pub renaming: bool,
-}
-
 pub struct KrateApp {
     pub settings: AppSettings,
     pub ws: WorkspaceState,
-    pub last_clicked_edit_field: String,
+    pub table: TableInteractionState,
+    pub editor: EditorPanelState,
+    pub covers: CoverUiState,
+    pub persistence: AppPersistenceState,
 
     pub filter_focus_requested: bool,
     pub filter_dirty_for_history: bool,
-    pub inline_edit: Option<InlineCellEdit>,
     pub tag_clipboard: Vec<(TagData, Option<Vec<CoverArt>>)>,
 
-    pub editor_buffers: HashMap<String, String>,
-    pub editor_keep: HashMap<String, bool>,
-    pub editor_dirty_fields: HashSet<String>,
-    pub editor_extra_dirty: bool,
-    pub editor_sync_needed: bool,
-
-    pub cover_cache: CoverCache,
-    pub cached_cover_summary: Option<MultiCoverSummary>,
-    pub pending_cover_history: Option<(String, Vec<TrackSnapshot>)>,
-    pub cover_thumb_cache: cover_preview::CoverThumbCache,
-    pub cover_zoom_texture: Option<(u64, usize, egui::TextureHandle)>,
     pub app_logo_texture: Option<egui::TextureHandle>,
-    pub selected_cover_idx: usize,
-    pub cover_drop_rect: Option<egui::Rect>,
-
     pub frame_dirty_count: usize,
     pub cached_dirty_count: (u64, usize),
-    pub row_pressed_on_down: bool,
-    pub last_clicked_cell: Option<(u64, usize)>,
-    pub armed_inline_edit_cell: Option<(u64, usize, String)>,
-    pub dragging_col_id: Option<String>,
     pub ui_rev: u64,
 
     pub last_scan_paths: Vec<PathBuf>,
@@ -181,137 +158,52 @@ pub struct KrateApp {
     pub dialogs: DialogState,
     pub definitions: ExternalDefinitions,
     pub ipc_rx: Option<std::sync::mpsc::Receiver<(Vec<PathBuf>, bool)>>,
-
-    pub state_db: Option<LibraryDb>,
-    pub active_drafts_cache: HashMap<String, TagDraftRecord>,
-    pub restored_drafts_count: usize,
-    pub pending_restore_selected_paths: Vec<PathBuf>,
-    pub discarded_drafts_on_close: bool,
-    pub last_persisted_rev: u64,
-    pub last_persist_at: std::time::Instant,
 }
 
 impl KrateApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut state_db = match LibraryDb::open(&crate::core::platform::default_library_db_path()) {
-            Ok(db) => Some(db),
-            Err(e) => {
-                tracing::warn!(error = %e, "Failed opening state SQLite DB; running without DB state persistence");
-                None
-            }
-        };
-
-        let mut settings_corrupt = false;
-        let mut settings = if let Some(ref db) = state_db {
-            match db.load_app_settings() {
-                Ok(Some(loaded)) => loaded,
-                Ok(None) => {
-                    // One-time import from legacy eframe RON storage if present.
-                    let imported = match cc.storage {
-                        Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
-                            match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
-                                Some(parsed) => parsed,
-                                None => {
-                                    tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
-                                    settings_corrupt = true;
-                                    AppSettings::default()
-                                }
-                            }
-                        }
-                        _ => AppSettings::default(),
-                    };
-                    imported
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed loading AppSettings from SQLite; falling back to defaults");
-                    AppSettings::default()
-                }
-            }
-        } else {
-            match cc.storage {
-                Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
-                    match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
-                        Some(parsed) => parsed,
-                        None => {
-                            tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
-                            settings_corrupt = true;
-                            AppSettings::default()
-                        }
-                    }
-                }
-                _ => AppSettings::default(),
-            }
-        };
-        settings.normalize();
-        if let Some(ref mut db) = state_db
-            && matches!(db.load_app_settings(), Ok(None))
-            && let Err(e) = db.save_app_settings(&settings)
-        {
-            tracing::warn!(error = %e, "Failed seeding initial AppSettings into SQLite");
-        }
+        let mut dialogs = DialogState::default();
+        let mut player = AudioPreviewPlayer::default();
+        let mut table = TableInteractionState::default();
+        let boot = persistence::bootstrap_app_state(
+            cc.storage,
+            &mut dialogs,
+            &mut player,
+            &mut table.last_clicked_edit_field,
+        );
 
         rack_ui::install_fonts(&cc.egui_ctx);
-        apply_theme(&cc.egui_ctx, settings.theme);
+        apply_theme(&cc.egui_ctx, boot.settings.theme);
 
         let ctx_clone = cc.egui_ctx.clone();
         let worker = WorkerHandle::spawn(Arc::new(move || {
             ctx_clone.request_repaint();
         }));
 
-        let initial_msg = if settings_corrupt {
+        let initial_msg = if boot.settings_corrupt {
             "Stored settings were incompatible/corrupt and reset to defaults (see logs)."
                 .to_string()
         } else {
-            settings.locale.strings().ready_hint.to_string()
+            boot.settings.locale.strings().ready_hint.to_string()
         };
-        let mut dialogs = DialogState {
-            numbering: settings.numbering_options.clone(),
-            ..Default::default()
-        };
-        let mut player = AudioPreviewPlayer::default();
-        let mut last_clicked_edit_field = "TITLE".to_string();
         let mut ws = WorkspaceState::default();
-        if let Some(ref db) = state_db {
-            persistence::apply_loaded_ui_prefs(
-                db,
-                &mut dialogs,
-                &mut player,
-                &mut last_clicked_edit_field,
-            );
-            if let Ok(Some(sess)) = db.load_workspace_session()
-                && !sess.sort_stack.is_empty()
-            {
-                ws.sort_stack = sess.sort_stack;
-            }
+        if let Some(sort_stack) = boot.initial_sort_stack {
+            ws.sort_stack = sort_stack;
         }
 
         Self {
-            settings,
+            settings: boot.settings,
             ws,
-            last_clicked_edit_field,
+            table,
+            editor: EditorPanelState::default(),
+            covers: CoverUiState::default(),
+            persistence: AppPersistenceState::new(boot.db),
             filter_focus_requested: false,
             filter_dirty_for_history: false,
-            inline_edit: None,
             tag_clipboard: Vec::new(),
-            editor_buffers: HashMap::new(),
-            editor_keep: HashMap::new(),
-            editor_dirty_fields: HashSet::new(),
-            editor_extra_dirty: false,
-            editor_sync_needed: true,
-            cover_cache: CoverCache::default(),
-            cached_cover_summary: None,
-            pending_cover_history: None,
-            cover_thumb_cache: cover_preview::CoverThumbCache::default(),
-            cover_zoom_texture: None,
             app_logo_texture: crate::ui::icons::load_app_logo_texture(&cc.egui_ctx),
-            selected_cover_idx: 0,
-            cover_drop_rect: None,
             frame_dirty_count: 0,
             cached_dirty_count: (0, 0),
-            row_pressed_on_down: false,
-            last_clicked_cell: None,
-            armed_inline_edit_cell: None,
-            dragging_col_id: None,
             ui_rev: 1,
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
@@ -327,13 +219,6 @@ impl KrateApp {
             dialogs,
             definitions: ExternalDefinitions::load_from_disk(),
             ipc_rx: None,
-            state_db,
-            active_drafts_cache: HashMap::new(),
-            restored_drafts_count: 0,
-            pending_restore_selected_paths: Vec::new(),
-            discarded_drafts_on_close: false,
-            last_persisted_rev: 1,
-            last_persist_at: std::time::Instant::now(),
         }
     }
 
@@ -342,9 +227,8 @@ impl KrateApp {
     }
 
     pub fn invalidate_selection_caches(&mut self) {
-        self.cover_zoom_texture = None;
-        self.cached_cover_summary = None;
-        self.editor_sync_needed = true;
+        self.covers.invalidate_selection();
+        self.editor.sync_needed = true;
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 }
@@ -404,7 +288,7 @@ impl eframe::App for KrateApp {
         self.handle_shortcuts_and_dnd(&ctx);
         self.maybe_persist_debounced();
 
-        if self.ws.view_dirty || self.editor_sync_needed {
+        if self.ws.view_dirty || self.editor.sync_needed {
             self.ui_rev = self.ui_rev.wrapping_add(1);
         }
         if self.ws.view_dirty {

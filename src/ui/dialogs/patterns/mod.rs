@@ -153,7 +153,7 @@ pub(super) fn apply_extracted_tag_updates(
         }
     }
     app.ws.push_tag_history(hist_label, before, None);
-    app.editor_sync_needed = true;
+    app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
     app.status_message = format!("{status_verb} {applied} track(s).");

@@ -627,3 +627,83 @@ impl LibraryDb {
         Ok(rows)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn dir_cache_vocab_and_predecoded_cover_thumb() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("idx.db");
+        let music_dir = dir.path().join("album");
+        fs::create_dir_all(&music_dir).unwrap();
+        let f1 = music_dir.join("01.flac");
+        let f2 = music_dir.join("02.flac");
+        fs::write(&f1, b"fLaC").unwrap();
+        fs::write(&f2, b"fLaC").unwrap();
+
+        let png_1x1 = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let art = CoverArt::from_bytes_typed(CoverKind::Front, "image/png", png_1x1);
+
+        let make_tr = |id: u64, p: PathBuf, artist: &str, genre: &str| Track {
+            id,
+            path: p.clone(),
+            file_name: p.file_name().unwrap().to_string_lossy().to_string(),
+            original_tags: TagData::default(),
+            current_tags: TagData {
+                title: format!("Title {id}"),
+                artist: artist.to_string(),
+                album: "Shared Album".to_string(),
+                genre: genre.to_string(),
+                ..Default::default()
+            },
+            original_has_cover: true,
+            original_cover_count: 1,
+            cover_edit: CoverEdit::Unchanged { cover_count: 1 },
+            properties: AudioProperties::default(),
+            tag_summary: "FLAC".to_string(),
+            tag_read: "Vorbis".to_string(),
+            file_size_bytes: 4,
+            file_mod_date: String::new(),
+            file_create_date: String::new(),
+            subsong_index: None,
+            subsong_count: None,
+            last_error: None,
+        };
+
+        let tr1 = make_tr(1, f1.clone(), "Boards of Canada", "IDM");
+        let tr2 = make_tr(2, f2.clone(), "Boards of Canada", "Ambient");
+
+        let mut db = LibraryDb::open(&db_path).unwrap();
+        db.upsert_batch(&[
+            (&tr1, Some(std::slice::from_ref(&art))),
+            (&tr2, Some(std::slice::from_ref(&art))),
+        ])
+        .unwrap();
+
+        let dir_map = db.load_dir_cache(&music_dir);
+        assert_eq!(dir_map.len(), 2);
+        let (mtime, size) = LibraryDb::file_mtime_and_size(&f1).unwrap();
+        let row = dir_map.get(&normalize_path_key(&f1)).unwrap();
+        let hit = LibraryDb::track_from_cached_row(row, &f1, mtime, size, 55).unwrap();
+        assert_eq!(hit.current_tags.artist, "Boards of Canada");
+
+        let (covs, thumb_opt) = db.get_covers_with_thumb(&f1).unwrap();
+        assert_eq!(covs.len(), 1);
+        let thumb = thumb_opt.expect("predecoded thumb must be cached");
+        assert!(thumb.width > 0 && thumb.height > 0);
+        assert_eq!(thumb.rgba.len(), (thumb.width * thumb.height * 4) as usize);
+
+        let artists = db.query_tag_vocab("ARTIST", "boards", 10).unwrap();
+        assert_eq!(artists, vec!["Boards of Canada".to_string()]);
+    }
+}

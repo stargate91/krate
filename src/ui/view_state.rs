@@ -73,7 +73,7 @@ impl KrateApp {
         if count == 0 {
             return;
         }
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.status_message = format!("Removed {count} file(s) from workspace list.");
     }
 
@@ -81,7 +81,7 @@ impl KrateApp {
         let Some(count) = self.ws.undo_remove_from_list() else {
             return;
         };
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.status_message = format!("Restored {count} file(s) to workspace list.");
     }
 
@@ -96,7 +96,7 @@ impl KrateApp {
         } else {
             tr.current_tags.get_any(&norm)
         };
-        self.inline_edit = Some(InlineCellEdit {
+        self.table.inline_edit = Some(InlineCellEdit {
             track_id,
             buffer,
             field_name: norm,
@@ -105,7 +105,7 @@ impl KrateApp {
     }
 
     pub fn commit_inline_edit(&mut self) {
-        let Some(edit) = self.inline_edit.take() else {
+        let Some(edit) = self.table.inline_edit.take() else {
             return;
         };
         let s = self.strings();
@@ -146,7 +146,7 @@ impl KrateApp {
             .unwrap_or_else(|| edit.field_name.clone());
         self.ws
             .push_tag_history(format!("{label} {}", s.hist_edit_suffix), before, None);
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
         self.maybe_auto_save();

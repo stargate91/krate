@@ -3,6 +3,28 @@ use std::path::{Path, PathBuf};
 
 use crate::core::io::is_supported_audio;
 
+/// Writes `bytes` to a temporary sibling file (`*.krate_tmp`) and atomically renames it over `path`,
+/// cleaning up the temp file on failure.
+pub fn write_file_atomic(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    let tmp_path = path.with_extension("krate_tmp");
+    fs::write(&tmp_path, bytes).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp {label} file");
+        }
+        format!("Failed to write temp {label} ({}): {e}", tmp_path.display())
+    })?;
+    fs::rename(&tmp_path, path).map_err(|e| {
+        if let Err(rm_err) = fs::remove_file(&tmp_path)
+            && rm_err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp {label} file after rename failure");
+        }
+        format!("Failed to save {label} ({}): {e}", path.display())
+    })
+}
+
 pub fn rename_track_file(old_path: &Path, new_file_name: &str) -> Result<PathBuf, String> {
     let trimmed = new_file_name.trim();
     if trimmed.is_empty() {
@@ -240,94 +262,4 @@ pub fn relative_path_from(base_dir: &Path, target: &Path) -> String {
         rel.push(comp.as_os_str());
     }
     rel.display().to_string()
-}
-
-/// Simple case-insensitive glob match supporting `*` and `?` wildcards.
-pub fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut pi = 0usize;
-    let mut ti = 0usize;
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0usize;
-
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            star_ti = ti;
-            pi += 1;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Resolves an image path (direct or `*`/`?` glob inside `track_dir`, sorted alphabetically) for cover import.
-pub fn resolve_cover_import_path(track_dir: &Path, pattern: &str) -> Option<PathBuf> {
-    let pat = pattern.trim();
-    if pat.is_empty() {
-        return None;
-    }
-    let direct = if Path::new(pat).is_absolute() {
-        PathBuf::from(pat)
-    } else {
-        track_dir.join(pat)
-    };
-    if direct.is_file() {
-        return Some(direct);
-    }
-    if pat.contains(['*', '?']) {
-        let pat_path = Path::new(pat);
-        let search_dir = match pat_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            Some(rel) if rel.is_absolute() => rel.to_path_buf(),
-            Some(rel) => track_dir.join(rel),
-            None => track_dir.to_path_buf(),
-        };
-        let file_glob = pat_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(pat);
-        match std::fs::read_dir(&search_dir) {
-            Ok(entries) => {
-                let mut candidates: Vec<PathBuf> = entries
-                    .filter_map(|res| match res {
-                        Ok(e) => Some(e.path()),
-                        Err(e) => {
-                            tracing::warn!(dir = %search_dir.display(), error = %e, "Failed reading cover glob directory entry");
-                            None
-                        }
-                    })
-                    .filter(|p| {
-                        p.is_file()
-                            && p.file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|name| {
-                                    let low = name.to_ascii_lowercase();
-                                    let is_img = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
-                                        .iter()
-                                        .any(|ext| low.ends_with(&format!(".{ext}")));
-                                    is_img && wildcard_matches_ci(file_glob, name)
-                                })
-                    })
-                    .collect();
-                candidates.sort();
-                return candidates.into_iter().next();
-            }
-            Err(e) => {
-                tracing::debug!(dir = %search_dir.display(), error = %e, "Failed to search cover glob directory");
-            }
-        }
-    }
-    None
 }

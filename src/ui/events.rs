@@ -19,7 +19,7 @@ impl KrateApp {
                     self.worker_status.saving = false;
                     self.worker_status.renaming = false;
                     self.dialogs.online.loading = false;
-                    self.pending_cover_history = None;
+                    self.covers.pending_history = None;
                     self.status_message =
                         "Background worker stopped unexpectedly (see logs).".to_string();
                     break;
@@ -29,14 +29,13 @@ impl KrateApp {
                 WorkerEvent::ScanStarted { total_files, append } => {
                     if !append {
                         self.ws.clear_for_scan();
-                        self.cover_cache.clear();
-                        self.cover_thumb_cache.clear();
+                        self.covers.clear_for_scan();
                         self.invalidate_selection_caches();
-                        self.inline_edit = None;
+                        self.table.inline_edit = None;
                         self.scan_error_log.clear();
-                        self.restored_drafts_count = 0;
+                        self.persistence.restored_drafts_count = 0;
                         self.refresh_active_drafts_cache();
-                    } else if self.active_drafts_cache.is_empty() {
+                    } else if self.persistence.active_drafts_cache.is_empty() {
                         self.refresh_active_drafts_cache();
                     }
                     self.ui_rev = self.ui_rev.wrapping_add(1);
@@ -52,7 +51,7 @@ impl KrateApp {
                     total,
                     errors,
                 } => {
-                    self.restored_drafts_count += self.apply_matching_drafts(&mut tracks);
+                    self.persistence.restored_drafts_count += self.apply_matching_drafts(&mut tracks);
                     self.ws.append_scanned_batch(
                         tracks,
                         self.settings.show_filter_bar,
@@ -73,8 +72,8 @@ impl KrateApp {
                     self.apply_pending_session_selection();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    let draft_note = if self.restored_drafts_count > 0 {
-                        format!(" (restored {} unsaved draft(s))", self.restored_drafts_count)
+                    let draft_note = if self.persistence.restored_drafts_count > 0 {
+                        format!(" (restored {} unsaved draft(s))", self.persistence.restored_drafts_count)
                     } else {
                         String::new()
                     };
@@ -108,7 +107,7 @@ impl KrateApp {
                         if let Some(existing) = self.ws.track_by_id_mut(id) {
                             *existing = fresh;
                         }
-                        self.cover_cache.invalidate_track(id);
+                        self.covers.cache.invalidate_track(id);
                     }
                     let err_count = errors.len();
                     self.scan_error_log.extend(errors);
@@ -129,7 +128,7 @@ impl KrateApp {
                 WorkerEvent::TrackSaved { track_id } => {
                     let saved_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.mark_saved();
-                        self.cover_cache.invalidate_track(track_id);
+                        self.covers.cache.invalidate_track(track_id);
                         Some(tr.path.clone())
                     } else {
                         None
@@ -147,7 +146,7 @@ impl KrateApp {
                 }
                 WorkerEvent::SaveFinished { saved, failed } => {
                     self.worker_status.saving = false;
-                    self.editor_sync_needed = true;
+                    self.editor.sync_needed = true;
                     self.ws.view_dirty = true;
                     self.status_message = if failed == 0 {
                         format!("{saved} {}", s.save_done_ok_suffix)
@@ -204,7 +203,7 @@ impl KrateApp {
                 }
                 WorkerEvent::DirectoryRenamed { old_dir, new_dir } => {
                     self.ws.apply_directory_rename(&old_dir, &new_dir);
-                    self.editor_sync_needed = true;
+                    self.editor.sync_needed = true;
                 }
                 WorkerEvent::DirectoryRenameFinished { renamed, failed } => {
                     self.worker_status.renaming = false;
@@ -220,21 +219,20 @@ impl KrateApp {
                     first_thumb,
                 } => {
                     if let Some(thumb) = first_thumb {
-                        self.cover_thumb_cache.push_predecoded(thumb);
+                        self.covers.thumb_cache.push_predecoded(thumb);
                     }
                     match covers {
                         Ok(list) => {
-                            self.cover_cache.finish_load(track_id, Some(list));
+                            self.covers.cache.finish_load(track_id, Some(list));
                         }
                         Err(e) => {
                             tracing::warn!(track_id, error = %e, "Failed loading embedded cover art");
-                            self.cover_cache.finish_load(track_id, None);
+                            self.covers.cache.finish_load(track_id, None);
                             self.status_message = format!("Cover load error: {e}");
                         }
                     }
                     if self.ws.selected_ids.contains(&track_id) {
-                        self.cover_zoom_texture = None;
-                        self.cached_cover_summary = None;
+                        self.covers.invalidate_selection();
                     }
                 }
                 WorkerEvent::CoverBatchTrackUpdated { track_id, covers } => {
@@ -249,7 +247,7 @@ impl KrateApp {
                     failed,
                     summary,
                 } => {
-                    if let Some((label, before)) = self.pending_cover_history.take() {
+                    if let Some((label, before)) = self.covers.pending_history.take() {
                         self.ws.push_tag_history(label, before, None);
                     }
                     self.status_message = if failed == 0 {
@@ -264,7 +262,7 @@ impl KrateApp {
                 } => {
                     let stripped_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.clear_tags_after_strip(tag_summary);
-                        self.cover_cache.invalidate_track(track_id);
+                        self.covers.cache.invalidate_track(track_id);
                         Some(tr.path.clone())
                     } else {
                         None
@@ -299,7 +297,7 @@ impl KrateApp {
                     let del_set: HashSet<u64> = deleted_ids.iter().copied().collect();
                     if !del_set.is_empty() {
                         self.ws.retain_tracks(&del_set);
-                        self.cover_cache.remove_tracks(&del_set);
+                        self.covers.cache.remove_tracks(&del_set);
                         self.invalidate_selection_caches();
                     }
                     self.status_message = if failed == 0 {

@@ -1,6 +1,8 @@
 mod cover_section;
 mod state;
 
+pub use state::EditorPanelState;
+
 use eframe::egui;
 
 use crate::core::settings::{FieldSize, TagInputKind};
@@ -20,8 +22,8 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
     if !app.settings.show_tag_panel {
         return;
     }
-    if app.editor_sync_needed {
-        sync_editor_buffers(app);
+    if app.editor.sync_needed {
+        sync_editor_buffers(&mut app.editor, &app.ws, &app.settings);
     }
 
     let selected_count = app.ws.selected_ids.len();
@@ -282,11 +284,11 @@ fn render_panel_field(
         .trim()
         .to_ascii_uppercase();
     let label = field_display_label(app, &app.settings.tag_panel_fields[field_idx]);
-    let dirty = is_field_dirty_in_selection(app, &key);
-    let is_keep = app.editor_keep.get(&key).copied().unwrap_or(false);
+    let dirty = is_field_dirty_in_selection(&app.editor, &key);
+    let is_keep = app.editor.keep.get(&key).copied().unwrap_or(false);
 
     if kind == TagInputKind::Checkbox {
-        let cur_val = app.editor_buffers.get(&key).map(String::as_str).unwrap_or("");
+        let cur_val = app.editor.buffers.get(&key).map(String::as_str).unwrap_or("");
         let mut checked = !is_keep && matches!(cur_val.trim(), "1" | "true" | "TRUE" | "yes" | "YES");
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -301,8 +303,8 @@ fn render_panel_field(
             };
             if ui.checkbox(&mut checked, chk_label).changed() {
                 let new_val = if checked { "1" } else { "" };
-                app.editor_buffers.insert(key.clone(), new_val.to_string());
-                app.editor_keep.insert(key.clone(), false);
+                app.editor.buffers.insert(key.clone(), new_val.to_string());
+                app.editor.keep.insert(key.clone(), false);
                 apply_field_to_selection(app, &key, &label, new_val, false);
                 changed = true;
             }
@@ -342,8 +344,8 @@ fn render_panel_field(
                         .on_hover_text(s.editor_clear_field)
                         .clicked()
                 {
-                    app.editor_buffers.insert(key.clone(), String::new());
-                    app.editor_keep.insert(key.clone(), false);
+                    app.editor.buffers.insert(key.clone(), String::new());
+                    app.editor.keep.insert(key.clone(), false);
                     apply_field_to_selection(app, &key, &label, "", false);
                     app.ws.view_dirty = true;
                 }
@@ -352,7 +354,7 @@ fn render_panel_field(
     });
 
     if kind == TagInputKind::Multiline {
-        let buf = app.editor_buffers.entry(key.clone()).or_default();
+        let buf = app.editor.buffers.entry(key.clone()).or_default();
         let mut edit = egui::TextEdit::multiline(buf)
             .desired_rows(desired_rows.max(1) as usize)
             .desired_width(f32::INFINITY);
@@ -361,7 +363,7 @@ fn render_panel_field(
         }
         let resp = ui.add(edit);
         if resp.changed() {
-            app.editor_keep.insert(key.clone(), false);
+            app.editor.keep.insert(key.clone(), false);
             let val = buf.clone();
             apply_field_to_selection(app, &key, &label, &val, true);
             return true;
@@ -370,7 +372,7 @@ fn render_panel_field(
     }
 
     let edit_id = ui.make_persistent_id(("tag_panel_input", field_idx, &key));
-    let mut buf = app.editor_buffers.remove(&key).unwrap_or_default();
+    let mut buf = app.editor.buffers.remove(&key).unwrap_or_default();
     let resp = combo_text_input(
         ui,
         edit_id,
@@ -407,7 +409,8 @@ fn render_panel_field(
                     );
                 }
             } else {
-                let hist_vals = collect_field_history_values(app, &key);
+                let hist_vals =
+                    collect_field_history_values(&app.ws, app.persistence.db.as_ref(), &key);
                 if !hist_vals.is_empty() {
                     ui.separator();
                     krate_scroll_vertical(
@@ -428,7 +431,7 @@ fn render_panel_field(
         },
     );
     let text_changed = resp.changed();
-    app.editor_buffers.insert(key.clone(), buf);
+    app.editor.buffers.insert(key.clone(), buf);
 
     if revert_to_keep {
         revert_field_in_selection(app, &key, &label);
@@ -436,15 +439,15 @@ fn render_panel_field(
     }
 
     if let Some(g) = picked_val {
-        app.editor_buffers.insert(key.clone(), g.clone());
-        app.editor_keep.insert(key.clone(), false);
+        app.editor.buffers.insert(key.clone(), g.clone());
+        app.editor.keep.insert(key.clone(), false);
         apply_field_to_selection(app, &key, &label, &g, false);
         return true;
     }
 
     if text_changed {
-        app.editor_keep.insert(key.clone(), false);
-        let val = app.editor_buffers.get(&key).cloned().unwrap_or_default();
+        app.editor.keep.insert(key.clone(), false);
+        let val = app.editor.buffers.get(&key).cloned().unwrap_or_default();
         apply_field_to_selection(app, &key, &label, &val, true);
         return true;
     }

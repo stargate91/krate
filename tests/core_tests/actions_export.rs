@@ -777,8 +777,9 @@ fn quick_actions_full_parity_tests() {
         BatchAction, CoverBatchAction, CoverExportOverwrite, FieldTarget,
         apply_batch_action, convert_codepage_str, preview_batch_action,
     };
-    use krate::core::cover_ops::{CoverTargetFormat, adjust_cover_image_with_budget};
-    use krate::core::fs_ops::resolve_cover_import_path;
+    use krate::core::cover_ops::{
+        CoverTargetFormat, adjust_cover_image_with_budget, resolve_cover_import_path,
+    };
     use krate::core::export::{
         PlaylistFormat, PlaylistOptions, export_metadata_with_options,
         generate_playlists_with_options,

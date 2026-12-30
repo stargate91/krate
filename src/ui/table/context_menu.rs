@@ -411,7 +411,7 @@ fn select_single_row(app: &mut KrateApp, id: u64, sync_editor: bool) {
     app.ws.selected_ids.clear();
     app.ws.selected_ids.insert(id);
     if sync_editor {
-        app.editor_sync_needed = true;
+        app.editor.sync_needed = true;
     }
 }
 
@@ -446,7 +446,7 @@ pub(super) fn handle_row_context_action(app: &mut KrateApp, _s: &Strings, act: R
         }
         RowContextAction::EditCell(id, field_name) => {
             select_single_row(app, id, true);
-            app.last_clicked_edit_field = field_name.clone();
+            app.table.last_clicked_edit_field = field_name.clone();
             app.start_inline_edit(id, &field_name);
         }
         RowContextAction::RenameInline(id) => {

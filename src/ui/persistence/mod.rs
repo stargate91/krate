@@ -1,15 +1,125 @@
-use std::collections::HashSet;
+mod drafts;
+
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::library_db::{
-    BatchDialogPrefs, ExportDialogPrefs, LibraryDb, OnlineDialogPrefs, PlayerPrefs,
+    BatchDialogPrefs, ExportDialogPrefs, LibraryDb, OnlineDialogPrefs, PlayerPrefs, TagDraftRecord,
     UI_PREF_BATCH_DIALOG, UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG,
     UI_PREF_PLAYER, WorkspaceSessionRecord, normalize_path_key,
 };
-use crate::core::model::{CoverArt, CoverEdit, Track};
+use crate::core::settings::AppSettings;
+use crate::core::sort::SortColumnSpec;
 use crate::ui::dialogs::BatchTab;
 use crate::ui::{DialogState, KrateApp};
+
+pub struct AppPersistenceState {
+    pub db: Option<LibraryDb>,
+    pub active_drafts_cache: HashMap<String, TagDraftRecord>,
+    pub restored_drafts_count: usize,
+    pub pending_restore_selected_paths: Vec<PathBuf>,
+    pub discarded_drafts_on_close: bool,
+    pub last_persisted_rev: u64,
+    pub last_persist_at: Instant,
+}
+
+impl AppPersistenceState {
+    pub fn new(db: Option<LibraryDb>) -> Self {
+        Self {
+            db,
+            active_drafts_cache: HashMap::new(),
+            restored_drafts_count: 0,
+            pending_restore_selected_paths: Vec::new(),
+            discarded_drafts_on_close: false,
+            last_persisted_rev: 1,
+            last_persist_at: Instant::now(),
+        }
+    }
+}
+
+pub(super) struct BootstrappedState {
+    pub db: Option<LibraryDb>,
+    pub settings: AppSettings,
+    pub settings_corrupt: bool,
+    pub initial_sort_stack: Option<Vec<SortColumnSpec>>,
+}
+
+fn load_legacy_ron_settings(storage: Option<&dyn eframe::Storage>) -> (AppSettings, bool) {
+    match storage {
+        Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
+            match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
+                Some(parsed) => (parsed, false),
+                None => {
+                    tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
+                    (AppSettings::default(), true)
+                }
+            }
+        }
+        _ => (AppSettings::default(), false),
+    }
+}
+
+pub(super) fn bootstrap_app_state(
+    storage: Option<&dyn eframe::Storage>,
+    dialogs: &mut DialogState,
+    player: &mut crate::core::player::AudioPreviewPlayer,
+    last_clicked_edit_field: &mut String,
+) -> BootstrappedState {
+    let mut state_db = match LibraryDb::open(&crate::core::platform::default_library_db_path()) {
+        Ok(db) => Some(db),
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed opening state SQLite DB; running without DB state persistence");
+            None
+        }
+    };
+
+    let mut settings_corrupt = false;
+    let mut settings = if let Some(ref db) = state_db {
+        match db.load_app_settings() {
+            Ok(Some(loaded)) => loaded,
+            Ok(None) => {
+                let (imported, corrupt) = load_legacy_ron_settings(storage);
+                settings_corrupt = corrupt;
+                imported
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed loading AppSettings from SQLite; falling back to defaults");
+                AppSettings::default()
+            }
+        }
+    } else {
+        let (imported, corrupt) = load_legacy_ron_settings(storage);
+        settings_corrupt = corrupt;
+        imported
+    };
+    settings.normalize();
+
+    if let Some(ref mut db) = state_db
+        && matches!(db.load_app_settings(), Ok(None))
+        && let Err(e) = db.save_app_settings(&settings)
+    {
+        tracing::warn!(error = %e, "Failed seeding initial AppSettings into SQLite");
+    }
+
+    dialogs.numbering = settings.numbering_options.clone();
+    let mut initial_sort_stack = None;
+    if let Some(ref db) = state_db {
+        apply_loaded_ui_prefs(db, dialogs, player, last_clicked_edit_field);
+        if let Ok(Some(sess)) = db.load_workspace_session()
+            && !sess.sort_stack.is_empty()
+        {
+            initial_sort_stack = Some(sess.sort_stack);
+        }
+    }
+
+    BootstrappedState {
+        db: state_db,
+        settings,
+        settings_corrupt,
+        initial_sort_stack,
+    }
+}
 
 const BATCH_TABS_ORDER: [BatchTab; 12] = [
     BatchTab::Case,
@@ -116,7 +226,8 @@ pub(super) fn apply_loaded_ui_prefs(
 impl KrateApp {
     pub fn restore_last_workspace_session(&mut self) {
         let session = self
-            .state_db
+            .persistence
+            .db
             .as_ref()
             .and_then(|db| match db.load_workspace_session() {
                 Ok(s) => s,
@@ -134,7 +245,7 @@ impl KrateApp {
                 if !sess.sort_stack.is_empty() {
                     self.ws.sort_stack = sess.sort_stack;
                 }
-                self.pending_restore_selected_paths = sess.selected_paths;
+                self.persistence.pending_restore_selected_paths = sess.selected_paths;
                 self.scan_paths_with_order(valid_paths, false, sess.manual_order_mode);
                 return;
             }
@@ -150,105 +261,12 @@ impl KrateApp {
         }
     }
 
-    pub(super) fn refresh_active_drafts_cache(&mut self) {
-        if let Some(ref db) = self.state_db {
-            match db.load_tag_drafts_map() {
-                Ok(map) => self.active_drafts_cache = map,
-                Err(e) => tracing::warn!(error = %e, "Failed loading tag drafts cache"),
-            }
-        }
-    }
-
-    pub(super) fn apply_matching_drafts(&mut self, tracks: &mut [Track]) -> usize {
-        if self.active_drafts_cache.is_empty() {
-            return 0;
-        }
-        let mut applied = 0usize;
-        for tr in tracks.iter_mut() {
-            if tr.subsong_index.is_some() {
-                continue;
-            }
-            let key = normalize_path_key(&tr.path);
-            let Some(draft) = self.active_drafts_cache.get(&key) else {
-                continue;
-            };
-            let Ok((mtime_ns, file_size)) = LibraryDb::file_mtime_and_size(&tr.path) else {
-                continue;
-            };
-            if mtime_ns == draft.mtime_ns && file_size == draft.file_size {
-                tr.current_tags = draft.tags.clone();
-                if let Some(covs) = &draft.covers {
-                    tr.cover_edit = CoverEdit::Modified(covs.clone());
-                }
-                applied += 1;
-            }
-        }
-        applied
-    }
-
-    pub(super) fn delete_draft_for_track_path(&mut self, path: &std::path::Path) {
-        let key = normalize_path_key(path);
-        self.active_drafts_cache.remove(&key);
-        if let Some(ref mut db) = self.state_db
-            && let Err(e) = db.delete_tag_drafts_for_paths(&[path.to_path_buf()])
-        {
-            tracing::warn!(path = %path.display(), error = %e, "Failed removing saved tag draft");
-        }
-    }
-
-    pub(super) fn sync_tag_drafts_to_db(&mut self) {
-        if self.discarded_drafts_on_close {
-            return;
-        }
-        let Some(ref mut db) = self.state_db else {
-            return;
-        };
-        let mut dirty_items: Vec<(&Track, Option<&[CoverArt]>)> = Vec::new();
-        let mut clean_paths: Vec<PathBuf> = Vec::new();
-        for tr in &self.ws.tracks {
-            if tr.subsong_index.is_some() {
-                continue;
-            }
-            if tr.is_dirty() {
-                let covs = match &tr.cover_edit {
-                    CoverEdit::Modified(list) => Some(list.as_slice()),
-                    CoverEdit::Unchanged { .. } => None,
-                };
-                dirty_items.push((tr, covs));
-            } else {
-                clean_paths.push(tr.path.clone());
-            }
-        }
-        if !dirty_items.is_empty()
-            && let Err(e) = db.upsert_tag_drafts_batch(&dirty_items)
-        {
-            tracing::warn!(count = dirty_items.len(), error = %e, "Failed saving tag drafts");
-        }
-        if !clean_paths.is_empty()
-            && let Err(e) = db.delete_tag_drafts_for_paths(&clean_paths)
-        {
-            tracing::warn!(count = clean_paths.len(), error = %e, "Failed pruning clean tag drafts");
-        }
-    }
-
-    pub(super) fn discard_current_workspace_drafts(&mut self) {
-        self.discarded_drafts_on_close = true;
-        let paths: Vec<PathBuf> = self.ws.tracks.iter().map(|t| t.path.clone()).collect();
-        for p in &paths {
-            self.active_drafts_cache.remove(&normalize_path_key(p));
-        }
-        if let Some(ref mut db) = self.state_db
-            && let Err(e) = db.delete_tag_drafts_for_paths(&paths)
-        {
-            tracing::warn!(error = %e, "Failed discarding workspace drafts");
-        }
-    }
-
     pub(super) fn apply_pending_session_selection(&mut self) {
-        if self.pending_restore_selected_paths.is_empty() {
+        if self.persistence.pending_restore_selected_paths.is_empty() {
             return;
         }
         let wanted: HashSet<String> = self
+            .persistence
             .pending_restore_selected_paths
             .drain(..)
             .map(|p| normalize_path_key(&p))
@@ -326,9 +344,9 @@ impl KrateApp {
         let player_prefs = PlayerPrefs {
             volume: self.player.volume(),
         };
-        let last_edit = self.last_clicked_edit_field.clone();
+        let last_edit = self.table.last_clicked_edit_field.clone();
 
-        let Some(ref mut db) = self.state_db else {
+        let Some(ref mut db) = self.persistence.db else {
             return;
         };
         if let Err(e) = db.save_app_settings(&self.settings) {
@@ -355,14 +373,13 @@ impl KrateApp {
     }
 
     pub(super) fn maybe_persist_debounced(&mut self) {
-        if self.last_persisted_rev == self.ui_rev {
+        if self.persistence.last_persisted_rev == self.ui_rev {
             return;
         }
-        if self.last_persist_at.elapsed() >= Duration::from_secs(3) {
+        if self.persistence.last_persist_at.elapsed() >= Duration::from_secs(3) {
             self.sync_tag_drafts_to_db();
-            self.last_persisted_rev = self.ui_rev;
-            self.last_persist_at = std::time::Instant::now();
+            self.persistence.last_persisted_rev = self.ui_rev;
+            self.persistence.last_persist_at = Instant::now();
         }
     }
 }
-

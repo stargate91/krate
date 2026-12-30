@@ -1,7 +1,8 @@
 use super::cover_export::export_covers_batch;
 use crate::core::actions::CoverBatchAction;
-use crate::core::cover_ops::{adjust_cover_image_with_budget, load_cover_from_image_file_typed};
-use crate::core::fs_ops::resolve_cover_import_path;
+use crate::core::cover_ops::{
+    adjust_cover_image_with_budget, load_cover_from_image_file_typed, resolve_cover_import_path,
+};
 use crate::core::io::read_covers_from_disk;
 use crate::core::model::{CoverArt, CoverEdit, CoverKind, Track};
 use crate::core::pattern::format_track_template;

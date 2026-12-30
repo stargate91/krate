@@ -60,9 +60,8 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_cut_tags, before, None);
-        self.cover_zoom_texture = None;
-        self.cached_cover_summary = None;
-        self.editor_sync_needed = true;
+        self.covers.invalidate_selection();
+        self.editor.sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
         self.status_message = format!("Cut tags from {} track(s).", ids.len());
@@ -126,9 +125,8 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_paste_tags, before, None);
-        self.cover_zoom_texture = None;
-        self.cached_cover_summary = None;
-        self.editor_sync_needed = true;
+        self.covers.invalidate_selection();
+        self.editor.sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
         self.status_message = format!("Pasted tags to {} track(s) (Ctrl+S to save).", ids.len());
@@ -207,7 +205,7 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_revert_selected, before, None);
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
         self.status_message = format!("{} {}", dirty_ids.len(), s.reverted_selected_suffix);
@@ -232,7 +230,7 @@ impl KrateApp {
             }
         }
         self.ws.push_tag_history(s.hist_revert_all, before, None);
-        self.editor_sync_needed = true;
+        self.editor.sync_needed = true;
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
         self.status_message = format!(

@@ -593,22 +593,6 @@ pub fn save_matroska_tags_with_mappings(
         }
     }
 
-    let tmp_path = path.with_extension("krate_tmp");
-    fs::write(&tmp_path, out).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp Matroska file");
-        }
-        format!("Failed to write temp Matroska ({}): {e}", tmp_path.display())
-    })?;
-    fs::rename(&tmp_path, path).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp Matroska file after rename failure");
-        }
-        format!("Failed to save Matroska ({}): {e}", path.display())
-    })
+    crate::core::fs_ops::write_file_atomic(path, &out, "Matroska")
 }
 

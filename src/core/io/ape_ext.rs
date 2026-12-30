@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use lofty::file::AudioFile;
@@ -552,37 +551,12 @@ pub fn save_ape_ext_tags(
         out.extend_from_slice(&bytes[bytes.len() - 128..]);
     }
 
-    let tmp_path = path.with_extension("krate_tmp");
-    {
-        let mut f = fs::File::create(&tmp_path)
-            .map_err(|e| format!("Failed to create temp file: {e}"))?;
-        f.write_all(&out)
-            .map_err(|e| format!("Failed to write temp file: {e}"))?;
-    }
-    fs::rename(&tmp_path, path).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp APE file");
-        }
-        format!("Failed to finalize save ({}): {e}", path.display())
-    })
+    crate::core::fs_ops::write_file_atomic(path, &out, "APE")
 }
 
 pub fn strip_ape_ext_tags(path: &Path) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file ({}): {e}", path.display()))?;
     let env = locate_envelope(&bytes);
     let audio_slice = &bytes[env.id3v2_len..env.audio_end];
-    let tmp_path = path.with_extension("krate_tmp");
-    fs::write(&tmp_path, audio_slice).map_err(|e| {
-        format!("Failed to write temp stripped file ({}): {e}", tmp_path.display())
-    })?;
-    fs::rename(&tmp_path, path).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp APE strip file");
-        }
-        format!("Failed to strip tags ({}): {e}", path.display())
-    })
+    crate::core::fs_ops::write_file_atomic(path, audio_slice, "stripped APE")
 }

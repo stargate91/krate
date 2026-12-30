@@ -2,7 +2,38 @@ use std::collections::{HashMap, VecDeque};
 
 use eframe::egui;
 
-use crate::core::model::{CoverArt, DecodedThumb, cover_content_key, decode_cover_thumbnail};
+use crate::core::cover_cache::CoverCache;
+use crate::core::i18n::Strings;
+use crate::core::model::{
+    CoverArt, DecodedThumb, MultiCoverSummary, TrackSnapshot, cover_content_key,
+    decode_cover_thumbnail,
+};
+use crate::ui::dialogs::{dialog_footer, dialog_window};
+
+#[derive(Default)]
+pub struct CoverUiState {
+    pub cache: CoverCache,
+    pub cached_summary: Option<MultiCoverSummary>,
+    pub pending_history: Option<(String, Vec<TrackSnapshot>)>,
+    pub thumb_cache: CoverThumbCache,
+    pub zoom_texture: Option<(u64, usize, egui::TextureHandle)>,
+    pub selected_idx: usize,
+    pub drop_rect: Option<egui::Rect>,
+}
+
+impl CoverUiState {
+    pub fn clear_for_scan(&mut self) {
+        self.cache.clear();
+        self.thumb_cache.clear();
+        self.zoom_texture = None;
+        self.cached_summary = None;
+    }
+
+    pub fn invalidate_selection(&mut self) {
+        self.zoom_texture = None;
+        self.cached_summary = None;
+    }
+}
 
 const COVER_THUMB_LRU_CAP: usize = 24;
 const PREDECODED_THUMB_CAP: usize = 12;
@@ -143,6 +174,74 @@ pub fn show_cover_lightbox_window(
         });
     if !win_open {
         *open = false;
+    }
+}
+
+/// Computes display dimensions for a cover thumbnail/preview, optionally preserving aspect ratio.
+pub fn aspect_cover_size(
+    art: &CoverArt,
+    max_dim: f32,
+    keep_aspect: bool,
+    min_side: f32,
+) -> egui::Vec2 {
+    if !keep_aspect {
+        return egui::vec2(max_dim, max_dim);
+    }
+    match (art.width, art.height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => {
+            let wf = w as f32;
+            let hf = h as f32;
+            if wf >= hf {
+                egui::vec2(max_dim, (max_dim * (hf / wf)).max(min_side))
+            } else {
+                egui::vec2((max_dim * (wf / hf)).max(min_side), max_dim)
+            }
+        }
+        _ => egui::vec2(max_dim, max_dim),
+    }
+}
+
+/// Renders a modal window to edit a cover image's description.
+/// Returns `Some(true)` on OK/Enter, `Some(false)` on Cancel/close, or `None` while still open.
+pub fn show_cover_description_modal(
+    ctx: &egui::Context,
+    id_salt: &str,
+    s: &Strings,
+    draft: &mut String,
+) -> Option<bool> {
+    let mut open = true;
+    let mut ok_clicked = false;
+    let mut cancel_clicked = false;
+    dialog_window(
+        ctx,
+        id_salt,
+        "Set Cover Description",
+        &mut open,
+        [360.0, 130.0],
+        [280.0, 120.0],
+    )
+    .show(ctx, |ui| {
+        ui.label("Description:");
+        let te = ui.add(egui::TextEdit::singleline(draft).desired_width(f32::INFINITY));
+        if te.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+            ok_clicked = true;
+        }
+        ui.add_space(8.0);
+        dialog_footer(ui, |ui| {
+            if ui.button(s.btn_cancel).clicked() {
+                cancel_clicked = true;
+            }
+            if ui.button(s.btn_ok).clicked() {
+                ok_clicked = true;
+            }
+        });
+    });
+    if ok_clicked {
+        Some(true)
+    } else if cancel_clicked || !open {
+        Some(false)
+    } else {
+        None
     }
 }
 

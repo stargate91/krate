@@ -6,33 +6,56 @@ use crate::core::settings::{
     AppSettings, ColumnDef, ExternalToolDef, FieldMappingRule, TagPanelFieldDef,
 };
 
-use super::{LibraryDb, unix_now_secs};
+use super::{HistoryKind, LibraryDb, unix_now_secs};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistoryKind {
-    RecentFolder,
-    FilterQuery,
-    Pattern,
-    FavoritePattern,
-}
-
-impl HistoryKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            HistoryKind::RecentFolder => "recent_folder",
-            HistoryKind::FilterQuery => "filter_query",
-            HistoryKind::Pattern => "pattern",
-            HistoryKind::FavoritePattern => "favorite_pattern",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct HistoryItem {
-    pub value: String,
-    pub use_count: i64,
-    pub last_used_at: i64,
-    pub pinned: bool,
+/// Single source of truth for scalar/JSON-backed `AppSettings` keys stored in `app_config`.
+macro_rules! for_each_scalar_setting {
+    ($cb:ident $(, $extra:tt)*) => {
+        $cb!(
+            $($extra,)*
+            theme,
+            custom_genres,
+            use_only_custom_genres,
+            show_filter_bar,
+            filter_auto_apply,
+            tag_to_filename_pattern,
+            filename_to_tag_pattern,
+            f2f_from_pattern,
+            f2f_to_pattern,
+            t2t_target_field,
+            t2t_pattern,
+            text_to_tag_pattern,
+            pad_track_in_pattern,
+            prune_empty_dirs_on_move,
+            move_companion_files_on_rename,
+            filename_char_replacements,
+            last_folder,
+            reload_last_folder_on_startup,
+            scan_subdirectories,
+            auto_save_on_batch,
+            auto_save_on_selection_change,
+            show_tag_panel,
+            natural_sorting,
+            show_grid_lines,
+            favorite_directory,
+            list_chapters_as_files,
+            library_enabled,
+            library_include_dirs,
+            editor_panel_width,
+            show_only_dirty,
+            cover_keep_aspect_ratio,
+            tag_config,
+            preserve_mtime,
+            playlist_batch_pattern,
+            locale,
+            numbering_options,
+            recent_folders,
+            filter_history,
+            filter_entries,
+            pattern_history,
+            favorite_patterns
+        );
+    };
 }
 
 fn load_kv_field<T: DeserializeOwned>(
@@ -64,61 +87,6 @@ fn save_kv_field<T: Serialize>(
 }
 
 impl LibraryDb {
-    pub fn record_history_item(
-        &self,
-        kind: HistoryKind,
-        value: &str,
-        pinned: bool,
-    ) -> Result<(), String> {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            return Ok(());
-        }
-        let now = unix_now_secs();
-        self.conn
-            .execute(
-                "INSERT INTO history_entries (kind, value, use_count, last_used_at, pinned)
-                 VALUES (?1, ?2, 1, ?3, ?4)
-                 ON CONFLICT(kind, value) DO UPDATE SET
-                     use_count = history_entries.use_count + 1,
-                     last_used_at = excluded.last_used_at,
-                     pinned = MAX(history_entries.pinned, excluded.pinned)",
-                params![kind.as_str(), trimmed, now, i64::from(pinned)],
-            )
-            .map_err(|e| format!("Failed recording history entry: {e}"))?;
-        Ok(())
-    }
-
-    pub fn list_history_items(
-        &self,
-        kind: HistoryKind,
-        limit: usize,
-    ) -> Result<Vec<HistoryItem>, String> {
-        let mut stmt = self
-            .conn
-            .prepare_cached(
-                "SELECT value, use_count, last_used_at, pinned
-                 FROM history_entries
-                 WHERE kind = ?1
-                 ORDER BY pinned DESC, last_used_at DESC, use_count DESC
-                 LIMIT ?2",
-            )
-            .map_err(|e| format!("Prepare history query failed: {e}"))?;
-        let rows = stmt
-            .query_map(params![kind.as_str(), limit.clamp(1, 500) as i64], |r| {
-                Ok(HistoryItem {
-                    value: r.get(0)?,
-                    use_count: r.get(1)?,
-                    last_used_at: r.get(2)?,
-                    pinned: r.get::<_, i64>(3)? != 0,
-                })
-            })
-            .map_err(|e| format!("Execute history query failed: {e}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Read history row failed: {e}"))?;
-        Ok(rows)
-    }
-
     pub fn save_app_settings(&mut self, s: &AppSettings) -> Result<(), String> {
         let now = unix_now_secs();
         let tx = self
@@ -136,47 +104,12 @@ impl LibraryDb {
                 )
                 .map_err(|e| format!("Prepare app_config upsert failed: {e}"))?;
 
-            save_kv_field(&mut kv, "theme", &s.theme, now)?;
-            save_kv_field(&mut kv, "custom_genres", &s.custom_genres, now)?;
-            save_kv_field(&mut kv, "use_only_custom_genres", &s.use_only_custom_genres, now)?;
-            save_kv_field(&mut kv, "show_filter_bar", &s.show_filter_bar, now)?;
-            save_kv_field(&mut kv, "filter_auto_apply", &s.filter_auto_apply, now)?;
-            save_kv_field(&mut kv, "tag_to_filename_pattern", &s.tag_to_filename_pattern, now)?;
-            save_kv_field(&mut kv, "filename_to_tag_pattern", &s.filename_to_tag_pattern, now)?;
-            save_kv_field(&mut kv, "f2f_from_pattern", &s.f2f_from_pattern, now)?;
-            save_kv_field(&mut kv, "f2f_to_pattern", &s.f2f_to_pattern, now)?;
-            save_kv_field(&mut kv, "t2t_target_field", &s.t2t_target_field, now)?;
-            save_kv_field(&mut kv, "t2t_pattern", &s.t2t_pattern, now)?;
-            save_kv_field(&mut kv, "text_to_tag_pattern", &s.text_to_tag_pattern, now)?;
-            save_kv_field(&mut kv, "pad_track_in_pattern", &s.pad_track_in_pattern, now)?;
-            save_kv_field(&mut kv, "prune_empty_dirs_on_move", &s.prune_empty_dirs_on_move, now)?;
-            save_kv_field(&mut kv, "move_companion_files_on_rename", &s.move_companion_files_on_rename, now)?;
-            save_kv_field(&mut kv, "filename_char_replacements", &s.filename_char_replacements, now)?;
-            save_kv_field(&mut kv, "last_folder", &s.last_folder, now)?;
-            save_kv_field(&mut kv, "reload_last_folder_on_startup", &s.reload_last_folder_on_startup, now)?;
-            save_kv_field(&mut kv, "scan_subdirectories", &s.scan_subdirectories, now)?;
-            save_kv_field(&mut kv, "auto_save_on_batch", &s.auto_save_on_batch, now)?;
-            save_kv_field(&mut kv, "auto_save_on_selection_change", &s.auto_save_on_selection_change, now)?;
-            save_kv_field(&mut kv, "show_tag_panel", &s.show_tag_panel, now)?;
-            save_kv_field(&mut kv, "natural_sorting", &s.natural_sorting, now)?;
-            save_kv_field(&mut kv, "show_grid_lines", &s.show_grid_lines, now)?;
-            save_kv_field(&mut kv, "favorite_directory", &s.favorite_directory, now)?;
-            save_kv_field(&mut kv, "list_chapters_as_files", &s.list_chapters_as_files, now)?;
-            save_kv_field(&mut kv, "library_enabled", &s.library_enabled, now)?;
-            save_kv_field(&mut kv, "library_include_dirs", &s.library_include_dirs, now)?;
-            save_kv_field(&mut kv, "editor_panel_width", &s.editor_panel_width, now)?;
-            save_kv_field(&mut kv, "show_only_dirty", &s.show_only_dirty, now)?;
-            save_kv_field(&mut kv, "cover_keep_aspect_ratio", &s.cover_keep_aspect_ratio, now)?;
-            save_kv_field(&mut kv, "tag_config", &s.tag_config, now)?;
-            save_kv_field(&mut kv, "preserve_mtime", &s.preserve_mtime, now)?;
-            save_kv_field(&mut kv, "playlist_batch_pattern", &s.playlist_batch_pattern, now)?;
-            save_kv_field(&mut kv, "locale", &s.locale, now)?;
-            save_kv_field(&mut kv, "numbering_options", &s.numbering_options, now)?;
-            save_kv_field(&mut kv, "recent_folders", &s.recent_folders, now)?;
-            save_kv_field(&mut kv, "filter_history", &s.filter_history, now)?;
-            save_kv_field(&mut kv, "filter_entries", &s.filter_entries, now)?;
-            save_kv_field(&mut kv, "pattern_history", &s.pattern_history, now)?;
-            save_kv_field(&mut kv, "favorite_patterns", &s.favorite_patterns, now)?;
+            macro_rules! save_fields {
+                ($($field:ident),+) => {
+                    $(save_kv_field(&mut kv, stringify!($field), &s.$field, now)?;)+
+                };
+            }
+            for_each_scalar_setting!(save_fields);
         }
 
         // Normalized collections
@@ -289,47 +222,12 @@ impl LibraryDb {
         let map: std::collections::HashMap<String, String> = rows.into_iter().collect();
         let mut s = AppSettings::default();
 
-        load_kv_field(&map, "theme", &mut s.theme);
-        load_kv_field(&map, "custom_genres", &mut s.custom_genres);
-        load_kv_field(&map, "use_only_custom_genres", &mut s.use_only_custom_genres);
-        load_kv_field(&map, "show_filter_bar", &mut s.show_filter_bar);
-        load_kv_field(&map, "filter_auto_apply", &mut s.filter_auto_apply);
-        load_kv_field(&map, "tag_to_filename_pattern", &mut s.tag_to_filename_pattern);
-        load_kv_field(&map, "filename_to_tag_pattern", &mut s.filename_to_tag_pattern);
-        load_kv_field(&map, "f2f_from_pattern", &mut s.f2f_from_pattern);
-        load_kv_field(&map, "f2f_to_pattern", &mut s.f2f_to_pattern);
-        load_kv_field(&map, "t2t_target_field", &mut s.t2t_target_field);
-        load_kv_field(&map, "t2t_pattern", &mut s.t2t_pattern);
-        load_kv_field(&map, "text_to_tag_pattern", &mut s.text_to_tag_pattern);
-        load_kv_field(&map, "pad_track_in_pattern", &mut s.pad_track_in_pattern);
-        load_kv_field(&map, "prune_empty_dirs_on_move", &mut s.prune_empty_dirs_on_move);
-        load_kv_field(&map, "move_companion_files_on_rename", &mut s.move_companion_files_on_rename);
-        load_kv_field(&map, "filename_char_replacements", &mut s.filename_char_replacements);
-        load_kv_field(&map, "last_folder", &mut s.last_folder);
-        load_kv_field(&map, "reload_last_folder_on_startup", &mut s.reload_last_folder_on_startup);
-        load_kv_field(&map, "scan_subdirectories", &mut s.scan_subdirectories);
-        load_kv_field(&map, "auto_save_on_batch", &mut s.auto_save_on_batch);
-        load_kv_field(&map, "auto_save_on_selection_change", &mut s.auto_save_on_selection_change);
-        load_kv_field(&map, "show_tag_panel", &mut s.show_tag_panel);
-        load_kv_field(&map, "natural_sorting", &mut s.natural_sorting);
-        load_kv_field(&map, "show_grid_lines", &mut s.show_grid_lines);
-        load_kv_field(&map, "favorite_directory", &mut s.favorite_directory);
-        load_kv_field(&map, "list_chapters_as_files", &mut s.list_chapters_as_files);
-        load_kv_field(&map, "library_enabled", &mut s.library_enabled);
-        load_kv_field(&map, "library_include_dirs", &mut s.library_include_dirs);
-        load_kv_field(&map, "editor_panel_width", &mut s.editor_panel_width);
-        load_kv_field(&map, "show_only_dirty", &mut s.show_only_dirty);
-        load_kv_field(&map, "cover_keep_aspect_ratio", &mut s.cover_keep_aspect_ratio);
-        load_kv_field(&map, "tag_config", &mut s.tag_config);
-        load_kv_field(&map, "preserve_mtime", &mut s.preserve_mtime);
-        load_kv_field(&map, "playlist_batch_pattern", &mut s.playlist_batch_pattern);
-        load_kv_field(&map, "locale", &mut s.locale);
-        load_kv_field(&map, "numbering_options", &mut s.numbering_options);
-        load_kv_field(&map, "recent_folders", &mut s.recent_folders);
-        load_kv_field(&map, "filter_history", &mut s.filter_history);
-        load_kv_field(&map, "filter_entries", &mut s.filter_entries);
-        load_kv_field(&map, "pattern_history", &mut s.pattern_history);
-        load_kv_field(&map, "favorite_patterns", &mut s.favorite_patterns);
+        macro_rules! load_fields {
+            ($($field:ident),+) => {
+                $(load_kv_field(&map, stringify!($field), &mut s.$field);)+
+            };
+        }
+        for_each_scalar_setting!(load_fields);
 
         if let Some(groups) = self.load_ordered_json::<ActionGroup>("SELECT payload_json FROM action_groups ORDER BY ord ASC")?
             && !groups.is_empty()
@@ -383,3 +281,37 @@ impl LibraryDb {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn granular_app_settings_isolates_corrupt_key_and_tracks_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("cfg.db");
+        let mut db = LibraryDb::open(&db_path).unwrap();
+
+        let mut s = AppSettings::default();
+        s.playlist_batch_pattern = "p.m3u".to_string();
+        s.recent_folders = vec!["C:/Music/A".to_string(), "C:/Music/B".to_string()];
+        db.save_app_settings(&s).unwrap();
+
+        // Corrupt just one unrelated key; all other settings must survive!
+        db.conn
+            .execute(
+                "UPDATE app_config SET value_json = '{not valid' WHERE key = 'theme'",
+                [],
+            )
+            .unwrap();
+
+        let loaded = db.load_app_settings().unwrap().unwrap();
+        assert_eq!(loaded.playlist_batch_pattern, "p.m3u");
+        assert_eq!(loaded.theme, AppSettings::default().theme);
+
+        db.record_history_item(HistoryKind::RecentFolder, "C:/Music/A", false)
+            .unwrap();
+        let items = db.list_history_items(HistoryKind::RecentFolder, 10).unwrap();
+        assert_eq!(items[0].value, "C:/Music/A");
+        assert!(items[0].use_count >= 2);
+    }
+}

@@ -9,7 +9,7 @@ impl KrateApp {
     pub(super) fn handle_shortcuts_and_dnd(&mut self, ctx: &egui::Context) {
         let wants_kb = ctx.egui_wants_keyboard_input();
         let no_dialog = self.dialogs.active == ActiveDialog::None;
-        let list_focused = !wants_kb && no_dialog && self.inline_edit.is_none();
+        let list_focused = !wants_kb && no_dialog && self.table.inline_edit.is_none();
 
         let (
             ctrl_s,
@@ -110,7 +110,7 @@ impl KrateApp {
             let alt_pgup = !wants_kb && alt && i.key_pressed(egui::Key::PageUp);
             let alt_pgdn = !wants_kb && alt && i.key_pressed(egui::Key::PageDown);
             let f2_key = list_focused && i.key_pressed(egui::Key::F2);
-            let f3_key = no_dialog && self.inline_edit.is_none() && i.key_pressed(egui::Key::F3);
+            let f3_key = no_dialog && self.table.inline_edit.is_none() && i.key_pressed(egui::Key::F3);
             let f5_key = i.key_pressed(egui::Key::F5);
             let del_key = list_focused && !cmd && i.key_pressed(egui::Key::Delete);
             let ctrl_del_key = list_focused && cmd && i.key_pressed(egui::Key::Delete);
@@ -327,7 +327,7 @@ impl KrateApp {
             && let Some(first) = self.ws.selected_tracks_in_display_order().first()
         {
             let id = first.id;
-            let field = self.last_clicked_edit_field.clone();
+            let field = self.table.last_clicked_edit_field.clone();
             self.start_inline_edit(id, &field);
         }
         if ctrl_a {
@@ -343,7 +343,7 @@ impl KrateApp {
             self.invalidate_selection_caches();
         }
         if !dropped.is_empty() {
-            let over_cover = match (self.cover_drop_rect, drop_pos) {
+            let over_cover = match (self.covers.drop_rect, drop_pos) {
                 (Some(r), Some(pos)) => r.contains(pos),
                 _ => false,
             };

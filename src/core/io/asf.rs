@@ -490,22 +490,6 @@ pub fn save_asf_tags_with_mappings(
     out.extend_from_slice(&ecdesc);
     out.extend_from_slice(&bytes[old_header_size..]);
 
-    let tmp_path = path.with_extension("krate_tmp");
-    fs::write(&tmp_path, out).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp ASF file");
-        }
-        format!("Failed to write temp ASF/WMA ({}): {e}", tmp_path.display())
-    })?;
-    fs::rename(&tmp_path, path).map_err(|e| {
-        if let Err(rm_err) = fs::remove_file(&tmp_path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(tmp = %tmp_path.display(), error = %rm_err, "Failed cleaning up temp ASF file after rename failure");
-        }
-        format!("Failed to save ASF/WMA ({}): {e}", path.display())
-    })
+    crate::core::fs_ops::write_file_atomic(path, &out, "ASF/WMA")
 }
 

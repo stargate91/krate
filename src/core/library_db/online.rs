@@ -218,3 +218,103 @@ impl LibraryDb {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::core::model::CoverKind;
+    use crate::core::online_types::{MbReleaseDetail, MbReleaseSummary, MbTrackEntry};
+
+    #[test]
+    fn online_cache_and_fingerprint_roundtrip_and_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("online.db");
+        let audio_path = dir.path().join("track.flac");
+        fs::write(&audio_path, b"fLaC1234").unwrap();
+
+        let mut db = LibraryDb::open(&db_path).unwrap();
+        db.upsert_fingerprint(&audio_path, 212, "AQAA...fp").unwrap();
+        let (dur, fp) = db.get_fingerprint(&audio_path).expect("fingerprint hit");
+        assert_eq!(dur, 212);
+        assert_eq!(fp, "AQAA...fp");
+
+        let summaries = vec![MbReleaseSummary {
+            id: "rel-1".to_string(),
+            title: "Album X".to_string(),
+            artist: "Artist Y".to_string(),
+            date: "2024".to_string(),
+            country: "US".to_string(),
+            track_count: 10,
+            score: 98,
+            label: "Label".to_string(),
+            catalog_no: "CAT-1".to_string(),
+            ..Default::default()
+        }];
+        db.put_online_search("search|MusicBrainz|artist y|album x", "MusicBrainz", &summaries)
+            .unwrap();
+        let cached_search = db
+            .get_online_search("search|MusicBrainz|artist y|album x")
+            .expect("online search cache hit");
+        assert_eq!(cached_search.len(), 1);
+        assert_eq!(cached_search[0].id, "rel-1");
+
+        let detail = MbReleaseDetail {
+            id: "rel-1".to_string(),
+            title: "Album X".to_string(),
+            artist: "Artist Y".to_string(),
+            year: "2024".to_string(),
+            genre: "Electronic".to_string(),
+            label: "Label".to_string(),
+            catalog_no: "CAT-1".to_string(),
+            country: "US".to_string(),
+            barcode: "123".to_string(),
+            release_type: "Album".to_string(),
+            mb_album_id: "rel-1".to_string(),
+            mb_artist_id: "art-1".to_string(),
+            release_group_id: "rg-1".to_string(),
+            tracks: vec![MbTrackEntry {
+                disc: 1,
+                position: 1,
+                total_in_disc: 1,
+                title: "Intro".to_string(),
+                artist: "Artist Y".to_string(),
+                length_ms: Some(180_000),
+                recording_id: "rec-1".to_string(),
+                track_mbid: "trk-1".to_string(),
+                isrc: "US123".to_string(),
+            }],
+            disc_total: 1,
+            credits: vec![],
+            ..Default::default()
+        };
+        let png_1x1 = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let art = CoverArt::from_bytes_typed(CoverKind::Front, "image/png", png_1x1);
+        db.put_online_release(
+            "release|MusicBrainz|rel-1|cov=true",
+            "MusicBrainz",
+            &detail,
+            Some(std::slice::from_ref(&art)),
+        )
+        .unwrap();
+
+        let (loaded_det, loaded_covs) = db
+            .get_online_release("release|MusicBrainz|rel-1|cov=true")
+            .expect("online release hit");
+        assert_eq!(loaded_det.title, "Album X");
+        assert_eq!(loaded_covs.unwrap().len(), 1);
+
+        let pruned = db
+            .prune_expired_online_cache(unix_now_secs() + 100 * 24 * 3600)
+            .unwrap();
+        assert_eq!(pruned, 2);
+        assert!(db.get_online_search("search|MusicBrainz|artist y|album x").is_none());
+    }
+}
+

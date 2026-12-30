@@ -54,7 +54,7 @@ impl KrateApp {
         match AppSettings::import_settings_json(&text) {
             Ok(imported) => {
                 self.settings = imported;
-                self.editor_sync_needed = true;
+                self.editor.sync_needed = true;
                 self.ws.view_dirty = true;
                 self.status_message = "Settings imported.".to_string();
             }
@@ -108,7 +108,7 @@ impl KrateApp {
             Ok((imported, cnt)) => {
                 self.settings = imported;
                 self.reload_external_definitions();
-                self.editor_sync_needed = true;
+                self.editor.sync_needed = true;
                 self.ws.view_dirty = true;
                 self.status_message = format!("Restored full config backup ({cnt} files).");
             }
