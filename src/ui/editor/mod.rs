@@ -5,6 +5,7 @@ use eframe::egui;
 
 use crate::core::settings::{FieldSize, TagInputKind};
 use crate::ui::KrateApp;
+use crate::ui::combo_input::combo_text_input;
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 
@@ -161,22 +162,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                 ui.add_space(4.0);
                 // Directory switcher (Mp3tag-style position above Cover Art)
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Directory").small());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("...").on_hover_text("Change Directory").clicked() {
-                            app.open_folder_dialog(false);
-                        }
-                        if ui
-                            .checkbox(&mut app.settings.scan_subdirectories, "Subdirs")
-                            .on_hover_text("Include subdirectories when scanning")
-                            .changed()
-                            && !app.last_scan_paths.is_empty()
-                        {
-                            app.refresh_workspace();
-                        }
-                    });
-                });
+                ui.label(egui::RichText::new("Directory").small());
                 let mut picked_recent: Option<std::path::PathBuf> = None;
                 let dir_full = app
                     .settings
@@ -212,12 +198,9 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .wrap_mode(egui::TextWrapMode::Truncate)
                     .selected_text(dir_label)
                     .show_ui(ui, |ui| {
-                        if ui.button("Browse Folder...").clicked() {
-                            app.open_folder_dialog(false);
-                            ui.close();
-                        }
-                        if !app.settings.recent_folders.is_empty() {
-                            ui.separator();
+                        if app.settings.recent_folders.is_empty() {
+                            ui.add_enabled(false, egui::Label::new("(No recent folders)"));
+                        } else {
                             for rec in &app.settings.recent_folders {
                                 let selected = rec.eq_ignore_ascii_case(&dir_full);
                                 if ui.selectable_label(selected, rec).clicked() {
@@ -387,101 +370,65 @@ fn render_panel_field(
     }
 
     let edit_id = ui.make_persistent_id(("tag_panel_input", field_idx, &key));
-    let has_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
-    let stroke = if has_focus {
-        ui.visuals().selection.stroke
-    } else {
-        ui.visuals().widgets.inactive.bg_stroke
-    };
-
-    let mut text_changed = false;
-    let frame_margin_x = 4.0;
-    let chevron_w = 18.0;
-    let inner_avail = (ui.available_width() - frame_margin_x * 2.0 - 2.0).max(36.0);
-    let text_w = (inner_avail - chevron_w - 2.0).max(16.0);
-
-    egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .stroke(stroke)
-        .corner_radius(3.0)
-        .inner_margin(egui::Margin::symmetric(4, 1))
-        .show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 18.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let buf = app.editor_buffers.entry(key.clone()).or_default();
-                let mut edit = egui::TextEdit::singleline(buf)
-                    .id(edit_id)
-                    .frame(egui::Frame::NONE)
-                    .desired_width(text_w);
-                if is_keep {
-                    edit = edit.hint_text("<keep>");
-                }
-                if ui.add(edit).changed() {
-                    text_changed = true;
-                }
-
-                ui.scope(|ui| {
-                    let w = &mut ui.visuals_mut().widgets;
-                    w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-                    w.inactive.bg_fill = egui::Color32::TRANSPARENT;
-                    w.inactive.bg_stroke = egui::Stroke::NONE;
-                    ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
-                    ui.spacing_mut().interact_size = egui::vec2(chevron_w, 18.0);
-
-                    ui.menu_button("▾", |ui| {
-                        ui.set_min_width(170.0);
-                        if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
-                            revert_to_keep = true;
-                            ui.close();
-                        }
-                        if ui.button("<blank>").clicked() {
-                            picked_val = Some(String::new());
-                            ui.close();
-                        }
-                        if kind == TagInputKind::GenreCombo {
-                            let genres = collect_genre_options(app);
-                            if !genres.is_empty() {
-                                ui.separator();
-                                krate_scroll_vertical(
-                                    ui,
-                                    ("editor_genre_combo", key.as_str()),
-                                    Some(220.0),
-                                    |ui| {
-                                        for g in genres {
-                                            if ui.button(&g).clicked() {
-                                                picked_val = Some(g);
-                                                ui.close();
-                                            }
-                                        }
-                                    },
-                                );
+    let mut buf = app.editor_buffers.remove(&key).unwrap_or_default();
+    let resp = combo_text_input(
+        ui,
+        edit_id,
+        &mut buf,
+        None,
+        is_keep.then_some("<keep>"),
+        "Pick <keep>, <blank>, or existing value",
+        170.0,
+        |ui, _popup_w| {
+            if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
+                revert_to_keep = true;
+                ui.close();
+            }
+            if ui.button("<blank>").clicked() {
+                picked_val = Some(String::new());
+                ui.close();
+            }
+            if kind == TagInputKind::GenreCombo {
+                let genres = collect_genre_options(app);
+                if !genres.is_empty() {
+                    ui.separator();
+                    krate_scroll_vertical(
+                        ui,
+                        ("editor_genre_combo", key.as_str()),
+                        Some(220.0),
+                        |ui| {
+                            for g in genres {
+                                if ui.button(&g).clicked() {
+                                    picked_val = Some(g);
+                                    ui.close();
+                                }
                             }
-                        } else {
-                            let hist_vals = collect_field_history_values(app, &key);
-                            if !hist_vals.is_empty() {
-                                ui.separator();
-                                krate_scroll_vertical(
-                                    ui,
-                                    ("editor_field_hist", key.as_str()),
-                                    Some(200.0),
-                                    |ui| {
-                                        for hv in hist_vals {
-                                            if ui.button(&hv).clicked() {
-                                                picked_val = Some(hv);
-                                                ui.close();
-                                            }
-                                        }
-                                    },
-                                );
+                        },
+                    );
+                }
+            } else {
+                let hist_vals = collect_field_history_values(app, &key);
+                if !hist_vals.is_empty() {
+                    ui.separator();
+                    krate_scroll_vertical(
+                        ui,
+                        ("editor_field_hist", key.as_str()),
+                        Some(200.0),
+                        |ui| {
+                            for hv in hist_vals {
+                                if ui.button(&hv).clicked() {
+                                    picked_val = Some(hv);
+                                    ui.close();
+                                }
                             }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Pick <keep>, <blank>, or existing value");
-                });
-            });
-        });
+                        },
+                    );
+                }
+            }
+        },
+    );
+    let text_changed = resp.changed();
+    app.editor_buffers.insert(key.clone(), buf);
 
     if revert_to_keep {
         revert_field_in_selection(app, &key, &label);

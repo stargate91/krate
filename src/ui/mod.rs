@@ -1,3 +1,4 @@
+pub mod combo_input;
 pub mod commands;
 pub mod cover_preview;
 pub mod definitions;
