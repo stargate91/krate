@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
+use egui_extras::{Column, TableBuilder};
 
 use crate::core::cover_ops::load_cover_from_image_file_typed;
 use crate::core::model::{CoverArt, CoverKind};
@@ -27,35 +28,34 @@ pub struct ManageCoversDialogState {
     pub description_draft: String,
 }
 
-fn paint_presence_badge(
-    ui: &mut egui::Ui,
-    present_count: usize,
-    total_selected: usize,
-) {
+fn paint_presence_badge(ui: &mut egui::Ui, present_count: usize, total_selected: usize) {
     let all_present = total_selected > 0 && present_count >= total_selected;
     let color = ui.visuals().text_color();
-    ui.vertical_centered(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-        let p = ui.painter();
-        let c = rect.center();
-        let r = 5.5;
-        if all_present {
-            p.circle_filled(c, r, color);
-        } else {
-            p.circle_stroke(c, r, egui::Stroke::new(1.3, color));
-            // Fill left half to match Mp3tag's partial-presence indicator
-            let steps = 16;
-            let mut pts = Vec::with_capacity(steps + 2);
-            pts.push(c);
-            for i in 0..=steps {
-                let angle = std::f32::consts::FRAC_PI_2
-                    + (i as f32 / steps as f32) * std::f32::consts::PI;
-                pts.push(egui::pos2(c.x + r * angle.cos(), c.y + r * angle.sin()));
+    ui.allocate_ui_with_layout(
+        egui::vec2(26.0, 40.0),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            let p = ui.painter();
+            let c = rect.center();
+            let r = 5.5;
+            if all_present {
+                p.circle_filled(c, r, color);
+            } else {
+                p.circle_stroke(c, r, egui::Stroke::new(1.3, color));
+                let steps = 16;
+                let mut pts = Vec::with_capacity(steps + 2);
+                pts.push(c);
+                for i in 0..=steps {
+                    let angle = std::f32::consts::FRAC_PI_2
+                        + (i as f32 / steps as f32) * std::f32::consts::PI;
+                    pts.push(egui::pos2(c.x + r * angle.cos(), c.y + r * angle.sin()));
+                }
+                p.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
             }
-            p.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-        }
-        ui.label(egui::RichText::new(present_count.to_string()).small());
-    });
+            ui.label(egui::RichText::new(present_count.to_string()).small());
+        },
+    );
 }
 
 fn aspect_thumb_size(art: &CoverArt, max_dim: f32, keep_aspect: bool) -> egui::Vec2 {
@@ -85,11 +85,11 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "manage_covers_v3",
+        "manage_covers_v4",
         "Manage Covers",
         &mut open,
-        [520.0, 400.0],
-        [430.0, 300.0],
+        [540.0, 400.0],
+        [440.0, 300.0],
     )
     .show(ctx, |ui| {
         let sel = app
@@ -150,44 +150,46 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             .show_separator_line(false)
             .exact_size(btn_col_w + 8.0)
             .show(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(btn_col_w);
                     let btn_size = egui::vec2(btn_col_w, 24.0);
                     if ui.add_sized(btn_size, egui::Button::new("Add...")).clicked() {
                         add_clicked = true;
                     }
                     if ui
-                        .add_enabled(
-                            sel.is_some(),
-                            egui::Button::new("Remove").min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some(), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new("Remove"))
+                        })
+                        .inner
                         .clicked()
                     {
                         remove_clicked = true;
                     }
                     if ui
-                        .add_enabled(
-                            sel.is_some(),
-                            egui::Button::new("Replace...").min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some(), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new("Replace..."))
+                        })
+                        .inner
                         .clicked()
                     {
                         replace_clicked = true;
                     }
                     ui.add_space(16.0);
                     if ui
-                        .add_enabled(
-                            sel.is_some_and(|i| i > 0),
-                            egui::Button::new(s.btn_move_up).min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some_and(|i| i > 0), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new(s.btn_move_up))
+                        })
+                        .inner
                         .clicked()
                     {
                         move_delta = Some(-1);
                     }
                     if ui
-                        .add_enabled(
+                        .add_enabled_ui(
                             sel.is_some_and(|i| i + 1 < app.dialogs.covers.slots.len()),
-                            egui::Button::new(s.btn_move_down).min_size(btn_size),
+                            |ui| ui.add_sized(btn_size, egui::Button::new(s.btn_move_down)),
                         )
+                        .inner
                         .clicked()
                     {
                         move_delta = Some(1);
@@ -195,7 +197,6 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 });
             });
 
-        let mut row_ctx_action: Option<(usize, RowCoverAction)> = None;
         enum RowCoverAction {
             Extract,
             Copy,
@@ -205,6 +206,7 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             Remove,
             Replace,
         }
+        let mut row_ctx_action: Option<(usize, RowCoverAction)> = None;
 
         dialog_scroll_box(ui, "manage_covers_scroll", |ui| {
             let len = app.dialogs.covers.slots.len();
@@ -219,19 +221,20 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             }
 
             let total_sel = app.dialogs.covers.total_selected;
-            let tokens = rack_ui::theme_tokens(ctx);
-            ui.horizontal(|ui| {
-                ui.add_space(28.0);
-                ui.add_sized([74.0, 18.0], egui::Label::new(egui::RichText::new("Cover").strong()));
-                ui.strong("Metadata");
-            });
-            ui.separator();
 
+            struct PreparedRow {
+                tex_id: egui::TextureId,
+                thumb_sz: egui::Vec2,
+                present_count: usize,
+                mime: String,
+                dims: String,
+                kb: usize,
+                kind: CoverKind,
+                desc: String,
+            }
+            let mut rows_data = Vec::with_capacity(len);
             for idx in 0..len {
-                let is_sel = app.dialogs.covers.selected_idx == Some(idx);
                 let art = &app.dialogs.covers.slots[idx].art;
-                let present_count = app.dialogs.covers.slots[idx].track_ids.len();
-
                 let tex_key = format!("mc_{idx}_{}", art.data.len());
                 let tex_id = ensure_cached_thumbnail_texture(
                     ctx,
@@ -240,99 +243,118 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     &art.data,
                     96,
                 );
-                let thumb_sz = aspect_thumb_size(art, 68.0, keep_aspect);
+                let thumb_sz = aspect_thumb_size(art, 64.0, keep_aspect);
                 let dims = match (art.width, art.height) {
                     (Some(w), Some(h)) => format!("{w}x{h}"),
                     _ => "?".to_string(),
                 };
-                let current_kind = art.pic_type;
-                let mime = art.mime_type.clone();
-                let kb = art.size_kb();
-                let desc = art.description.clone();
+                rows_data.push(PreparedRow {
+                    tex_id,
+                    thumb_sz,
+                    present_count: app.dialogs.covers.slots[idx].track_ids.len(),
+                    mime: art.mime_type.clone(),
+                    dims,
+                    kb: art.size_kb(),
+                    kind: art.pic_type,
+                    desc: art.description.clone(),
+                });
+            }
 
-                let row_frame = if is_sel {
-                    egui::Frame::new()
-                        .fill(tokens.accent.gamma_multiply(0.18))
-                        .inner_margin(egui::Margin::symmetric(4, 4))
-                        .corner_radius(4.0)
-                } else {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 4))
-                };
+            TableBuilder::new(ui)
+                .id_salt("manage_covers_table")
+                .striped(true)
+                .sense(egui::Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::exact(30.0).clip(true))
+                .column(Column::exact(72.0).clip(true))
+                .column(Column::remainder().at_least(120.0).clip(true))
+                .header(22.0, |mut header| {
+                    header.col(|_| {});
+                    header.col(|ui| {
+                        ui.strong("Cover");
+                    });
+                    header.col(|ui| {
+                        ui.strong("Metadata");
+                    });
+                })
+                .body(|body| {
+                    body.rows(74.0, len, |mut row| {
+                        let idx = row.index();
+                        let r = &rows_data[idx];
+                        let is_sel = app.dialogs.covers.selected_idx == Some(idx);
+                        row.set_selected(is_sel);
 
-                let frame_resp = row_frame.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        paint_presence_badge(ui, present_count, total_sel);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(72.0, 72.0),
-                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            |ui| {
-                                ui.image((tex_id, thumb_sz));
-                            },
-                        );
-                        ui.vertical(|ui| {
-                            ui.label(&mime);
-                            ui.label(&dims);
-                            ui.label(format!("{kb} KB"));
-                            ui.label(current_kind.label());
-                            if !desc.trim().is_empty() {
-                                ui.label(
-                                    egui::RichText::new(&desc)
-                                        .small()
-                                        .italics()
-                                        .color(ui.visuals().weak_text_color()),
-                                );
+                        row.col(|ui| {
+                            paint_presence_badge(ui, r.present_count, total_sel);
+                        });
+                        row.col(|ui| {
+                            ui.image((r.tex_id, r.thumb_sz));
+                        });
+                        row.col(|ui| {
+                            ui.vertical(|ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(&r.mime).small()).truncate());
+                                ui.add(egui::Label::new(egui::RichText::new(&r.dims).small()).truncate());
+                                ui.add(egui::Label::new(egui::RichText::new(format!("{} KB", r.kb)).small()).truncate());
+                                ui.add(egui::Label::new(egui::RichText::new(r.kind.label()).small()).truncate());
+                                if !r.desc.trim().is_empty() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&r.desc)
+                                                .small()
+                                                .italics()
+                                                .color(ui.visuals().weak_text_color()),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                            });
+                        });
+
+                        let resp = row.response();
+                        if resp.clicked() {
+                            app.dialogs.covers.selected_idx = Some(idx);
+                        }
+                        let cur_kind = r.kind;
+                        let present_cnt = r.present_count;
+                        resp.context_menu(|ui| {
+                            app.dialogs.covers.selected_idx = Some(idx);
+                            if ui.button("Replace...").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::Replace));
+                                ui.close();
+                            }
+                            if ui.button("Remove").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::Remove));
+                                ui.close();
+                            }
+                            if ui.button("Extract...").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::Extract));
+                                ui.close();
+                            }
+                            if present_cnt < total_sel && ui.button("Apply to all selected").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::ApplyAll));
+                                ui.close();
+                            }
+                            ui.separator();
+                            ui.menu_button("Set cover type", |ui| {
+                                for k in CoverKind::ALL {
+                                    if ui.radio(k == cur_kind, k.label()).clicked() {
+                                        row_ctx_action = Some((idx, RowCoverAction::SetKind(k)));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            if ui.button("Set cover description...").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::EditDescription));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Copy").clicked() {
+                                row_ctx_action = Some((idx, RowCoverAction::Copy));
+                                ui.close();
                             }
                         });
                     });
                 });
-
-                let interact = ui.interact(
-                    frame_resp.response.rect,
-                    ui.make_persistent_id(("mc_row_click", idx)),
-                    egui::Sense::click(),
-                );
-                if interact.clicked() {
-                    app.dialogs.covers.selected_idx = Some(idx);
-                }
-                interact.context_menu(|ui| {
-                    app.dialogs.covers.selected_idx = Some(idx);
-                    if ui.button("Replace...").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::Replace));
-                        ui.close();
-                    }
-                    if ui.button("Remove").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::Remove));
-                        ui.close();
-                    }
-                    if ui.button("Extract...").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::Extract));
-                        ui.close();
-                    }
-                    if present_count < total_sel && ui.button("Apply to all selected").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::ApplyAll));
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.menu_button("Set cover type", |ui| {
-                        for k in CoverKind::ALL {
-                            if ui.radio(k == current_kind, k.label()).clicked() {
-                                row_ctx_action = Some((idx, RowCoverAction::SetKind(k)));
-                                ui.close();
-                            }
-                        }
-                    });
-                    if ui.button("Set cover description...").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::EditDescription));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Copy").clicked() {
-                        row_ctx_action = Some((idx, RowCoverAction::Copy));
-                        ui.close();
-                    }
-                });
-            }
         });
 
         if add_clicked
@@ -456,8 +478,8 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
     if app.dialogs.covers.description_modal_open {
         let mut desc_open = true;
-        let mut desc_ok = false;
-        let mut desc_cancel = false;
+        let mut ok_clicked = false;
+        let mut cancel_clicked = false;
         dialog_window(
             ctx,
             "manage_covers_desc_modal",
@@ -473,26 +495,26 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     .desired_width(f32::INFINITY),
             );
             if te.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
-                desc_ok = true;
+                ok_clicked = true;
             }
             ui.add_space(8.0);
             dialog_footer(ui, |ui| {
                 if ui.button(s.btn_cancel).clicked() {
-                    desc_cancel = true;
+                    cancel_clicked = true;
                 }
                 if ui.button(s.btn_ok).clicked() {
-                    desc_ok = true;
+                    ok_clicked = true;
                 }
             });
         });
-        if desc_ok {
+        if ok_clicked {
             if let Some(idx) = app.dialogs.covers.selected_idx
                 && let Some(slot) = app.dialogs.covers.slots.get_mut(idx)
             {
                 slot.art.description = app.dialogs.covers.description_draft.trim().to_string();
             }
             app.dialogs.covers.description_modal_open = false;
-        } else if desc_cancel || !desc_open {
+        } else if cancel_clicked || !desc_open {
             app.dialogs.covers.description_modal_open = false;
         }
     }

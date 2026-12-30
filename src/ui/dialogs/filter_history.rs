@@ -159,7 +159,8 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
             .show_separator_line(false)
             .exact_size(btn_col_w + 8.0)
             .show(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(btn_col_w);
                     let btn_size = egui::vec2(btn_col_w, 24.0);
                     if ui.add_sized(btn_size, egui::Button::new(s.btn_new)).clicked() {
                         let insert_at = state
@@ -171,10 +172,10 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         state.focus_name_requested = true;
                     }
                     if ui
-                        .add_enabled(
-                            sel.is_some(),
-                            egui::Button::new(s.btn_duplicate).min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some(), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new(s.btn_duplicate))
+                        })
+                        .inner
                         .clicked()
                         && let Some(idx) = sel
                     {
@@ -183,10 +184,10 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         state.selected_idx = Some(idx + 1);
                     }
                     if ui
-                        .add_enabled(
-                            sel.is_some(),
-                            egui::Button::new(s.btn_delete).min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some(), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new(s.btn_delete))
+                        })
+                        .inner
                         .clicked()
                         && let Some(idx) = sel
                     {
@@ -199,10 +200,10 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     }
                     ui.add_space(6.0);
                     if ui
-                        .add_enabled(
-                            sel.is_some_and(|i| i > 0),
-                            egui::Button::new(s.btn_move_up).min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some_and(|i| i > 0), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new(s.btn_move_up))
+                        })
+                        .inner
                         .clicked()
                         && let Some(idx) = sel
                         && idx > 0
@@ -211,10 +212,10 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         state.selected_idx = Some(idx - 1);
                     }
                     if ui
-                        .add_enabled(
-                            sel.is_some_and(|i| i + 1 < state.draft.len()),
-                            egui::Button::new(s.btn_move_down).min_size(btn_size),
-                        )
+                        .add_enabled_ui(sel.is_some_and(|i| i + 1 < state.draft.len()), |ui| {
+                            ui.add_sized(btn_size, egui::Button::new(s.btn_move_down))
+                        })
+                        .inner
                         .clicked()
                         && let Some(idx) = sel
                         && idx + 1 < state.draft.len()

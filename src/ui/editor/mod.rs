@@ -33,7 +33,8 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         .max_size(480.0)
         .show(ui, |ui| {
             krate_scroll_vertical(ui, "editor_panel_scroll", None, |ui| {
-                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.add_space(2.0);
                 if selected_count == 0 {
                     ui.label(
                         egui::RichText::new(s.editor_empty)
@@ -114,16 +115,14 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                     any_field_changed = true;
                                 }
                             } else {
-                                let w = (ui.available_width() * sz.row_weight()).max(90.0);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(w, 0.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        if render_panel_field(app, ui, idx, dirty_color) {
-                                            any_field_changed = true;
-                                        }
-                                    },
-                                );
+                                let w = (ui.available_width() * sz.row_weight()).clamp(84.0, ui.available_width());
+                                ui.vertical(|ui| {
+                                    ui.set_min_width(w);
+                                    ui.set_max_width(w);
+                                    if render_panel_field(app, ui, idx, dirty_color) {
+                                        any_field_changed = true;
+                                    }
+                                });
                             }
                         } else {
                             let total_w = ui.available_width();
@@ -143,7 +142,8 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                             / norm))
                                         .max(40.0);
                                     ui.vertical(|ui| {
-                                        ui.set_width(w);
+                                        ui.set_min_width(w);
+                                        ui.set_max_width(w);
                                         if render_panel_field(app, ui, idx, dirty_color) {
                                             any_field_changed = true;
                                         }
@@ -178,7 +178,30 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     });
                 });
                 let mut picked_recent: Option<std::path::PathBuf> = None;
-                let dir_full = app.settings.last_folder.clone().unwrap_or_default();
+                let dir_full = app
+                    .settings
+                    .last_folder
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        app.last_scan_paths.first().map(|p| {
+                            if p.is_dir() {
+                                p.display().to_string()
+                            } else {
+                                p.parent()
+                                    .map(|par| par.display().to_string())
+                                    .unwrap_or_default()
+                            }
+                        })
+                    })
+                    .or_else(|| {
+                        app.ws
+                            .tracks
+                            .first()
+                            .and_then(|t| t.path.parent())
+                            .map(|p| p.display().to_string())
+                    })
+                    .unwrap_or_default();
                 let dir_label = if dir_full.is_empty() {
                     "(No folder)".to_string()
                 } else {
@@ -186,6 +209,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 };
                 egui::ComboBox::from_id_salt("tag_panel_dir_combo")
                     .width(ui.available_width())
+                    .wrap_mode(egui::TextWrapMode::Truncate)
                     .selected_text(dir_label)
                     .show_ui(ui, |ui| {
                         if ui.button("Browse Folder...").clicked() {
@@ -312,69 +336,22 @@ fn render_panel_field(
         return changed;
     }
 
-    let mut genre_picked: Option<String> = None;
-    let mut history_picked: Option<String> = None;
+    let mut picked_val: Option<String> = None;
     let mut revert_to_keep = false;
     ui.horizontal(|ui| {
         if dirty {
             draw_inline_icon(ui, IconKind::DirtyDot, 10.0, dirty_color)
                 .on_hover_text(s.editor_modified_field);
         }
-        ui.label(egui::RichText::new(&label).small());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if dirty
-                && small_icon_button(ui, IconKind::Revert, true)
-                    .on_hover_text(s.editor_revert_field)
-                    .clicked()
-            {
-                revert_field_in_selection(app, &key, &label);
-            }
-            if kind == TagInputKind::GenreCombo {
-                egui::ComboBox::from_id_salt(("genre_presets_combo", &key))
-                    .width(18.0)
-                    .selected_text("")
-                    .show_ui(ui, |ui| {
-                        let genres = collect_genre_options(app);
-                        for g in &genres {
-                            if ui.selectable_label(false, g).clicked() {
-                                genre_picked = Some(g.clone());
-                            }
-                        }
-                    });
-            } else {
-                if kind == TagInputKind::Text
-                    && (!app.ws.tracks.is_empty() || app.ws.selected_ids.len() > 1)
+        ui.add(egui::Label::new(egui::RichText::new(&label).small()).truncate());
+        if dirty || (app.ws.selected_ids.len() > 1 && !is_keep) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if dirty
+                    && small_icon_button(ui, IconKind::Revert, true)
+                        .on_hover_text(s.editor_revert_field)
+                        .clicked()
                 {
-                    ui.menu_button("▾", |ui| {
-                        ui.set_min_width(180.0);
-                        if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
-                            revert_to_keep = true;
-                            ui.close();
-                        }
-                        if ui.button("<blank>").clicked() {
-                            history_picked = Some(String::new());
-                            ui.close();
-                        }
-                        let hist_vals = collect_field_history_values(app, &key);
-                        if !hist_vals.is_empty() {
-                            ui.separator();
-                            krate_scroll_vertical(
-                                ui,
-                                ("editor_field_hist", key.as_str()),
-                                Some(200.0),
-                                |ui| {
-                                    for hv in hist_vals {
-                                        if ui.button(&hv).clicked() {
-                                            history_picked = Some(hv);
-                                            ui.close();
-                                        }
-                                    }
-                                },
-                            );
-                        }
-                    })
-                    .response
-                    .on_hover_text("Pick <keep>, <blank>, or existing value");
+                    revert_field_in_selection(app, &key, &label);
                 }
                 if app.ws.selected_ids.len() > 1
                     && !is_keep
@@ -387,37 +364,140 @@ fn render_panel_field(
                     apply_field_to_selection(app, &key, &label, "", false);
                     app.ws.view_dirty = true;
                 }
-            }
-        });
+            });
+        }
     });
+
+    if kind == TagInputKind::Multiline {
+        let buf = app.editor_buffers.entry(key.clone()).or_default();
+        let mut edit = egui::TextEdit::multiline(buf)
+            .desired_rows(desired_rows.max(1) as usize)
+            .desired_width(f32::INFINITY);
+        if is_keep {
+            edit = edit.hint_text("<keep>");
+        }
+        let resp = ui.add(edit);
+        if resp.changed() {
+            app.editor_keep.insert(key.clone(), false);
+            let val = buf.clone();
+            apply_field_to_selection(app, &key, &label, &val, true);
+            return true;
+        }
+        return false;
+    }
+
+    let edit_id = ui.make_persistent_id(("tag_panel_input", field_idx, &key));
+    let has_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
+    let stroke = if has_focus {
+        ui.visuals().selection.stroke
+    } else {
+        ui.visuals().widgets.inactive.bg_stroke
+    };
+
+    let mut text_changed = false;
+    let frame_margin_x = 4.0;
+    let chevron_w = 18.0;
+    let inner_avail = (ui.available_width() - frame_margin_x * 2.0 - 2.0).max(36.0);
+    let text_w = (inner_avail - chevron_w - 2.0).max(16.0);
+
+    egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(stroke)
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 18.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let buf = app.editor_buffers.entry(key.clone()).or_default();
+                let mut edit = egui::TextEdit::singleline(buf)
+                    .id(edit_id)
+                    .frame(egui::Frame::NONE)
+                    .desired_width(text_w);
+                if is_keep {
+                    edit = edit.hint_text("<keep>");
+                }
+                if ui.add(edit).changed() {
+                    text_changed = true;
+                }
+
+                ui.scope(|ui| {
+                    let w = &mut ui.visuals_mut().widgets;
+                    w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    w.inactive.bg_fill = egui::Color32::TRANSPARENT;
+                    w.inactive.bg_stroke = egui::Stroke::NONE;
+                    ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
+                    ui.spacing_mut().interact_size = egui::vec2(chevron_w, 18.0);
+
+                    ui.menu_button("▾", |ui| {
+                        ui.set_min_width(170.0);
+                        if app.ws.selected_ids.len() > 1 && ui.button("<keep>").clicked() {
+                            revert_to_keep = true;
+                            ui.close();
+                        }
+                        if ui.button("<blank>").clicked() {
+                            picked_val = Some(String::new());
+                            ui.close();
+                        }
+                        if kind == TagInputKind::GenreCombo {
+                            let genres = collect_genre_options(app);
+                            if !genres.is_empty() {
+                                ui.separator();
+                                krate_scroll_vertical(
+                                    ui,
+                                    ("editor_genre_combo", key.as_str()),
+                                    Some(220.0),
+                                    |ui| {
+                                        for g in genres {
+                                            if ui.button(&g).clicked() {
+                                                picked_val = Some(g);
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                );
+                            }
+                        } else {
+                            let hist_vals = collect_field_history_values(app, &key);
+                            if !hist_vals.is_empty() {
+                                ui.separator();
+                                krate_scroll_vertical(
+                                    ui,
+                                    ("editor_field_hist", key.as_str()),
+                                    Some(200.0),
+                                    |ui| {
+                                        for hv in hist_vals {
+                                            if ui.button(&hv).clicked() {
+                                                picked_val = Some(hv);
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Pick <keep>, <blank>, or existing value");
+                });
+            });
+        });
 
     if revert_to_keep {
         revert_field_in_selection(app, &key, &label);
         return false;
     }
 
-    if let Some(g) = genre_picked.or(history_picked) {
+    if let Some(g) = picked_val {
         app.editor_buffers.insert(key.clone(), g.clone());
         app.editor_keep.insert(key.clone(), false);
         apply_field_to_selection(app, &key, &label, &g, false);
         return true;
     }
 
-    let buf = app.editor_buffers.entry(key.clone()).or_default();
-    let mut edit = if kind == TagInputKind::Multiline {
-        egui::TextEdit::multiline(buf)
-            .desired_rows(desired_rows.max(1) as usize)
-            .desired_width(f32::INFINITY)
-    } else {
-        egui::TextEdit::singleline(buf).desired_width(f32::INFINITY)
-    };
-    if is_keep {
-        edit = edit.hint_text("<keep>");
-    }
-    let resp = ui.add(edit);
-    if resp.changed() {
+    if text_changed {
         app.editor_keep.insert(key.clone(), false);
-        let val = buf.clone();
+        let val = app.editor_buffers.get(&key).cloned().unwrap_or_default();
         apply_field_to_selection(app, &key, &label, &val, true);
         return true;
     }
