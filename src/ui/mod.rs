@@ -214,6 +214,12 @@ impl eframe::App for KrateApp {
                 self.ws.sort_needed = true;
             }
         }
+        if let Some(deadline) = self.table.pending_filter_refresh
+            && std::time::Instant::now() >= deadline
+        {
+            self.table.pending_filter_refresh = None;
+            self.ws.view_dirty = true;
+        }
         if self.ws.view_dirty || self.editor.sync_needed {
             self.ui_rev = self.ui_rev.wrapping_add(1);
         }

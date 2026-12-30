@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -12,6 +12,30 @@ pub struct LibraryStats {
     pub file_count: usize,
     pub cover_count: usize,
     pub db_size_bytes: u64,
+}
+
+enum DirListing {
+    Names(HashSet<String>),
+    Missing,
+    FallbackStat,
+}
+
+fn read_dir_name_set(dir: &Path) -> DirListing {
+    match fs::read_dir(dir) {
+        Ok(rd) => {
+            let mut names = HashSet::new();
+            for ent in rd.flatten() {
+                let raw = ent.file_name().to_string_lossy().into_owned();
+                #[cfg(windows)]
+                names.insert(raw.to_ascii_lowercase());
+                #[cfg(not(windows))]
+                names.insert(raw);
+            }
+            DirListing::Names(names)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DirListing::Missing,
+        Err(_) => DirListing::FallbackStat,
+    }
 }
 
 impl LibraryDb {
@@ -30,9 +54,49 @@ impl LibraryDb {
             .map_err(|e| format!("Read library file row failed: {e}"))?;
         drop(stmt);
 
+        let unique_dirs: Vec<String> = {
+            let mut set = HashSet::new();
+            for (p, _) in &rows {
+                if let Some(parent) = Path::new(p).parent() {
+                    set.insert(parent.to_string_lossy().into_owned());
+                }
+            }
+            set.into_iter().collect()
+        };
+        let dir_listings: HashMap<String, DirListing> = unique_dirs
+            .into_par_iter()
+            .map(|d| {
+                let listing = read_dir_name_set(Path::new(&d));
+                (d, listing)
+            })
+            .collect();
+
         let exists_flags: Vec<bool> = rows
             .par_iter()
-            .map(|(p, _)| Path::new(p).exists())
+            .map(|(p, _)| {
+                let path = Path::new(p);
+                let Some(parent) = path.parent() else {
+                    return path.exists();
+                };
+                let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                    return path.exists();
+                };
+                let parent_key = parent.to_string_lossy();
+                match dir_listings.get(parent_key.as_ref()) {
+                    Some(DirListing::Names(set)) => {
+                        #[cfg(windows)]
+                        {
+                            set.contains(&fname.to_ascii_lowercase())
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            set.contains(fname)
+                        }
+                    }
+                    Some(DirListing::Missing) => false,
+                    _ => path.exists(),
+                }
+            })
             .collect();
 
         let mut missing_paths = Vec::new();
@@ -205,7 +269,7 @@ impl LibraryDb {
 mod tests {
     use super::*;
     use crate::core::library_db::{PlayerPrefs, UI_PREF_PLAYER, WorkspaceSessionRecord};
-    use crate::core::model::{AudioProperties, CoverArt, CoverKind, TagData, Track};
+    use crate::core::model::{AudioProperties, CoverArt, CoverKind, SharedTagData, TagData, Track};
     use crate::core::settings::AppSettings;
     use crate::core::sort::SortColumnSpec;
 
@@ -238,12 +302,12 @@ mod tests {
             id: 1,
             path: audio_path.clone(),
             file_name: "song.flac".to_string(),
-            original_tags: TagData::default(),
-            current_tags: TagData {
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::from(TagData {
                 title: "Draft Title".to_string(),
                 artist: "Draft Artist".to_string(),
                 ..Default::default()
-            },
+            }),
             original_has_cover: false,
             original_cover_count: 0,
             cover_edit: crate::core::model::CoverEdit::Unchanged { cover_count: 0 },

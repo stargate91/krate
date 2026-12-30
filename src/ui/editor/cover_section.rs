@@ -17,7 +17,7 @@ fn ensure_cover_texture(
     ctx: &egui::Context,
     art: &CoverArt,
 ) -> Option<egui::TextureId> {
-    app.covers.thumb_cache.get_or_upload(ctx, &art.data)
+    app.covers.thumb_cache.get_or_upload_arc(ctx, &art.data)
 }
 
 fn ensure_cover_zoom_texture(

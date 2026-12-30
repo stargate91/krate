@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Weak};
 
 use eframe::egui;
 
@@ -11,6 +12,7 @@ use crate::ui::dialogs::{dialog_footer, dialog_window};
 #[derive(Default)]
 pub struct CoverUiState {
     pub cache: CoverCache,
+    pub covers_rev: u64,
     pub cached_summary: Option<MultiCoverSummary>,
     pub pending_history: Option<(String, Vec<TrackSnapshot>)>,
     pub thumb_cache: CoverThumbCache,
@@ -22,6 +24,7 @@ pub struct CoverUiState {
 impl CoverUiState {
     pub fn clear_for_scan(&mut self) {
         self.cache.clear();
+        self.covers_rev = self.covers_rev.wrapping_add(1);
         self.thumb_cache.clear();
         self.zoom_texture = None;
         self.cached_summary = None;
@@ -41,12 +44,14 @@ const PREDECODED_THUMB_CAP: usize = 12;
 pub struct CoverThumbCache {
     textures: Vec<((usize, u64), egui::TextureHandle)>,
     predecoded: VecDeque<DecodedThumb>,
+    arc_keys: Vec<(Weak<Vec<u8>>, (usize, u64))>,
 }
 
 impl CoverThumbCache {
     pub fn clear(&mut self) {
         self.textures.clear();
         self.predecoded.clear();
+        self.arc_keys.clear();
     }
 
     pub fn push_predecoded(&mut self, thumb: DecodedThumb) {
@@ -61,12 +66,46 @@ impl CoverThumbCache {
         self.predecoded.push_back(thumb);
     }
 
+    /// O(1)-amortized texture lookup/upload for `Arc<Vec<u8>>` cover buffers, avoiding
+    /// re-hashing megabytes of image bytes on every UI frame.
+    pub fn get_or_upload_arc(
+        &mut self,
+        ctx: &egui::Context,
+        data: &Arc<Vec<u8>>,
+    ) -> Option<egui::TextureId> {
+        self.arc_keys.retain(|(w, _)| w.strong_count() > 0);
+        let key = if let Some((_, cached_key)) = self
+            .arc_keys
+            .iter()
+            .find(|(w, _)| w.upgrade().is_some_and(|arc| Arc::ptr_eq(&arc, data)))
+        {
+            *cached_key
+        } else {
+            let computed = cover_content_key(data);
+            if self.arc_keys.len() >= 64 {
+                self.arc_keys.remove(0);
+            }
+            self.arc_keys.push((Arc::downgrade(data), computed));
+            computed
+        };
+        self.get_or_upload_with_key(ctx, data, key)
+    }
+
     pub fn get_or_upload(
         &mut self,
         ctx: &egui::Context,
         bytes: &[u8],
     ) -> Option<egui::TextureId> {
         let key = cover_content_key(bytes);
+        self.get_or_upload_with_key(ctx, bytes, key)
+    }
+
+    fn get_or_upload_with_key(
+        &mut self,
+        ctx: &egui::Context,
+        bytes: &[u8],
+        key: (usize, u64),
+    ) -> Option<egui::TextureId> {
         if let Some(pos) = self.textures.iter().position(|(k, _)| *k == key) {
             if pos + 1 < self.textures.len() {
                 let entry = self.textures.remove(pos);

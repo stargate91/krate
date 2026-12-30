@@ -96,6 +96,28 @@ impl LibraryDb {
         &mut self,
         drafts: &[(&Track, Option<&[CoverArt]>)],
     ) -> Result<(), String> {
+        let refs: Vec<(&PathBuf, &TagData, Option<&[CoverArt]>)> = drafts
+            .iter()
+            .map(|(tr, covs)| (&tr.path, &*tr.current_tags, *covs))
+            .collect();
+        self.upsert_tag_draft_entries_batch(&refs)
+    }
+
+    pub fn upsert_owned_tag_drafts_batch(
+        &mut self,
+        drafts: &[(PathBuf, TagData, Option<Vec<CoverArt>>)],
+    ) -> Result<(), String> {
+        let refs: Vec<(&PathBuf, &TagData, Option<&[CoverArt]>)> = drafts
+            .iter()
+            .map(|(p, t, covs)| (p, t, covs.as_deref()))
+            .collect();
+        self.upsert_tag_draft_entries_batch(&refs)
+    }
+
+    fn upsert_tag_draft_entries_batch(
+        &mut self,
+        drafts: &[(&PathBuf, &TagData, Option<&[CoverArt]>)],
+    ) -> Result<(), String> {
         if drafts.is_empty() {
             return Ok(());
         }
@@ -128,12 +150,12 @@ impl LibraryDb {
                 .map_err(|e| format!("Prepare tag draft upsert failed: {e}"))?;
 
             let mut seen_hashes = HashSet::new();
-            for (tr, covers_opt) in drafts {
-                let Ok((mtime_ns, file_size)) = Self::file_mtime_and_size(&tr.path) else {
+            for (path, tags, covers_opt) in drafts {
+                let Ok((mtime_ns, file_size)) = Self::file_mtime_and_size(path) else {
                     continue;
                 };
-                let key = normalize_path_key(&tr.path);
-                let tags_json = serde_json::to_string(&tr.current_tags)
+                let key = normalize_path_key(path);
+                let tags_json = serde_json::to_string(tags)
                     .map_err(|e| format!("Serialize draft TagData failed: {e}"))?;
                 let cover_hashes_json: Option<String> = if let Some(list) = covers_opt {
                     let mut hashes = Vec::with_capacity(list.len());

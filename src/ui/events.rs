@@ -109,12 +109,14 @@ impl KrateApp {
                         }
                         self.covers.cache.invalidate_track(id);
                     }
+                    self.covers.covers_rev = self.covers.covers_rev.wrapping_add(1);
                     let err_count = errors.len();
                     self.scan_error_log.extend(errors);
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
                     self.ws.bump_drafts_rev();
+                    self.ws.bump_vocab_rev();
                     self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.status_message = if err_count == 0 {
                         format!("Read tags from {count} track(s).")
@@ -226,6 +228,7 @@ impl KrateApp {
                     match covers {
                         Ok(list) => {
                             self.covers.cache.finish_load(track_id, Some(list));
+                            self.covers.covers_rev = self.covers.covers_rev.wrapping_add(1);
                         }
                         Err(e) => {
                             tracing::warn!(track_id, error = %e, "Failed loading embedded cover art");

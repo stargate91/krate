@@ -1,37 +1,70 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::core::model::{CoverArt, CoverEdit, MultiCoverSummary, Track};
 use crate::core::workspace::WorkspaceState;
+
+const MAX_COVER_CACHE_TRACKS: usize = 96;
+const MAX_COVER_CACHE_BYTES: usize = 128 * 1024 * 1024;
+
+fn cover_list_bytes(list: &[CoverArt]) -> usize {
+    list.iter().map(|c| c.data.len()).sum()
+}
 
 /// Pure UI-independent cache of lazily-loaded on-disk cover art and pending worker loads.
 #[derive(Debug, Default)]
 pub struct CoverCache {
     pub loaded: HashMap<u64, Vec<CoverArt>>,
     pub pending_loads: HashSet<u64>,
+    lru_order: VecDeque<u64>,
+    loaded_bytes: usize,
 }
 
 impl CoverCache {
     pub fn clear(&mut self) {
         self.loaded.clear();
         self.pending_loads.clear();
+        self.lru_order.clear();
+        self.loaded_bytes = 0;
     }
 
     pub fn invalidate_track(&mut self, track_id: u64) {
-        self.loaded.remove(&track_id);
+        if let Some(old) = self.loaded.remove(&track_id) {
+            self.loaded_bytes = self.loaded_bytes.saturating_sub(cover_list_bytes(&old));
+            self.lru_order.retain(|&id| id != track_id);
+        }
     }
 
     pub fn remove_tracks(&mut self, ids: &HashSet<u64>) {
         for id in ids {
-            self.loaded.remove(id);
+            if let Some(old) = self.loaded.remove(id) {
+                self.loaded_bytes = self.loaded_bytes.saturating_sub(cover_list_bytes(&old));
+            }
             self.pending_loads.remove(id);
         }
+        self.lru_order.retain(|id| !ids.contains(id));
     }
 
     pub fn finish_load(&mut self, track_id: u64, covers: Option<Vec<CoverArt>>) {
         self.pending_loads.remove(&track_id);
         if let Some(list) = covers {
+            self.invalidate_track(track_id);
+            let added = cover_list_bytes(&list);
             self.loaded.insert(track_id, list);
+            self.lru_order.push_back(track_id);
+            self.loaded_bytes = self.loaded_bytes.saturating_add(added);
+            while (self.loaded.len() > MAX_COVER_CACHE_TRACKS
+                || self.loaded_bytes > MAX_COVER_CACHE_BYTES)
+                && self.loaded.len() > 1
+            {
+                let Some(oldest_id) = self.lru_order.pop_front() else {
+                    break;
+                };
+                if let Some(evicted) = self.loaded.remove(&oldest_id) {
+                    self.loaded_bytes =
+                        self.loaded_bytes.saturating_sub(cover_list_bytes(&evicted));
+                }
+            }
         }
     }
 
@@ -164,15 +197,15 @@ impl CoverCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::model::{AudioProperties, CoverKind, TagData};
+    use crate::core::model::{AudioProperties, CoverKind, SharedTagData};
 
     fn dummy_track(id: u64, cover_edit: CoverEdit) -> Track {
         Track {
             id,
             path: PathBuf::from(format!("/music/{id}.flac")),
             file_name: format!("{id}.flac"),
-            original_tags: TagData::default(),
-            current_tags: TagData::default(),
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::default(),
             original_has_cover: cover_edit.has_cover(),
             original_cover_count: cover_edit.cover_count(),
             cover_edit,
@@ -231,5 +264,24 @@ mod tests {
 
         ws.selected_ids.insert(2);
         assert_eq!(cache.summarize_selected(&ws), MultiCoverSummary::Mixed);
+    }
+
+    #[test]
+    fn finish_load_evicts_oldest_when_over_track_cap() {
+        let mut cache = CoverCache::default();
+        for id in 1..=(MAX_COVER_CACHE_TRACKS as u64 + 10) {
+            let art = CoverArt {
+                pic_type: CoverKind::Front,
+                mime_type: "image/png".to_string(),
+                description: String::new(),
+                data: std::sync::Arc::new(vec![1, 2, 3, 4]),
+                width: Some(1),
+                height: Some(1),
+            };
+            cache.finish_load(id, Some(vec![art]));
+        }
+        assert_eq!(cache.loaded.len(), MAX_COVER_CACHE_TRACKS);
+        assert!(!cache.loaded.contains_key(&1));
+        assert!(cache.loaded.contains_key(&(MAX_COVER_CACHE_TRACKS as u64 + 10)));
     }
 }

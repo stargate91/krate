@@ -41,7 +41,7 @@ pub use krate::core::io::{
 };
 pub use krate::core::model::{
     AudioProperties, CoverArt, CoverEdit, CoverKind, FieldKey, HistoryEntry, HistoryPayload,
-    MultiFieldValue, TagData, Track, TrackSnapshot, UndoHistory, aggregate_field,
+    MultiFieldValue, SharedTagData, TagData, Track, TrackSnapshot, UndoHistory, aggregate_field,
 };
 pub use krate::core::pattern::{
     EvalState, FilenameParser, TemplateContext, eval_template_ctx, format_filename,
@@ -62,12 +62,13 @@ pub fn make_track(id: u64, file_name: &str, title: &str, artist: &str, album: &s
         album: album.to_string(),
         ..Default::default()
     };
+    let shared = SharedTagData::from(tags);
     Track {
         id,
         path: Path::new("/music").join(file_name),
         file_name: file_name.to_string(),
-        original_tags: tags.clone(),
-        current_tags: tags,
+        original_tags: shared.clone(),
+        current_tags: shared,
         original_has_cover: false,
         original_cover_count: 0,
         cover_edit: CoverEdit::Unchanged { cover_count: 0 },

@@ -15,7 +15,7 @@ use crate::core::discogs::DiscogsSearchMode;
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::itunes::ItunesSearchOptions;
 use crate::core::library_db::LibraryStats;
-use crate::core::model::{CoverArt, Track};
+use crate::core::model::{CoverArt, TagData, Track};
 use crate::core::online_cache::{
     execute_online_release_fetch_cached, execute_online_search_cached,
 };
@@ -128,6 +128,11 @@ pub enum WorkerCommand {
     },
     LibraryRefreshStats {
         db_path: PathBuf,
+    },
+    SyncTagDrafts {
+        db_path: PathBuf,
+        dirty: Vec<(PathBuf, TagData, Option<Vec<CoverArt>>)>,
+        clean_paths: Vec<PathBuf>,
     },
 }
 
@@ -323,6 +328,7 @@ impl WorkerHandle {
             WorkerCommand::LoadCovers { .. }
                 | WorkerCommand::SearchOnline { .. }
                 | WorkerCommand::FetchOnlineRelease { .. }
+                | WorkerCommand::SyncTagDrafts { .. }
         ) {
             if let Err(e) = self.fast_tx.send(cmd) {
                 tracing::error!(error = %e, "Failed to dispatch command to fast worker thread");
@@ -540,6 +546,29 @@ fn dispatch_command(
         }
         WorkerCommand::LibraryRefreshStats { db_path } => {
             lib_state.refresh_stats(db_path, emit);
+        }
+        WorkerCommand::SyncTagDrafts {
+            db_path,
+            dirty,
+            clean_paths,
+        } => {
+            match lib_state.open_or_reuse(&db_path) {
+                Ok(db) => {
+                    if !dirty.is_empty()
+                        && let Err(e) = db.upsert_owned_tag_drafts_batch(&dirty)
+                    {
+                        tracing::warn!(count = dirty.len(), error = %e, "Failed background tag draft save");
+                    }
+                    if !clean_paths.is_empty()
+                        && let Err(e) = db.delete_tag_drafts_for_paths(&clean_paths)
+                    {
+                        tracing::warn!(count = clean_paths.len(), error = %e, "Failed background tag draft cleanup");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(db_path = %db_path.display(), error = %e, "Failed opening DB for background tag draft sync");
+                }
+            }
         }
     }
 }

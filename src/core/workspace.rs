@@ -10,6 +10,7 @@ use crate::core::sort::{SortColumnSpec, sort_visible_indices};
 pub struct WorkspaceState {
     pub tracks: Vec<Track>,
     pub track_index_by_id: HashMap<u64, usize>,
+    pub sorted_indices: Vec<usize>,
     pub visible_indices: Vec<usize>,
     pub selected_ids: HashSet<u64>,
     pub selection_anchor_vis_idx: Option<usize>,
@@ -22,6 +23,7 @@ pub struct WorkspaceState {
     pub sort_needed: bool,
     pub content_rev: u64,
     pub drafts_rev: u64,
+    pub vocab_rev: u64,
     pub pending_coalesce_after: Option<((u64, FieldKey), Vec<u64>)>,
     pub compiled_filter_cache: Option<(String, CompiledFilter)>,
 
@@ -34,6 +36,7 @@ impl Default for WorkspaceState {
         Self {
             tracks: Vec::new(),
             track_index_by_id: HashMap::new(),
+            sorted_indices: Vec::new(),
             visible_indices: Vec::new(),
             selected_ids: HashSet::new(),
             selection_anchor_vis_idx: None,
@@ -45,6 +48,7 @@ impl Default for WorkspaceState {
             sort_needed: false,
             content_rev: 1,
             drafts_rev: 1,
+            vocab_rev: 1,
             pending_coalesce_after: None,
             compiled_filter_cache: None,
             history: UndoHistory::default(),
@@ -81,18 +85,24 @@ impl WorkspaceState {
         self.content_rev = self.content_rev.wrapping_add(1);
     }
 
+    pub fn bump_vocab_rev(&mut self) {
+        self.vocab_rev = self.vocab_rev.wrapping_add(1);
+    }
+
     pub fn flush_pending_coalesce(&mut self) {
         if let Some((tag, ids)) = self.pending_coalesce_after.take() {
             let after = self.capture_snapshots(&ids);
             if !self.history.update_coalesced_after(tag, after) {
                 tracing::warn!(field = ?tag.1, "Coalesced history entry missing during flush");
             }
+            self.bump_vocab_rev();
         }
     }
 
     pub fn clear_for_scan(&mut self) {
         self.tracks.clear();
         self.track_index_by_id.clear();
+        self.sorted_indices.clear();
         self.visible_indices.clear();
         self.selected_ids.clear();
         self.selection_anchor_vis_idx = None;
@@ -100,6 +110,7 @@ impl WorkspaceState {
         self.history.clear();
         self.removed_undo_stack.clear();
         self.bump_content_rev();
+        self.bump_vocab_rev();
     }
 
     fn cached_filter(&mut self, query: &str) -> &CompiledFilter {
@@ -134,6 +145,7 @@ impl WorkspaceState {
         for (offset, t) in tracks.into_iter().enumerate() {
             let global_idx = start_idx + offset;
             self.track_index_by_id.insert(t.id, global_idx);
+            self.sorted_indices.push(global_idx);
             let visible = (!show_only_dirty || t.is_dirty())
                 && compiled.is_none_or(|c| c.matches(&t, show_only_dirty));
             if visible {
@@ -142,6 +154,7 @@ impl WorkspaceState {
             self.tracks.push(t);
         }
         self.bump_content_rev();
+        self.bump_vocab_rev();
     }
 
     pub fn retain_tracks(&mut self, del_set: &HashSet<u64>) {
@@ -155,6 +168,7 @@ impl WorkspaceState {
         self.view_dirty = true;
         self.sort_needed = true;
         self.bump_content_rev();
+        self.bump_vocab_rev();
     }
 
     pub fn capture_snapshots(&self, ids: &[u64]) -> Vec<TrackSnapshot> {
@@ -184,6 +198,7 @@ impl WorkspaceState {
                 coalesce_tag,
             });
             self.bump_drafts_rev();
+            self.bump_vocab_rev();
         }
     }
 
@@ -198,6 +213,7 @@ impl WorkspaceState {
         self.view_dirty = true;
         self.sort_needed = true;
         self.bump_drafts_rev();
+        self.bump_vocab_rev();
     }
 
     pub fn selected_tracks_in_display_order(&self) -> Vec<&Track> {
@@ -236,9 +252,36 @@ impl WorkspaceState {
             String::new()
         };
         let only_dirty = opts.show_only_dirty;
-        let mut indices: Vec<usize> = if query.trim().is_empty() {
+
+        // Sort master permutation only when sort order or track list actually changed, so
+        // filter-only typing runs in O(N) without re-sorting O(N log N).
+        let use_sorted = !scanning && !self.manual_order_mode;
+        if use_sorted && (self.sort_needed || self.sorted_indices.len() != self.tracks.len()) {
+            self.sorted_indices.clear();
+            self.sorted_indices.extend(0..self.tracks.len());
+            sort_visible_indices(
+                &self.tracks,
+                &mut self.sorted_indices,
+                &self.sort_stack,
+                opts.column_defs,
+                opts.natural_sorting,
+            );
+            self.sort_needed = false;
+        }
+
+        let indices: Vec<usize> = if query.trim().is_empty() {
             if !only_dirty {
-                (0..self.tracks.len()).collect()
+                if use_sorted {
+                    self.sorted_indices.clone()
+                } else {
+                    (0..self.tracks.len()).collect()
+                }
+            } else if use_sorted {
+                self.sorted_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| self.tracks[i].is_dirty())
+                    .collect()
             } else {
                 self.tracks
                     .iter()
@@ -250,24 +293,21 @@ impl WorkspaceState {
         } else {
             let _ = self.cached_filter(&query);
             let compiled = &self.compiled_filter_cache.as_ref().unwrap().1;
-            self.tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| compiled.matches(t, only_dirty))
-                .map(|(i, _)| i)
-                .collect()
+            if use_sorted {
+                self.sorted_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| compiled.matches(&self.tracks[i], only_dirty))
+                    .collect()
+            } else {
+                self.tracks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| compiled.matches(t, only_dirty))
+                    .map(|(i, _)| i)
+                    .collect()
+            }
         };
-
-        if !scanning && !self.manual_order_mode {
-            sort_visible_indices(
-                &self.tracks,
-                &mut indices,
-                &self.sort_stack,
-                opts.column_defs,
-                opts.natural_sorting,
-            );
-            self.sort_needed = false;
-        }
 
         if let Some(fid) = focused_id
             && indices != self.visible_indices
@@ -434,7 +474,9 @@ impl WorkspaceState {
         self.selection_anchor_vis_idx = None;
         self.rebuild_track_index();
         self.view_dirty = true;
+        self.sort_needed = true;
         self.bump_content_rev();
+        self.bump_vocab_rev();
         count
     }
 
@@ -450,7 +492,9 @@ impl WorkspaceState {
         }
         self.rebuild_track_index();
         self.view_dirty = true;
+        self.sort_needed = true;
         self.bump_content_rev();
+        self.bump_vocab_rev();
         Some(count)
     }
 
@@ -578,7 +622,7 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::model::{AudioProperties, CoverEdit, TagData};
+    use crate::core::model::{AudioProperties, CoverEdit, SharedTagData};
 
     fn mk_track(id: u64, path: &str) -> Track {
         let p = std::path::PathBuf::from(path);
@@ -591,8 +635,8 @@ mod tests {
             id,
             path: p,
             file_name,
-            original_tags: TagData::default(),
-            current_tags: TagData::default(),
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::default(),
             original_has_cover: false,
             original_cover_count: 0,
             cover_edit: CoverEdit::Unchanged { cover_count: 0 },

@@ -236,18 +236,39 @@ pub fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
         if n.len() > h.len() {
             return false;
         }
-        return h
-            .windows(n.len())
-            .any(|win| win.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b));
+        let n0 = n[0];
+        let n_rest = &n[1..];
+        return h.windows(n.len()).any(|win| {
+            win[0].to_ascii_lowercase() == n0 && win[1..].eq_ignore_ascii_case(n_rest)
+        });
     }
 
-    for (start_idx, _) in haystack.char_indices() {
-        let mut h_lower = haystack[start_idx..].chars().flat_map(|c| c.to_lowercase());
-        let mut n_chars = needle_lower.chars();
+    let mut n_first_iter = needle_lower.chars();
+    let Some(n0) = n_first_iter.next() else {
+        return true;
+    };
+    let n_rest_str = n_first_iter.as_str();
+
+    for (start_idx, ch) in haystack.char_indices() {
+        let mut h_lower = ch.to_lowercase();
+        let first_ok = match h_lower.next() {
+            Some(hc) => hc == n0,
+            None => false,
+        };
+        if !first_ok {
+            continue;
+        }
+        // Remaining lowercased chars from `ch` (e.g. multi-char Unicode fold) plus tail of haystack.
+        let mut h_tail = h_lower.chain(
+            haystack[start_idx + ch.len_utf8()..]
+                .chars()
+                .flat_map(|c| c.to_lowercase()),
+        );
+        let mut n_chars = n_rest_str.chars();
         let matched = loop {
             match n_chars.next() {
                 None => break true,
-                Some(nc) => match h_lower.next() {
+                Some(nc) => match h_tail.next() {
                     Some(hc) if hc == nc => continue,
                     _ => break false,
                 },

@@ -15,6 +15,7 @@ use crate::ui::{DialogState, KrateApp};
 
 pub struct AppPersistenceState {
     pub db: Option<LibraryDb>,
+    pub db_path: Option<PathBuf>,
     pub active_drafts_cache: HashMap<String, TagDraftRecord>,
     pub persisted_draft_keys: HashSet<String>,
     pub restored_drafts_count: usize,
@@ -37,6 +38,7 @@ impl AppPersistenceState {
             })
             .unwrap_or_default();
         Self {
+            db_path: db.as_ref().map(|_| crate::core::platform::default_library_db_path()),
             db,
             active_drafts_cache: HashMap::new(),
             persisted_draft_keys,
@@ -280,7 +282,7 @@ impl KrateApp {
             return;
         }
         if self.persistence.last_persist_at.elapsed() >= Duration::from_secs(3) {
-            self.sync_tag_drafts_to_db();
+            self.sync_tag_drafts_async();
             self.persistence.last_persisted_drafts_rev = self.ws.drafts_rev;
             self.persistence.last_persist_at = Instant::now();
         }

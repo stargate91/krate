@@ -14,6 +14,20 @@ use crate::core::settings::TagConfig;
 pub(super) fn pictures_to_cover_arts<'a>(
     pics: impl IntoIterator<Item = &'a lofty::picture::Picture>,
 ) -> Vec<CoverArt> {
+    pictures_to_cover_arts_inner(pics, true)
+}
+
+/// Extracts cover blobs without probing image dimensions (used when caching raw covers during scan).
+pub(super) fn pictures_to_cover_arts_raw<'a>(
+    pics: impl IntoIterator<Item = &'a lofty::picture::Picture>,
+) -> Vec<CoverArt> {
+    pictures_to_cover_arts_inner(pics, false)
+}
+
+fn pictures_to_cover_arts_inner<'a>(
+    pics: impl IntoIterator<Item = &'a lofty::picture::Picture>,
+    probe_dims: bool,
+) -> Vec<CoverArt> {
     let mut covers: Vec<CoverArt> = pics
         .into_iter()
         .map(|p| {
@@ -36,12 +50,19 @@ pub(super) fn pictures_to_cover_arts<'a>(
                     }
                 });
             let desc = p.description().unwrap_or("").to_string();
-            CoverArt::from_bytes_full(
-                cover_kind_from_lofty(p.pic_type()),
-                mime,
-                desc,
-                p.data().to_vec(),
-            )
+            let kind = cover_kind_from_lofty(p.pic_type());
+            if probe_dims {
+                CoverArt::from_bytes_full(kind, mime, desc, p.data().to_vec())
+            } else {
+                CoverArt {
+                    pic_type: kind,
+                    mime_type: mime,
+                    description: desc,
+                    data: std::sync::Arc::new(p.data().to_vec()),
+                    width: None,
+                    height: None,
+                }
+            }
         })
         .collect();
     // Put front cover first for intuitive display.

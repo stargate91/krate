@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use crate::core::model::{CoverEdit, FieldKey, TagData, Track};
+use crate::core::model::{CoverEdit, FieldKey, SharedTagData, Track};
 
 #[derive(Debug, Clone)]
 pub struct TrackSnapshot {
     pub track_id: u64,
-    pub tags: TagData,
+    pub tags: SharedTagData,
     pub cover_edit: CoverEdit,
 }
 

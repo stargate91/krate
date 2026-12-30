@@ -12,8 +12,8 @@ pub use catalog::{
     PATTERN_FUNCTION_SNIPPETS,
 };
 pub use eval::{
-    EvalState, TemplateContext, eval_template_ctx, eval_template_with_state,
-    format_track_template,
+    CompiledTemplate, EvalState, TemplateContext, compile_cached, eval_template_ctx,
+    eval_template_with_state, eval_track_template_reusing, format_track_template,
 };
 pub use parser::{
     FilenameParser, GenericPatternParser, ParsedAnyTagPreview, ParsedTagPreview, TextTagPreview,

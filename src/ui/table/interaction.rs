@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::time::Instant;
+
 use eframe::egui;
 
 use crate::ui::KrateApp;
@@ -10,6 +13,23 @@ pub struct InlineCellEdit {
     pub just_started: bool,
 }
 
+/// Caches formatted custom-column cell text across frames so template evaluation and
+/// disk-backed tokens (`%_md5%`, `%_tag_size%`, `%_cover_*%`) do not run at 60 FPS.
+#[derive(Debug, Clone, Default)]
+pub struct TableCellCache {
+    pub rev: (u64, u64, usize, u64),
+    pub entries: HashMap<(u64, usize), (usize, String, bool)>,
+}
+
+impl TableCellCache {
+    pub fn ensure_rev(&mut self, rev: (u64, u64, usize, u64)) {
+        if self.rev != rev || self.entries.len() > 2048 {
+            self.rev = rev;
+            self.entries.clear();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TableInteractionState {
     pub inline_edit: Option<InlineCellEdit>,
@@ -18,6 +38,9 @@ pub struct TableInteractionState {
     pub armed_inline_edit_cell: Option<(u64, usize, String)>,
     pub dragging_col_id: Option<String>,
     pub last_clicked_edit_field: String,
+    pub cell_cache: TableCellCache,
+    pub pending_filter_refresh: Option<Instant>,
+    pub filter_bar_width_cache: Option<(usize, usize, bool, &'static str, f32, f32)>,
 }
 
 impl Default for TableInteractionState {
@@ -29,6 +52,9 @@ impl Default for TableInteractionState {
             armed_inline_edit_cell: None,
             dragging_col_id: None,
             last_clicked_edit_field: "TITLE".to_string(),
+            cell_cache: TableCellCache::default(),
+            pending_filter_refresh: None,
+            filter_bar_width_cache: None,
         }
     }
 }

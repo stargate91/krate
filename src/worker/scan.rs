@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rayon::prelude::*;
-use walkdir::WalkDir;
 
 use crate::core::io::{
     ReadOptions, SaveOptions, is_supported_audio, read_tracks_with_chapters_and_covers,
@@ -14,6 +13,68 @@ use crate::core::model::{CoverArt, CoverEdit, Track};
 
 use super::library::WorkerLibraryState;
 use super::{LibraryScanOptions, WorkerEvent};
+
+fn walk_dir_collect(
+    dir: &Path,
+    recursive: bool,
+    cancel: &AtomicBool,
+) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
+    if cancel.load(Ordering::Relaxed) {
+        return (Vec::new(), Vec::new());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            tracing::warn!(path = %dir.display(), error = %e, "Directory walk error during scan");
+            return (
+                Vec::new(),
+                vec![(dir.to_path_buf(), format!("Directory traversal error: {e}"))],
+            );
+        }
+    };
+
+    let mut files = Vec::new();
+    let mut subdirs = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match entry {
+            Ok(ent) => {
+                let Ok(ft) = ent.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let p = ent.path();
+                if ft.is_file() && is_supported_audio(&p) {
+                    files.push(p);
+                } else if recursive && ft.is_dir() {
+                    subdirs.push(p);
+                }
+            }
+            Err(e) => {
+                tracing::warn!(path = %dir.display(), error = %e, "Directory entry read error during scan");
+                errors.push((dir.to_path_buf(), format!("Directory traversal error: {e}")));
+            }
+        }
+    }
+
+    if !subdirs.is_empty() && !cancel.load(Ordering::Relaxed) {
+        let sub_results: Vec<(Vec<PathBuf>, Vec<(PathBuf, String)>)> = subdirs
+            .par_iter()
+            .map(|sub| walk_dir_collect(sub, true, cancel))
+            .collect();
+        for (sub_files, sub_errs) in sub_results {
+            files.extend(sub_files);
+            errors.extend(sub_errs);
+        }
+    }
+
+    (files, errors)
+}
 
 fn collect_audio_files(
     paths: &[PathBuf],
@@ -31,32 +92,9 @@ fn collect_audio_files(
                 files.push(root.clone());
             }
         } else if root.is_dir() {
-            let max_depth = if recursive { usize::MAX } else { 1 };
-            for entry in WalkDir::new(root)
-                .max_depth(max_depth)
-                .follow_links(false)
-                .into_iter()
-            {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                match entry {
-                    Ok(ent) => {
-                        let p = ent.path();
-                        if p.is_file() && is_supported_audio(p) {
-                            files.push(p.to_path_buf());
-                        }
-                    }
-                    Err(e) => {
-                        let err_path = e
-                            .path()
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| root.clone());
-                        tracing::warn!(path = %err_path.display(), error = %e, "Directory walk error during scan");
-                        walk_errors.push((err_path, format!("Directory traversal error: {e}")));
-                    }
-                }
-            }
+            let (dir_files, dir_errs) = walk_dir_collect(root, recursive, cancel);
+            files.extend(dir_files);
+            walk_errors.extend(dir_errs);
         } else if !root.exists() {
             tracing::warn!(path = %root.display(), "Scan path does not exist");
             walk_errors.push((root.clone(), "Path does not exist.".to_string()));

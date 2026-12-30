@@ -30,8 +30,8 @@ pub struct HistoryItem {
 }
 
 impl LibraryDb {
-    pub fn record_history_item(
-        &self,
+    pub(crate) fn record_history_item_on(
+        conn: &rusqlite::Connection,
         kind: HistoryKind,
         value: &str,
         pinned: bool,
@@ -41,18 +41,28 @@ impl LibraryDb {
             return Ok(());
         }
         let now = unix_now_secs();
-        self.conn
-            .execute(
+        let mut stmt = conn
+            .prepare_cached(
                 "INSERT INTO history_entries (kind, value, use_count, last_used_at, pinned)
                  VALUES (?1, ?2, 1, ?3, ?4)
                  ON CONFLICT(kind, value) DO UPDATE SET
                      use_count = history_entries.use_count + 1,
                      last_used_at = excluded.last_used_at,
                      pinned = MAX(history_entries.pinned, excluded.pinned)",
-                params![kind.as_str(), trimmed, now, i64::from(pinned)],
             )
+            .map_err(|e| format!("Failed preparing history entry insert: {e}"))?;
+        stmt.execute(params![kind.as_str(), trimmed, now, i64::from(pinned)])
             .map_err(|e| format!("Failed recording history entry: {e}"))?;
         Ok(())
+    }
+
+    pub fn record_history_item(
+        &self,
+        kind: HistoryKind,
+        value: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        Self::record_history_item_on(&self.conn, kind, value, pinned)
     }
 
     pub fn list_history_items(

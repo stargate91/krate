@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use eframe::egui;
 
 use crate::ui::combo_input::combo_text_input;
@@ -6,6 +8,16 @@ use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::dialogs::insert_snippet_into_text_edit;
 use crate::ui::table::filter_menu::{FilterMenuAction, render_filter_helper_menu_button};
 use crate::ui::{ActiveDialog, KrateApp};
+
+fn schedule_or_apply_filter_refresh(app: &mut KrateApp, ctx: &egui::Context) {
+    if app.ws.tracks.len() > 500 {
+        app.table.pending_filter_refresh = Some(Instant::now() + Duration::from_millis(150));
+        ctx.request_repaint_after(Duration::from_millis(150));
+    } else {
+        app.table.pending_filter_refresh = None;
+        app.ws.view_dirty = true;
+    }
+}
 
 pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
     if !app.settings.ui.show_filter_bar {
@@ -32,25 +44,41 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                 ui.label(s.table_filter_label);
 
+                let vis_len = app.ws.visible_indices.len();
+                let tot_len = app.ws.tracks.len();
+                let manual_mode = app.ws.manual_order_mode;
                 let match_text = format!(
                     "{} {}{}",
-                    app.ws.visible_indices.len(),
+                    vis_len,
                     s.table_matches_word,
-                    if app.ws.manual_order_mode { " [Manual]" } else { "" }
+                    if manual_mode { " [Manual]" } else { "" }
                 );
-                let body_font = egui::TextStyle::Body.resolve(ui.style());
-                let small_font = egui::TextStyle::Small.resolve(ui.style());
-                let text_col = ui.visuals().text_color();
-                let mod_w = ui
-                    .painter()
-                    .layout_no_wrap(s.table_modified_only.to_string(), body_font, text_col)
-                    .size()
-                    .x;
-                let match_w = ui
-                    .painter()
-                    .layout_no_wrap(match_text.clone(), small_font, text_col)
-                    .size()
-                    .x;
+                let (mod_w, match_w) = if let Some((cv, ct, cm, cl, mw, tw)) =
+                    app.table.filter_bar_width_cache
+                    && cv == vis_len
+                    && ct == tot_len
+                    && cm == manual_mode
+                    && cl == s.table_modified_only
+                {
+                    (mw, tw)
+                } else {
+                    let body_font = egui::TextStyle::Body.resolve(ui.style());
+                    let small_font = egui::TextStyle::Small.resolve(ui.style());
+                    let text_col = ui.visuals().text_color();
+                    let mw = ui
+                        .painter()
+                        .layout_no_wrap(s.table_modified_only.to_string(), body_font, text_col)
+                        .size()
+                        .x;
+                    let tw = ui
+                        .painter()
+                        .layout_no_wrap(match_text.clone(), small_font, text_col)
+                        .size()
+                        .x;
+                    app.table.filter_bar_width_cache =
+                        Some((vis_len, tot_len, manual_mode, s.table_modified_only, mw, tw));
+                    (mw, tw)
+                };
 
                 let clear_btn_w = if app.ws.filter_query.is_empty() { 0.0 } else { 24.0 };
                 let right_cluster_w =
@@ -164,7 +192,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if resp.changed() {
                     app.filter_dirty_for_history = true;
                     if app.settings.ui.filter_auto_apply {
-                        app.ws.view_dirty = true;
+                        schedule_or_apply_filter_refresh(app, ui.ctx());
                     }
                 }
                 let enter_pressed = resp.lost_focus()
@@ -172,11 +200,14 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if enter_pressed {
                     app.settings.record_filter_history(&app.ws.filter_query);
                     app.filter_dirty_for_history = false;
+                    app.table.pending_filter_refresh = None;
                     app.ws.view_dirty = true;
                     app.ui_rev = app.ui_rev.wrapping_add(1);
                 } else if resp.lost_focus() && app.filter_dirty_for_history {
                     app.settings.record_filter_history(&app.ws.filter_query);
                     app.filter_dirty_for_history = false;
+                    app.table.pending_filter_refresh = None;
+                    app.ws.view_dirty = true;
                     app.ui_rev = app.ui_rev.wrapping_add(1);
                 }
                 resp.on_hover_text(s.table_filter_tooltip);
@@ -185,6 +216,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     app.ws.filter_query = q;
                     app.settings.record_filter_history(&app.ws.filter_query);
                     app.filter_dirty_for_history = false;
+                    app.table.pending_filter_refresh = None;
                     app.ws.view_dirty = true;
                     app.filter_focus_requested = true;
                     app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -209,7 +241,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                             );
                             app.filter_dirty_for_history = true;
                             if app.settings.ui.filter_auto_apply {
-                                app.ws.view_dirty = true;
+                                schedule_or_apply_filter_refresh(app, ui.ctx());
                             }
                         }
                         FilterMenuAction::OpenManageHistory => {
@@ -218,6 +250,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         FilterMenuAction::ToggleAutoApply => {
                             app.settings.ui.filter_auto_apply = !app.settings.ui.filter_auto_apply;
                             if app.settings.ui.filter_auto_apply {
+                                app.table.pending_filter_refresh = None;
                                 app.ws.view_dirty = true;
                             }
                             app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -239,6 +272,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 {
                     app.ws.filter_query.clear();
                     app.filter_dirty_for_history = false;
+                    app.table.pending_filter_refresh = None;
                     app.ws.view_dirty = true;
                 }
 
@@ -247,6 +281,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .checkbox(&mut app.settings.ui.show_only_dirty, s.table_modified_only)
                     .changed()
                 {
+                    app.table.pending_filter_refresh = None;
                     app.ws.view_dirty = true;
                 }
 

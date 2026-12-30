@@ -4,11 +4,10 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use rusqlite::{OptionalExtension, params};
 
-use crate::core::cover_ops::decode_cover_thumbnail;
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, DecodedThumb, TagData, Track};
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, SharedTagData, TagData, Track};
 
 use super::covers::{hash_cover, insert_cover_with_thumb};
-use super::{COVER_THUMB_DIM, LibraryDb, normalize_dir_key, normalize_path_key};
+use super::{LibraryDb, normalize_dir_key, normalize_path_key};
 
 pub type CachedFileRow = (
     i64,
@@ -123,12 +122,13 @@ impl LibraryDb {
             .unwrap_or_default()
             .to_string();
 
+        let shared = SharedTagData::from(tags);
         Some(Track {
             id,
             path: path.to_path_buf(),
             file_name,
-            original_tags: tags.clone(),
-            current_tags: tags,
+            original_tags: shared.clone(),
+            current_tags: shared,
             original_has_cover: cover_count > 0,
             original_cover_count: cover_count,
             cover_edit: CoverEdit::Unchanged { cover_count },
@@ -230,37 +230,8 @@ impl LibraryDb {
             }
         }
 
-        // Phase 2: check which unique covers are missing from DB and decode their thumbnails in parallel.
-        let mut missing_covers: Vec<(String, &CoverArt)> = Vec::new();
-        if !unique_covers.is_empty() {
-            let mut cov_exists_stmt = self
-                .conn
-                .prepare_cached("SELECT 1 FROM covers WHERE hash = ?1")
-                .map_err(|e| format!("Prepare cover exists check failed: {e}"))?;
-            for (h, art) in unique_covers {
-                let already: Option<i64> = cov_exists_stmt
-                    .query_row(params![h], |r| r.get(0))
-                    .optional()
-                    .map_err(|e| format!("Failed checking existing cover: {e}"))?;
-                if already.is_none() {
-                    missing_covers.push((h, art));
-                }
-            }
-        }
-
-        let decoded_missing: Vec<(String, &CoverArt, Option<DecodedThumb>)> = if missing_covers.is_empty() {
-            Vec::new()
-        } else {
-            missing_covers
-                .into_par_iter()
-                .map(|(h, art)| {
-                    let thumb = decode_cover_thumbnail(&art.data, COVER_THUMB_DIM);
-                    (h, art, thumb)
-                })
-                .collect()
-        };
-
-        // Phase 3: write covers and file rows inside a single short SQLite transaction.
+        // Phase 2: write unique covers (thumbnails decoded lazily on first view) and file rows
+        // inside a single short SQLite transaction.
         let tx = self
             .conn
             .transaction()
@@ -302,8 +273,8 @@ impl LibraryDb {
                 )
                 .map_err(|e| format!("Prepare file upsert failed: {e}"))?;
 
-            for (h, art, thumb_opt) in &decoded_missing {
-                insert_cover_with_thumb(&mut cov_stmt, h, art, Some(thumb_opt.as_ref()))?;
+            for (h, art) in &unique_covers {
+                insert_cover_with_thumb(&mut cov_stmt, h, art, Some(None))?;
             }
 
             for ((track, _), hashes_opt) in items.iter().zip(item_cover_hashes.into_iter()) {
@@ -539,14 +510,14 @@ mod tests {
             id,
             path: p.clone(),
             file_name: p.file_name().unwrap().to_string_lossy().to_string(),
-            original_tags: TagData::default(),
-            current_tags: TagData {
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::from(TagData {
                 title: format!("Title {id}"),
                 artist: artist.to_string(),
                 album: "Shared Album".to_string(),
                 genre: genre.to_string(),
                 ..Default::default()
-            },
+            }),
             original_has_cover: true,
             original_cover_count: 1,
             cover_edit: CoverEdit::Unchanged { cover_count: 1 },

@@ -84,6 +84,17 @@ pub struct EvalState {
     pub(super) cached_cover: Option<Option<CoverArt>>,
 }
 
+impl EvalState {
+    pub fn set_cached_cover(&mut self, cover: Option<CoverArt>) {
+        self.cached_cover = Some(cover);
+    }
+
+    pub fn reset(&mut self) {
+        self.vars.clear();
+        self.cached_cover = None;
+    }
+}
+
 pub(super) fn split_top_level_args(input: &str) -> Vec<&str> {
     let mut args = Vec::new();
     let mut paren_depth = 0usize;
@@ -515,6 +526,27 @@ pub fn eval_template_with_state(
 ) -> String {
     let compiled = compile_cached_template(template);
     compiled.eval(ctx, state).0
+}
+
+pub fn eval_track_template_reusing(
+    compiled: &CompiledTemplate,
+    track: &Track,
+    counter: usize,
+    total_files: usize,
+    pad_track: bool,
+    state: &mut EvalState,
+) -> String {
+    state.reset();
+    compiled
+        .eval(
+            TemplateContext::from_track(track, counter, total_files, pad_track),
+            state,
+        )
+        .0
+}
+
+pub fn compile_cached(template: &str) -> Arc<CompiledTemplate> {
+    compile_cached_template(template)
 }
 
 pub fn eval_template_ctx(ctx: TemplateContext<'_>, template: &str) -> String {

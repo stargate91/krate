@@ -1,19 +1,26 @@
+use std::collections::HashMap;
+
 use eframe::egui;
 
 use crate::core::i18n::Strings;
-use crate::core::model::{FieldKey, Track};
-use crate::core::pattern::format_track_template;
+use crate::core::model::{CoverArt, FieldKey, Track};
+use crate::core::pattern::{EvalState, TemplateContext, eval_template_with_state};
 use crate::core::settings::{ColumnDef, ColumnId};
 use crate::ui::icons::{IconKind, draw_inline_icon};
+use crate::ui::table::interaction::TableCellCache;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_dynamic_cell(
     ui: &mut egui::Ui,
     s: &Strings,
     track: &Track,
     vis_idx: usize,
     row_count: usize,
+    col_i: usize,
     col_def: &ColumnDef,
     (dirty_color, error_color): (egui::Color32, egui::Color32),
+    cell_cache: &mut TableCellCache,
+    loaded_covers: &HashMap<u64, Vec<CoverArt>>,
 ) {
     ui.style_mut().interaction.selectable_labels = false;
     if let Some(builtin_id) = col_def.builtin_id
@@ -23,11 +30,30 @@ pub(super) fn render_dynamic_cell(
         return;
     }
 
-    let text = format_track_template(track, vis_idx + 1, row_count, &col_def.value_pattern, false);
-    let dirty = col_def.edit_field.as_deref().is_some_and(|ef| {
-        !ef.trim().is_empty() && track.current_tags.get_any(ef) != track.original_tags.get_any(ef)
-    });
-    let mut rt = egui::RichText::new(text);
+    let key = (track.id, col_i);
+    let cached_hit = cell_cache
+        .entries
+        .get(&key)
+        .filter(|(cached_vis, _, _)| *cached_vis == vis_idx);
+    let (text_ref, dirty) = if let Some((_, txt, is_d)) = cached_hit {
+        (txt.as_str(), *is_d)
+    } else {
+        let mut eval_state = EvalState::default();
+        if let Some(covs) = loaded_covers.get(&track.id) {
+            eval_state.set_cached_cover(covs.first().cloned());
+        }
+        let ctx = TemplateContext::from_track(track, vis_idx + 1, row_count, false);
+        let text = eval_template_with_state(ctx, &col_def.value_pattern, &mut eval_state);
+        let dirty = col_def
+            .edit_field
+            .as_deref()
+            .is_some_and(|ef| !ef.trim().is_empty() && track.is_field_dirty_any(ef));
+        cell_cache.entries.insert(key, (vis_idx, text, dirty));
+        let (_, txt, is_d) = cell_cache.entries.get(&key).expect("just inserted");
+        (txt.as_str(), *is_d)
+    };
+
+    let mut rt = egui::RichText::new(text_ref);
     if col_def.numeric_sort {
         rt = rt.monospace();
     }

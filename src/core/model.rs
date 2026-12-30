@@ -334,6 +334,15 @@ impl TagData {
         self.set_extra_values(name, parts);
     }
 
+    /// Compares a single standard or extended field without heap-allocating joined strings.
+    pub fn eq_field(&self, other: &Self, name: &str) -> bool {
+        if let Some(fk) = FieldKey::from_name(name) {
+            self.get(fk) == other.get(fk)
+        } else {
+            self.get_extra(name) == other.get_extra(name)
+        }
+    }
+
     pub fn get_any(&self, name: &str) -> String {
         if let Some(fk) = FieldKey::from_name(name) {
             self.get(fk).to_string()
@@ -424,6 +433,48 @@ impl TagData {
     }
 }
 
+/// Copy-on-write `Arc<TagData>` wrapper so unmodified tracks share a single tag allocation
+/// and `is_dirty()` checks pointer equality in O(1).
+#[derive(Debug, Clone, Default, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SharedTagData(Arc<TagData>);
+
+impl SharedTagData {
+    pub fn new(tags: TagData) -> Self {
+        Self(Arc::new(tags))
+    }
+
+    pub fn to_tag_data(&self) -> TagData {
+        (*self.0).clone()
+    }
+}
+
+impl PartialEq for SharedTagData {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl std::ops::Deref for SharedTagData {
+    type Target = TagData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedTagData {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<TagData> for SharedTagData {
+    fn from(tags: TagData) -> Self {
+        Self(Arc::new(tags))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChapterInfo {
     pub title: String,
@@ -470,8 +521,8 @@ pub struct Track {
     pub id: u64,
     pub path: PathBuf,
     pub file_name: String,
-    pub original_tags: TagData,
-    pub current_tags: TagData,
+    pub original_tags: SharedTagData,
+    pub current_tags: SharedTagData,
     pub original_has_cover: bool,
     pub original_cover_count: usize,
     pub cover_edit: CoverEdit,
@@ -489,6 +540,10 @@ pub struct Track {
 impl Track {
     pub fn is_field_dirty(&self, key: FieldKey) -> bool {
         self.current_tags.get(key) != self.original_tags.get(key)
+    }
+
+    pub fn is_field_dirty_any(&self, name: &str) -> bool {
+        !self.current_tags.eq_field(&self.original_tags, name)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -556,8 +611,8 @@ impl Track {
     }
 
     pub fn clear_tags_after_strip(&mut self, tag_summary: String) {
-        self.original_tags.clear_all();
-        self.current_tags.clear_all();
+        self.original_tags = SharedTagData::default();
+        self.current_tags = SharedTagData::default();
         self.original_cover_count = 0;
         self.cover_edit = CoverEdit::Unchanged { cover_count: 0 };
         self.tag_summary = tag_summary;

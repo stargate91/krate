@@ -227,31 +227,44 @@ pub fn preview_action_group(
         let _ = apply_in_memory_batch_action(&mut sim, &ids, action)?;
     }
     let mut changes = Vec::new();
-    let mut keys: BTreeSet<String> = BTreeSet::new();
+    let mut extra_keys: BTreeSet<&str> = BTreeSet::new();
     for (orig, after) in tracks.iter().zip(sim.iter()) {
-        keys.clear();
+        if orig.current_tags == after.current_tags {
+            continue;
+        }
         for fk in FieldKey::ALL {
-            if !orig.current_tags.get(fk).is_empty() || !after.current_tags.get(fk).is_empty() {
-                keys.insert(fk.canonical_name().to_string());
-            }
-        }
-        for k in orig.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in after.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in &keys {
-            let old_v = orig.current_tags.get_any(k);
-            let new_v = after.current_tags.get_any(k);
+            let old_v = orig.current_tags.get(fk);
+            let new_v = after.current_tags.get(fk);
             if old_v != new_v {
                 changes.push(BatchPreviewChange {
                     track_id: orig.id,
                     file_name: orig.file_name.clone(),
-                    field_name: k.clone(),
-                    old_value: old_v,
-                    new_value: new_v,
+                    field_name: fk.canonical_name().to_string(),
+                    old_value: old_v.to_string(),
+                    new_value: new_v.to_string(),
                 });
+            }
+        }
+        if orig.current_tags.extra != after.current_tags.extra {
+            extra_keys.clear();
+            for k in orig.current_tags.extra.keys() {
+                extra_keys.insert(k.as_str());
+            }
+            for k in after.current_tags.extra.keys() {
+                extra_keys.insert(k.as_str());
+            }
+            for k in &extra_keys {
+                let old_slice = orig.current_tags.get_extra(k);
+                let new_slice = after.current_tags.get_extra(k);
+                if old_slice != new_slice {
+                    changes.push(BatchPreviewChange {
+                        track_id: orig.id,
+                        file_name: orig.file_name.clone(),
+                        field_name: (*k).to_string(),
+                        old_value: old_slice.join(r"\\"),
+                        new_value: new_slice.join(r"\\"),
+                    });
+                }
             }
         }
     }

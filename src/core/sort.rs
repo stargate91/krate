@@ -3,7 +3,10 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use crate::core::model::{FieldKey, Track};
-use crate::core::pattern::format_track_template;
+use crate::core::pattern::{
+    CompiledTemplate, EvalState, compile_cached, eval_track_template_reusing,
+    format_track_template,
+};
 use crate::core::settings::{ColumnDef, ColumnId};
 pub use crate::core::text_util::{cmp_ignore_case, cmp_natural_ci};
 use crate::core::text_util::parse_leading_num;
@@ -114,21 +117,73 @@ pub fn sort_visible_indices(
         .iter()
         .any(|s| s.sort_pattern.is_some() || s.builtin.is_none());
 
+    let cmp_str = |x: &str, y: &str| {
+        if natural_sort {
+            cmp_natural_ci(x, y)
+        } else {
+            cmp_ignore_case(x, y)
+        }
+    };
+
     if !has_pattern_spec {
-        indices.sort_by(|&a, &b| {
-            compare_tracks_multi_with_options(&tracks[a], &tracks[b], sort_stack, column_defs, natural_sort)
+        let has_track_col = sort_stack.iter().any(|s| s.builtin == Some(ColumnId::Track));
+        if !has_track_col {
+            indices.sort_by(|&a, &b| {
+                compare_tracks_multi_with_options(
+                    &tracks[a],
+                    &tracks[b],
+                    sort_stack,
+                    column_defs,
+                    natural_sort,
+                )
+            });
+            return;
+        }
+        // Precompute leading numeric track numbers once O(N) instead of O(N log N).
+        let mut keyed: Vec<(usize, Option<u32>)> = indices
+            .iter()
+            .map(|&idx| (idx, parse_leading_num(&tracks[idx].current_tags.track)))
+            .collect();
+        keyed.sort_by(|&(idx_a, na), &(idx_b, nb)| {
+            let a = &tracks[idx_a];
+            let b = &tracks[idx_b];
+            for spec in sort_stack {
+                let ord = match spec.builtin {
+                    Some(ColumnId::Track) => match (na, nb) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => a.current_tags.track.cmp(&b.current_tags.track),
+                    },
+                    Some(col_id) => compare_builtin_column_opts(a, b, col_id, natural_sort),
+                    None => Ordering::Equal,
+                };
+                if ord != Ordering::Equal {
+                    return if spec.ascending { ord } else { ord.reverse() };
+                }
+            }
+            cmp_str(&a.file_name, &b.file_name)
         });
+        for (dst, (idx, _)) in indices.iter_mut().zip(keyed) {
+            *dst = idx;
+        }
         return;
     }
 
-    // Schwartzian transform: evaluate template sort keys once per track O(N) instead of O(N log N).
-    let patterns: Vec<Option<&str>> = sort_stack
+    // Schwartzian transform: compile templates once, reuse EvalState, and precompute numeric keys O(N).
+    enum SortKey {
+        None,
+        Text(String),
+        Num(Option<u32>, String),
+    }
+
+    let patterns: Vec<Option<std::sync::Arc<CompiledTemplate>>> = sort_stack
         .iter()
         .map(|spec| {
             if spec.builtin.is_some() && spec.sort_pattern.is_none() {
                 None
             } else {
-                Some(spec.sort_pattern.as_deref().unwrap_or_else(|| {
+                let pat = spec.sort_pattern.as_deref().unwrap_or_else(|| {
                     column_defs
                         .iter()
                         .find(|c| c.id == spec.column_id)
@@ -137,30 +192,36 @@ pub fn sort_visible_indices(
                             tracing::warn!(column_id = %spec.column_id, "Sort column definition not found");
                             ""
                         })
-                }))
+                });
+                Some(compile_cached(pat))
             }
         })
         .collect();
 
-    let mut keyed: Vec<(usize, Vec<Option<String>>)> = indices
+    let mut eval_state = EvalState::default();
+    let mut keyed: Vec<(usize, Vec<SortKey>)> = indices
         .iter()
         .map(|&track_idx| {
             let tr = &tracks[track_idx];
             let vals = patterns
                 .iter()
-                .map(|pat_opt| pat_opt.map(|pat| format_track_template(tr, 1, 1, pat, false)))
+                .zip(sort_stack.iter())
+                .map(|(tpl_opt, spec)| match tpl_opt {
+                    None => SortKey::None,
+                    Some(tpl) => {
+                        let s = eval_track_template_reusing(tpl, tr, 1, 1, false, &mut eval_state);
+                        if spec.numeric {
+                            let n = parse_leading_num(&s);
+                            SortKey::Num(n, s)
+                        } else {
+                            SortKey::Text(s)
+                        }
+                    }
+                })
                 .collect();
             (track_idx, vals)
         })
         .collect();
-
-    let cmp_str = |x: &str, y: &str| {
-        if natural_sort {
-            cmp_natural_ci(x, y)
-        } else {
-            cmp_ignore_case(x, y)
-        }
-    };
 
     keyed.sort_by(|(idx_a, vals_a), (idx_b, vals_b)| {
         let a = &tracks[*idx_a];
@@ -171,17 +232,15 @@ pub fn sort_visible_indices(
             {
                 compare_builtin_column_opts(a, b, col_id, natural_sort)
             } else {
-                let va = vals_a[i].as_deref().unwrap_or("");
-                let vb = vals_b[i].as_deref().unwrap_or("");
-                if spec.numeric {
-                    match (parse_leading_num(va), parse_leading_num(vb)) {
-                        (Some(x), Some(y)) => x.cmp(&y),
+                match (&vals_a[i], &vals_b[i]) {
+                    (SortKey::Num(na, va), SortKey::Num(nb, vb)) => match (na, nb) {
+                        (Some(x), Some(y)) => x.cmp(y),
                         (Some(_), None) => Ordering::Less,
                         (None, Some(_)) => Ordering::Greater,
                         (None, None) => cmp_str(va, vb),
-                    }
-                } else {
-                    cmp_str(va, vb)
+                    },
+                    (SortKey::Text(va), SortKey::Text(vb)) => cmp_str(va, vb),
+                    _ => Ordering::Equal,
                 }
             };
             if ord != Ordering::Equal {

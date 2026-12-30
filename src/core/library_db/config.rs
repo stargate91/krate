@@ -184,22 +184,22 @@ impl LibraryDb {
             }
         }
 
-        tx.commit()
-            .map_err(|e| format!("Commit app_settings tx failed: {e}"))?;
-
-        // Seed history_entries for existing lists so usage tracking stays populated.
+        // Seed history_entries inside the same transaction to avoid N separate auto-commits.
         for f in s.history.recent_folders.iter().rev() {
-            let _ = self.record_history_item(HistoryKind::RecentFolder, f, false);
+            let _ = Self::record_history_item_on(&tx, HistoryKind::RecentFolder, f, false);
         }
         for q in s.history.filter_history.iter().rev() {
-            let _ = self.record_history_item(HistoryKind::FilterQuery, q, false);
+            let _ = Self::record_history_item_on(&tx, HistoryKind::FilterQuery, q, false);
         }
         for p in s.history.pattern_history.iter().rev() {
-            let _ = self.record_history_item(HistoryKind::Pattern, p, false);
+            let _ = Self::record_history_item_on(&tx, HistoryKind::Pattern, p, false);
         }
         for fp in s.presets.favorite_patterns.iter().rev() {
-            let _ = self.record_history_item(HistoryKind::FavoritePattern, fp, true);
+            let _ = Self::record_history_item_on(&tx, HistoryKind::FavoritePattern, fp, true);
         }
+
+        tx.commit()
+            .map_err(|e| format!("Commit app_settings tx failed: {e}"))?;
 
         Ok(())
     }

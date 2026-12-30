@@ -193,7 +193,7 @@ pub fn auto_align_by_title(local_tracks: &[&Track], mb_tracks: &[MbTrackEntry]) 
 #[cfg(test)]
 mod tests {
     use super::{align_slots_by_duration, align_slots_by_title};
-    use crate::core::model::{AudioProperties, CoverEdit, TagData, Track};
+    use crate::core::model::{AudioProperties, CoverEdit, SharedTagData, TagData, Track};
     use crate::core::online_types::MbTrackEntry;
 
     fn mk_local(id: u64, title: &str, secs: u64) -> Track {
@@ -201,11 +201,11 @@ mod tests {
             id,
             path: std::path::PathBuf::from(format!("{id}.flac")),
             file_name: format!("{id}.flac"),
-            original_tags: TagData::default(),
-            current_tags: TagData {
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::from(TagData {
                 title: title.to_string(),
                 ..Default::default()
-            },
+            }),
             properties: AudioProperties {
                 duration_secs: secs,
                 ..Default::default()

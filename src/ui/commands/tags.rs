@@ -13,10 +13,10 @@ impl KrateApp {
         let mut entries = Vec::with_capacity(selected.len());
         for tr in &selected {
             let covers = self.track_effective_covers(tr.id);
-            entries.push((tr.current_tags.clone(), covers));
+            entries.push((tr.current_tags.to_tag_data(), covers));
         }
         let count = entries.len();
-        let tag_refs: Vec<&TagData> = selected.iter().map(|t| &t.current_tags).collect();
+        let tag_refs: Vec<&TagData> = selected.iter().map(|t| &*t.current_tags).collect();
         let sys_cb_err = match copy_tags_to_system_clipboard(&tag_refs) {
             Ok(()) => None,
             Err(e) => {
@@ -89,7 +89,7 @@ impl KrateApp {
         for (pos, &id) in ids.iter().enumerate() {
             let (tags, covers_opt) = &entries[pos % entries.len()];
             if let Some(tr) = self.ws.track_by_id_mut(id) {
-                tr.current_tags = tags.clone();
+                tr.current_tags = tags.clone().into();
                 if let Some(covers) = covers_opt {
                     tr.cover_edit = CoverEdit::Modified(covers.clone());
                 }

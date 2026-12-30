@@ -60,7 +60,7 @@ impl EditorPanelState {
         db: Option<&LibraryDb>,
         field_name: &str,
     ) -> &[String] {
-        let rev = ws.content_rev;
+        let rev = ws.vocab_rev;
         let needs_refresh = self
             .field_hist_cache
             .get(field_name)

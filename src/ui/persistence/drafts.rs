@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::core::library_db::{LibraryDb, normalize_path_key};
-use crate::core::model::{CoverArt, CoverEdit, Track};
+use crate::core::model::{CoverArt, CoverEdit, TagData, Track};
 use crate::ui::KrateApp;
+use crate::worker::WorkerCommand;
 
 impl KrateApp {
     pub(in crate::ui) fn refresh_active_drafts_cache(&mut self) {
@@ -34,7 +35,7 @@ impl KrateApp {
                 continue;
             };
             if mtime_ns == draft.mtime_ns && file_size == draft.file_size {
-                tr.current_tags = draft.tags.clone();
+                tr.current_tags = draft.tags.clone().into();
                 if let Some(covs) = &draft.covers {
                     tr.cover_edit = CoverEdit::Modified(covs.clone());
                 }
@@ -55,18 +56,19 @@ impl KrateApp {
         }
     }
 
-    pub(in crate::ui) fn sync_tag_drafts_to_db(&mut self) {
-        if self.persistence.discarded_drafts_on_close {
-            return;
-        }
-        let Some(ref mut db) = self.persistence.db else {
-            return;
-        };
+    fn collect_draft_sync_delta(
+        &self,
+    ) -> (
+        Vec<(PathBuf, TagData, Option<Vec<CoverArt>>)>,
+        Vec<String>,
+        Vec<PathBuf>,
+        Vec<String>,
+    ) {
         let has_persisted = !self.persistence.persisted_draft_keys.is_empty();
-        let mut dirty_items: Vec<(&Track, Option<&[CoverArt]>)> = Vec::new();
-        let mut dirty_keys: Vec<String> = Vec::new();
-        let mut clean_paths: Vec<PathBuf> = Vec::new();
-        let mut cleaned_keys: Vec<String> = Vec::new();
+        let mut dirty = Vec::new();
+        let mut dirty_keys = Vec::new();
+        let mut clean_paths = Vec::new();
+        let mut cleaned_keys = Vec::new();
 
         for tr in &self.ws.tracks {
             if tr.subsong_index.is_some() {
@@ -74,10 +76,10 @@ impl KrateApp {
             }
             if tr.is_dirty() {
                 let covs = match &tr.cover_edit {
-                    CoverEdit::Modified(list) => Some(list.as_slice()),
+                    CoverEdit::Modified(list) => Some(list.clone()),
                     CoverEdit::Unchanged { .. } => None,
                 };
-                dirty_items.push((tr, covs));
+                dirty.push((tr.path.clone(), tr.current_tags.to_tag_data(), covs));
                 dirty_keys.push(normalize_path_key(&tr.path));
             } else if has_persisted {
                 let key = normalize_path_key(&tr.path);
@@ -87,13 +89,47 @@ impl KrateApp {
                 }
             }
         }
-        if !dirty_items.is_empty() {
-            match db.upsert_tag_drafts_batch(&dirty_items) {
+        (dirty, dirty_keys, clean_paths, cleaned_keys)
+    }
+
+    pub(in crate::ui) fn sync_tag_drafts_async(&mut self) {
+        if self.persistence.discarded_drafts_on_close {
+            return;
+        }
+        let Some(db_path) = self.persistence.db_path.clone() else {
+            return;
+        };
+        let (dirty, dirty_keys, clean_paths, cleaned_keys) = self.collect_draft_sync_delta();
+        if dirty.is_empty() && clean_paths.is_empty() {
+            return;
+        }
+        self.persistence.persisted_draft_keys.extend(dirty_keys);
+        for k in &cleaned_keys {
+            self.persistence.persisted_draft_keys.remove(k);
+            self.persistence.active_drafts_cache.remove(k);
+        }
+        self.worker.send(WorkerCommand::SyncTagDrafts {
+            db_path,
+            dirty,
+            clean_paths,
+        });
+    }
+
+    pub(in crate::ui) fn sync_tag_drafts_to_db(&mut self) {
+        if self.persistence.discarded_drafts_on_close || self.persistence.db.is_none() {
+            return;
+        }
+        let (dirty, dirty_keys, clean_paths, cleaned_keys) = self.collect_draft_sync_delta();
+        let Some(ref mut db) = self.persistence.db else {
+            return;
+        };
+        if !dirty.is_empty() {
+            match db.upsert_owned_tag_drafts_batch(&dirty) {
                 Ok(()) => {
                     self.persistence.persisted_draft_keys.extend(dirty_keys);
                 }
                 Err(e) => {
-                    tracing::warn!(count = dirty_items.len(), error = %e, "Failed saving tag drafts");
+                    tracing::warn!(count = dirty.len(), error = %e, "Failed saving tag drafts");
                 }
             }
         }

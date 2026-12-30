@@ -81,6 +81,8 @@ impl LibraryDb {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 268435456;
              PRAGMA foreign_keys = ON;",
         )
         .map_err(|e| format!("Failed to configure library DB pragmas: {e}"))?;

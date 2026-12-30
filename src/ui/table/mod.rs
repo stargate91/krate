@@ -105,6 +105,25 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let error_color = tokens.danger;
 
         let mut inline_edit = app.table.inline_edit.take();
+        let cols_sig = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for vc in &visible_cols {
+                let cd = &app.settings.ui.column_defs[vc.col_i];
+                vc.col_i.hash(&mut h);
+                cd.value_pattern.hash(&mut h);
+                cd.edit_field.hash(&mut h);
+            }
+            h.finish()
+        };
+        app.table.cell_cache.ensure_rev((
+            app.ws.drafts_rev,
+            app.covers.covers_rev,
+            row_count,
+            cols_sig,
+        ));
+        let cell_cache = &mut app.table.cell_cache;
+        let loaded_covers = &app.covers.cache.loaded;
         let column_defs = &app.settings.ui.column_defs;
         let external_tools = &app.settings.presets.external_tools;
         let action_groups = &app.settings.presets.action_groups;
@@ -211,8 +230,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                     track,
                                     vis_idx,
                                     row_count,
+                                    vc.col_i,
                                     col_def,
                                     (dirty_color, error_color),
+                                    cell_cache,
+                                    loaded_covers,
                                 );
                             }
                         });

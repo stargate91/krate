@@ -26,14 +26,14 @@ use super::audio_props::{
 use super::containers::{
     TagReadAccum, read_ape_id3v1_container, read_id3v2_fallback_container, read_vorbis_container,
 };
-use super::covers::pictures_to_cover_arts;
+use super::covers::pictures_to_cover_arts_raw;
 use super::formats::{format_label, is_asf_path, is_matroska_path, tag_type_label};
 use super::generic::read_generic_tag_into;
 use super::matroska::read_matroska_tags_scan;
 use super::mp4::read_ilst_into;
 use super::vorbis::read_vorbis_into;
 use crate::core::date::format_system_time;
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, TagData, Track};
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, SharedTagData, TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagConfig};
 
 struct FileMeta {
@@ -44,14 +44,7 @@ struct FileMeta {
 }
 
 impl FileMeta {
-    fn from_path(path: &Path) -> Self {
-        let meta = match fs::metadata(path) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                tracing::debug!(path = %path.display(), error = %e, "Failed to read file metadata");
-                None
-            }
-        };
+    fn from_metadata(path: &Path, meta: Option<fs::Metadata>) -> Self {
         Self {
             file_size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
             file_mod_date: meta
@@ -70,6 +63,28 @@ impl FileMeta {
         }
     }
 
+    fn from_path(path: &Path) -> Self {
+        let meta = match fs::metadata(path) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::debug!(path = %path.display(), error = %e, "Failed to read file metadata");
+                None
+            }
+        };
+        Self::from_metadata(path, meta)
+    }
+
+    fn from_open_file(path: &Path, file: &fs::File) -> Self {
+        let meta = match file.metadata() {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::debug!(path = %path.display(), error = %e, "Failed to read open file metadata");
+                None
+            }
+        };
+        Self::from_metadata(path, meta)
+    }
+
     fn into_track(
         self,
         id: u64,
@@ -79,12 +94,13 @@ impl FileMeta {
         properties: AudioProperties,
         (tag_summary, tag_read): (String, String),
     ) -> Track {
+        let shared = SharedTagData::from(tags);
         Track {
             id,
             path: path.to_path_buf(),
             file_name: self.file_name,
-            original_tags: tags.clone(),
-            current_tags: tags,
+            original_tags: shared.clone(),
+            current_tags: shared,
             original_has_cover: cover_count > 0,
             original_cover_count: cover_count,
             cover_edit: CoverEdit::Unchanged { cover_count },
@@ -140,9 +156,8 @@ pub fn read_track_and_covers_with_options(
     opts: &ReadOptions,
     extract_covers: bool,
 ) -> Result<(Track, Option<Vec<CoverArt>>), String> {
-    let fmeta = FileMeta::from_path(path);
-
     if is_asf_path(path) {
+        let fmeta = FileMeta::from_path(path);
         let (tags, cover_count, covers, properties) =
             read_asf_tags_scan(path, &opts.field_mappings, extract_covers)?;
         return Ok((
@@ -159,6 +174,7 @@ pub fn read_track_and_covers_with_options(
     }
 
     if is_matroska_path(path) {
+        let fmeta = FileMeta::from_path(path);
         let (tags, cover_count, covers, properties, _chapters) =
             read_matroska_tags_scan(path, &opts.field_mappings, extract_covers, false)?;
         return Ok((
@@ -175,6 +191,7 @@ pub fn read_track_and_covers_with_options(
     }
 
     if is_ape_ext_path(path) {
+        let fmeta = FileMeta::from_path(path);
         let (tags, cover_count, covers, properties, tag_summary, tag_read) =
             read_ape_ext_tags_scan(path, &opts.tag_config, &opts.field_mappings, extract_covers)?;
         return Ok((
@@ -190,8 +207,10 @@ pub fn read_track_and_covers_with_options(
         ));
     }
 
-    let probe = Probe::open(path)
-        .map_err(|e| format!("Failed to open file ({}): {e}", path.display()))?
+    let file = fs::File::open(path)
+        .map_err(|e| format!("Failed to open file ({}): {e}", path.display()))?;
+    let fmeta = FileMeta::from_open_file(path, &file);
+    let probe = Probe::new(std::io::BufReader::new(file))
         .guess_file_type()
         .map_err(|e| format!("Failed to probe file ({}): {e}", path.display()))?;
 
@@ -252,7 +271,9 @@ pub fn read_track_and_covers_with_options(
             }
             acc.cover_count = flac.pictures().len();
             if extract_covers && acc.cover_count > 0 {
-                flac_covers = Some(pictures_to_cover_arts(flac.pictures().iter().map(|(p, _)| p)));
+                flac_covers = Some(pictures_to_cover_arts_raw(
+                    flac.pictures().iter().map(|(p, _)| p),
+                ));
             }
             tagged_file_opt = Some(flac.into());
         }
@@ -404,7 +425,7 @@ pub fn read_track_and_covers_with_options(
                 _ => tf.primary_tag().or_else(|| tf.first_tag()),
             }
             .or_else(|| tf.primary_tag().or_else(|| tf.first_tag()));
-            tag_opt.map(|t| pictures_to_cover_arts(t.pictures()))
+            tag_opt.map(|t| pictures_to_cover_arts_raw(t.pictures()))
         })
     } else {
         None
