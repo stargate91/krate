@@ -1,3 +1,4 @@
+mod catalog;
 mod eval;
 mod functions;
 mod parser;
@@ -6,6 +7,10 @@ mod tag_to_tag;
 mod tokens;
 
 pub use crate::core::text_util::{decode_text_bytes_lossy, levenshtein_distance};
+pub use catalog::{
+    COMMON_TAG_FIELDS, EXTENDED_FIELD_SUGGESTIONS, EXTENDED_TAG_FIELDS, INFO_PLACEHOLDER_FIELDS,
+    PATTERN_FUNCTION_SNIPPETS,
+};
 pub use eval::{
     EvalState, TemplateContext, eval_template_ctx, eval_template_with_state,
     format_track_template,

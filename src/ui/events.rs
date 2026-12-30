@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use eframe::egui;
 
 use crate::core::model::{CoverEdit, HistoryEntry, HistoryPayload};
-use crate::ui::KrateApp;
+use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerEvent;
 
 impl KrateApp {
@@ -371,4 +371,11 @@ impl KrateApp {
         }
     }
 
+    pub(super) fn handle_close_guard(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.dialogs.active = ActiveDialog::ConfirmClose;
+        }
+    }
 }

@@ -21,7 +21,10 @@ pub use extended::ExtendedTagsDialogState;
 pub use filter_history::FilterHistoryDialogState;
 pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
-pub use widgets::{common_extended_field_suggestions, dialog_footer, format_string_field};
+pub use widgets::{
+    common_extended_field_suggestions, dialog_footer, format_string_field,
+    insert_snippet_into_text_edit,
+};
 
 pub struct PreviewCache<K, V> {
     key: Option<K>,

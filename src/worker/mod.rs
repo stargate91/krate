@@ -16,10 +16,10 @@ use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::itunes::ItunesSearchOptions;
 use crate::core::library_db::LibraryStats;
 use crate::core::model::{CoverArt, Track};
-use crate::core::online_dispatch::{
-    OnlineReleaseFetchRequest, OnlineSearchRequest, execute_online_release_fetch_cached,
-    execute_online_search_cached,
+use crate::core::online_cache::{
+    execute_online_release_fetch_cached, execute_online_search_cached,
 };
+use crate::core::online_dispatch::{OnlineReleaseFetchRequest, OnlineSearchRequest};
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };

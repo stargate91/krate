@@ -3,6 +3,7 @@ pub mod commands;
 pub mod cover_preview;
 pub mod definitions;
 pub mod dialogs;
+mod dnd;
 pub mod editor;
 pub mod events;
 pub mod icons;
@@ -296,7 +297,8 @@ impl eframe::App for KrateApp {
         }
         self.handle_close_guard(&ctx);
         self.process_worker_events(&ctx);
-        self.handle_shortcuts_and_dnd(&ctx);
+        self.handle_shortcuts(&ctx);
+        self.handle_dropped_files(&ctx);
         self.maybe_persist_debounced();
 
         if self.ws.view_dirty || self.editor.sync_needed {

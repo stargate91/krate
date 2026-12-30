@@ -2,10 +2,11 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 use crate::core::settings::FilterHistoryEntry;
-use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_scroll_box, dialog_window};
-use crate::ui::table::filter_menu::{
-    FilterMenuAction, insert_snippet_into_text_edit, render_filter_helper_menu_button,
+use crate::ui::dialogs::{
+    dialog_bottom_panel, dialog_footer, dialog_scroll_box, dialog_window,
+    insert_snippet_into_text_edit,
 };
+use crate::ui::table::filter_menu::{FilterMenuAction, render_filter_helper_menu_button};
 use crate::ui::{ActiveDialog, KrateApp};
 
 #[derive(Default)]

@@ -1,11 +1,9 @@
 use std::path::PathBuf;
 
-use crate::core::cover_ops::load_cover_from_image_file_typed;
+use crate::core::cover_files::{COVER_IMAGE_EXTS, load_cover_from_image_file_typed};
 use crate::core::model::{CoverArt, CoverKind};
 use crate::ui::KrateApp;
 use crate::worker::CoverModifyOp;
-
-const COVER_IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
 
 fn cover_file_ext(mime_type: &str) -> &'static str {
     match mime_type {

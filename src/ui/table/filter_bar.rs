@@ -3,9 +3,8 @@ use eframe::egui;
 use crate::ui::combo_input::combo_text_input;
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
-use crate::ui::table::filter_menu::{
-    FilterMenuAction, insert_snippet_into_text_edit, render_filter_helper_menu_button,
-};
+use crate::ui::dialogs::insert_snippet_into_text_edit;
+use crate::ui::table::filter_menu::{FilterMenuAction, render_filter_helper_menu_button};
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {

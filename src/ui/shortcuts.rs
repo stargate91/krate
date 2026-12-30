@@ -1,12 +1,9 @@
-use std::path::PathBuf;
-
 use eframe::egui;
 
-use crate::core::model::CoverKind;
 use crate::ui::{ActiveDialog, KrateApp};
 
 impl KrateApp {
-    pub(super) fn handle_shortcuts_and_dnd(&mut self, ctx: &egui::Context) {
+    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let wants_kb = ctx.egui_wants_keyboard_input();
         let no_dialog = self.dialogs.active == ActiveDialog::None;
         let list_focused = !wants_kb && no_dialog && self.table.inline_edit.is_none();
@@ -58,8 +55,6 @@ impl KrateApp {
             del_key,
             ctrl_del_key,
             ctrl_num,
-            dropped,
-            drop_pos,
         ) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let shift = i.modifiers.shift;
@@ -129,13 +124,6 @@ impl KrateApp {
             } else {
                 None
             };
-            let dropped: Vec<PathBuf> = i
-                .raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect();
-            let drop_pos = i.pointer.latest_pos();
             (
                 ctrl_s,
                 ctrl_shift_s,
@@ -183,8 +171,6 @@ impl KrateApp {
                 del_key,
                 ctrl_del_key,
                 ctrl_num,
-                dropped,
-                drop_pos,
             )
         });
 
@@ -341,41 +327,6 @@ impl KrateApp {
         if ctrl_u {
             self.ws.unselect_all();
             self.invalidate_selection_caches();
-        }
-        if !dropped.is_empty() {
-            let over_cover = match (self.covers.drop_rect, drop_pos) {
-                (Some(r), Some(pos)) => r.contains(pos),
-                _ => false,
-            };
-            let is_single_image = dropped.len() == 1
-                && dropped[0]
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| {
-                        matches!(
-                            e.to_ascii_lowercase().as_str(),
-                            "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif"
-                        )
-                    });
-            if over_cover && is_single_image {
-                if self.ws.selected_ids.is_empty() {
-                    self.status_message = "Select at least one track before dropping a cover image.".to_string();
-                } else {
-                    let append = ctx.input(|i| i.modifiers.shift);
-                    self.apply_cover_from_image_path(&dropped[0], CoverKind::Front, append);
-                }
-            } else {
-                let append = ctx.input(|i| i.modifiers.shift);
-                self.scan_paths(dropped, append);
-            }
-        }
-    }
-
-    pub(super) fn handle_close_guard(&mut self, ctx: &egui::Context) {
-        let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.dialogs.active = ActiveDialog::ConfirmClose;
         }
     }
 }

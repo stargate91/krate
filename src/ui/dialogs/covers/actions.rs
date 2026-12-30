@@ -1,4 +1,4 @@
-use crate::core::cover_ops::load_cover_from_image_file_typed;
+use crate::core::cover_files::load_cover_from_image_file_typed;
 use crate::core::model::{CoverEdit, CoverKind};
 use crate::core::platform::{copy_cover_to_clipboard, paste_cover_from_clipboard};
 use crate::ui::commands::{pick_cover_image_dialog, save_cover_to_dialog};
