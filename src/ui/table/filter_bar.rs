@@ -77,7 +77,6 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                             .filter_entries
                             .iter()
                             .filter(|e| !e.filter.trim().is_empty())
-                            .cloned()
                             .collect();
                         if entries.is_empty() {
                             ui.add_space(6.0);
@@ -143,7 +142,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                                             format!("{}\n{}", entry.description.trim(), entry.filter)
                                         };
                                         if row_resp.on_hover_text(tip).clicked() {
-                                            picked_hist = Some(entry.filter);
+                                            picked_hist = Some(entry.filter.clone());
                                             ui.close();
                                         }
                                     }

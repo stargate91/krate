@@ -133,84 +133,109 @@ pub(super) fn handle_scan(
             return;
         }
 
-        let mut tracks = Vec::with_capacity(chunk.len());
-        let mut misses: Vec<PathBuf> = Vec::with_capacity(chunk.len());
+        if dir_caches.len() > 64 {
+            let needed_dirs: std::collections::HashSet<PathBuf> = chunk
+                .iter()
+                .filter_map(|p| p.parent().map(PathBuf::from))
+                .collect();
+            dir_caches.retain(|k, _| needed_dirs.contains(k));
+        }
 
+        let has_lib_db = lib_db.is_some();
+        if let Some(ref db) = lib_db {
+            for path in chunk {
+                if LibraryDb::should_cache_path_normalized(path, &norm_include_dirs) {
+                    let parent = path.parent().map(PathBuf::from).unwrap_or_default();
+                    dir_caches
+                        .entry(parent.clone())
+                        .or_insert_with(|| db.load_dir_cache(&parent));
+                }
+            }
+        }
+
+        let mut chunk_jobs: Vec<(&PathBuf, bool, Option<&CachedFileRow>)> =
+            Vec::with_capacity(chunk.len());
         for path in chunk {
-            if let Some(ref db) = lib_db
-                && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs)
-                && let Ok((mtime_ns, file_size)) = LibraryDb::file_mtime_and_size(path)
-            {
+            let cache_this =
+                has_lib_db && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs);
+            let cached_row = if cache_this {
                 let parent = path.parent().map(PathBuf::from).unwrap_or_default();
-                let dir_map = dir_caches
-                    .entry(parent.clone())
-                    .or_insert_with(|| db.load_dir_cache(&parent));
                 let norm_key = normalize_path_key(path);
-                if let Some(row) = dir_map.get(&norm_key) {
+                dir_caches.get(&parent).and_then(|m| m.get(&norm_key))
+            } else {
+                None
+            };
+            chunk_jobs.push((path, cache_this, cached_row));
+        }
+
+        // Keep `chunk_jobs` borrowing `dir_caches` only across `par_iter`, then extract owned outputs.
+        enum ScanChunkOutcome {
+            Hit(Track),
+            Miss(PathBuf, Result<(Vec<Track>, Option<Vec<CoverArt>>, bool), String>),
+        }
+        let outcomes: Vec<ScanChunkOutcome> = chunk_jobs
+            .par_iter()
+            .map(|(path, cache_this, cached_row)| {
+                if let Some(row) = cached_row
+                    && let Ok((mtime_ns, file_size)) = LibraryDb::file_mtime_and_size(path)
+                {
                     let id = next_id.fetch_add(1, Ordering::Relaxed);
                     if let Some(cached_track) =
                         LibraryDb::track_from_cached_row(row, path, mtime_ns, file_size, id)
                     {
-                        scanned += 1;
-                        tracks.push(cached_track);
-                        continue;
+                        return ScanChunkOutcome::Hit(cached_track);
                     }
                 }
-            }
-            misses.push(path.clone());
-        }
-
-        let has_lib_db = lib_db.is_some();
-        type ScanMissResult = (PathBuf, Result<(Vec<Track>, Option<Vec<CoverArt>>), String>);
-        let results: Vec<ScanMissResult> = misses
-            .par_iter()
-            .map(|path| {
                 let alloc = || next_id.fetch_add(1, Ordering::Relaxed);
-                let cache_this = has_lib_db
-                    && LibraryDb::should_cache_path_normalized(path, &norm_include_dirs);
-                match read_tracks_with_chapters_and_covers(path, &alloc, options, cache_this) {
+                match read_tracks_with_chapters_and_covers(path, &alloc, options, *cache_this) {
                     Ok((ts, covs)) => {
-                        let keep_covs = if cache_this && ts.len() == 1 && ts[0].subsong_index.is_none() {
-                            covs
-                        } else {
-                            None
-                        };
-                        (path.clone(), Ok((ts, keep_covs)))
+                        let keep_covs =
+                            if *cache_this && ts.len() == 1 && ts[0].subsong_index.is_none() {
+                                covs
+                            } else {
+                                None
+                            };
+                        ScanChunkOutcome::Miss((*path).clone(), Ok((ts, keep_covs, *cache_this)))
                     }
-                    Err(e) => (path.clone(), Err(e)),
+                    Err(e) => ScanChunkOutcome::Miss((*path).clone(), Err(e)),
                 }
             })
             .collect();
 
+        let mut tracks = Vec::with_capacity(chunk.len());
         let mut batch_errors = Vec::new();
-        let mut to_cache: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
-        for (path, res) in results {
+        let mut to_cache_indices: Vec<(usize, Option<Vec<CoverArt>>)> = Vec::new();
+        for outcome in outcomes {
             scanned += 1;
-            match res {
-                Ok((ts, covs)) => {
-                    if lib_db.is_some()
-                        && ts.len() == 1
-                        && ts[0].subsong_index.is_none()
-                        && LibraryDb::should_cache_path_normalized(&path, &norm_include_dirs)
-                    {
-                        to_cache.push((ts[0].clone(), covs));
+            match outcome {
+                ScanChunkOutcome::Hit(cached_track) => {
+                    tracks.push(cached_track);
+                }
+                ScanChunkOutcome::Miss(path, res) => match res {
+                    Ok((ts, covs, cache_this)) => {
+                        let start_idx = tracks.len();
+                        let should_cache =
+                            has_lib_db && cache_this && ts.len() == 1 && ts[0].subsong_index.is_none();
+                        tracks.extend(ts);
+                        if should_cache {
+                            to_cache_indices.push((start_idx, covs));
+                        }
                     }
-                    tracks.extend(ts);
-                }
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "Track scan failed");
-                    errors += 1;
-                    batch_errors.push((path, err));
-                }
+                    Err(err) => {
+                        tracing::warn!(path = %path.display(), error = %err, "Track scan failed");
+                        errors += 1;
+                        batch_errors.push((path, err));
+                    }
+                },
             }
         }
 
         if let Some(ref mut db) = lib_db
-            && !to_cache.is_empty()
+            && !to_cache_indices.is_empty()
         {
-            let batch_refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache
+            let batch_refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache_indices
                 .iter()
-                .map(|(t, c)| (t, c.as_deref()))
+                .map(|(idx, c)| (&tracks[*idx], c.as_deref()))
                 .collect();
             if let Err(e) = db.upsert_batch(&batch_refs) {
                 tracing::warn!(count = batch_refs.len(), error = %e, "Failed caching scanned tracks to library DB");
@@ -353,20 +378,21 @@ pub(super) fn handle_reload_tracks(
 
     let mut reloaded = Vec::with_capacity(results.len());
     let mut errors = Vec::new();
-    let mut to_cache: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
+    let mut to_cache_indices: Vec<(usize, Option<Vec<CoverArt>>)> = Vec::new();
 
     for (orig_id, path, res) in results {
         match res {
             Ok((mut ts, covs)) => {
                 if let Some(mut first) = ts.drain(..).next() {
                     first.id = orig_id;
-                    if lib_db.is_some()
+                    let should_cache = lib_db.is_some()
                         && first.subsong_index.is_none()
-                        && LibraryDb::should_cache_path_normalized(&path, &norm_include_dirs)
-                    {
-                        to_cache.push((first.clone(), covs));
-                    }
+                        && LibraryDb::should_cache_path_normalized(&path, &norm_include_dirs);
+                    let idx = reloaded.len();
                     reloaded.push(first);
+                    if should_cache {
+                        to_cache_indices.push((idx, covs));
+                    }
                 }
             }
             Err(err) => {
@@ -377,11 +403,11 @@ pub(super) fn handle_reload_tracks(
     }
 
     if let Some(ref mut db) = lib_db
-        && !to_cache.is_empty()
+        && !to_cache_indices.is_empty()
     {
-        let refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache
+        let refs: Vec<(&Track, Option<&[CoverArt]>)> = to_cache_indices
             .iter()
-            .map(|(t, c)| (t, c.as_deref()))
+            .map(|(idx, c)| (&reloaded[*idx], c.as_deref()))
             .collect();
         if let Err(e) = db.upsert_batch(&refs) {
             tracing::warn!(count = refs.len(), error = %e, "Failed caching reloaded tracks to library DB");

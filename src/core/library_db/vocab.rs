@@ -37,7 +37,7 @@ impl LibraryDb {
         };
         let mut stmt = self
             .conn
-            .prepare(&sql)
+            .prepare_cached(&sql)
             .map_err(|e| format!("Prepare tag vocab query failed: {e}"))?;
         let lim = limit.clamp(1, 200) as i64;
         let rows = if trimmed.is_empty() {
@@ -50,7 +50,7 @@ impl LibraryDb {
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
                 .replace('_', "\\_");
-            let pat = format!("%{escaped}%");
+            let pat = format!("{escaped}%");
             stmt.query_map(params![pat, lim], |r| r.get::<_, String>(0))
                 .map_err(|e| format!("Execute filtered tag vocab query failed: {e}"))?
                 .collect::<Result<Vec<_>, _>>()

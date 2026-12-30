@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use crate::core::library_db::LibraryDb;
 use crate::core::model::{FieldKey, Track};
@@ -12,6 +13,10 @@ pub struct EditorPanelState {
     pub dirty_fields: HashSet<String>,
     pub extra_dirty: bool,
     pub sync_needed: bool,
+    pub readonly_cache: HashMap<usize, String>,
+    pub readonly_cache_rev: (u64, usize),
+    pub field_hist_cache: HashMap<String, (u64, Vec<String>)>,
+    pub pending_view_refresh: Option<(Instant, bool)>,
 }
 
 impl Default for EditorPanelState {
@@ -22,8 +27,78 @@ impl Default for EditorPanelState {
             dirty_fields: HashSet::new(),
             extra_dirty: false,
             sync_needed: true,
+            readonly_cache: HashMap::new(),
+            readonly_cache_rev: (0, 0),
+            field_hist_cache: HashMap::new(),
+            pending_view_refresh: None,
         }
     }
+}
+
+impl EditorPanelState {
+    pub fn schedule_view_refresh(&mut self, needs_sort: bool) {
+        let prev_sort = self.pending_view_refresh.is_some_and(|(_, s)| s);
+        self.pending_view_refresh = Some((
+            Instant::now() + Duration::from_millis(200),
+            prev_sort || needs_sort,
+        ));
+    }
+
+    pub fn take_due_view_refresh(&mut self, force: bool) -> Option<bool> {
+        let (deadline, needs_sort) = self.pending_view_refresh?;
+        if force || Instant::now() >= deadline {
+            self.pending_view_refresh = None;
+            Some(needs_sort)
+        } else {
+            None
+        }
+    }
+
+    pub fn get_or_collect_field_history(
+        &mut self,
+        ws: &WorkspaceState,
+        db: Option<&LibraryDb>,
+        field_name: &str,
+    ) -> &[String] {
+        let rev = ws.content_rev;
+        let needs_refresh = self
+            .field_hist_cache
+            .get(field_name)
+            .is_none_or(|(cached_rev, _)| *cached_rev != rev);
+        if needs_refresh {
+            let vals = collect_field_history_values(ws, db, field_name);
+            self.field_hist_cache
+                .insert(field_name.to_string(), (rev, vals));
+        }
+        self.field_hist_cache
+            .get(field_name)
+            .map(|(_, v)| v.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+pub(super) fn format_readonly_info_value(
+    ws: &WorkspaceState,
+    def: &TagPanelFieldDef,
+) -> String {
+    let expr = if !def.default_value.trim().is_empty() {
+        def.default_value.as_str()
+    } else {
+        def.field_name.as_str()
+    };
+    let total = ws.selected_ids.len();
+    let mut display = String::new();
+    for (i, id) in ws.selected_ids.iter().enumerate() {
+        if let Some(tr) = ws.track_by_id(*id) {
+            let val = crate::core::pattern::format_track_template(tr, i + 1, total, expr, false);
+            if i == 0 {
+                display = val;
+            } else if val != display {
+                return "<keep>".to_string();
+            }
+        }
+    }
+    display
 }
 
 fn aggregate_field_dyn(tracks: &[&Track], field_name: &str) -> (String, bool) {
@@ -48,6 +123,8 @@ pub(super) fn sync_editor_buffers(
     editor.keep.clear();
     editor.dirty_fields.clear();
     editor.extra_dirty = false;
+    editor.readonly_cache.clear();
+    editor.readonly_cache_rev = (ws.content_rev, ws.selected_ids.len());
     if ws.selected_ids.is_empty() {
         editor.sync_needed = false;
         return;
@@ -61,7 +138,12 @@ pub(super) fn sync_editor_buffers(
 
     editor.extra_dirty = selected.iter().any(|t| !t.extra_diffs().is_empty());
 
-    for def in &settings.ui.tag_panel_fields {
+    for (idx, def) in settings.ui.tag_panel_fields.iter().enumerate() {
+        if def.kind == TagInputKind::ReadOnlyInfo {
+            let val = format_readonly_info_value(ws, def);
+            editor.readonly_cache.insert(idx, val);
+            continue;
+        }
         let key = def.field_name.trim().to_ascii_uppercase();
         if key.is_empty() {
             continue;
@@ -173,10 +255,15 @@ pub(super) fn apply_field_to_selection(
                 tr.current_tags.set_any(field_name, value.to_string());
             }
         }
-        let after = app.ws.capture_snapshots(&ids);
-        if !app.ws.history.update_coalesced_after(tag, after) {
-            tracing::warn!(field = %field_name, "Coalesced history entry missing during field edit");
+        if ids.len() > 32 {
+            app.ws.pending_coalesce_after = Some((tag, ids));
+        } else {
+            let after = app.ws.capture_snapshots(&ids);
+            if !app.ws.history.update_coalesced_after(tag, after) {
+                tracing::warn!(field = %field_name, "Coalesced history entry missing during field edit");
+            }
         }
+        app.ws.bump_drafts_rev();
     } else {
         let before = app.ws.capture_snapshots(&ids);
         for &id in &ids {

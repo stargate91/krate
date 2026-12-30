@@ -20,7 +20,9 @@ use lofty::wavpack::WavPackFile;
 
 use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags_scan};
 use super::asf::read_asf_tags_scan;
-use super::audio_props::detect_vbr_and_channel_mode;
+use super::audio_props::{
+    detect_mpeg_vbr_and_mode_reader, detect_vbr_and_channel_mode, finish_mpeg_vbr_and_channel_mode,
+};
 use super::containers::{
     TagReadAccum, read_ape_id3v1_container, read_id3v2_fallback_container, read_vorbis_container,
 };
@@ -199,11 +201,13 @@ pub fn read_track_and_covers_with_options(
     let tagged_file_opt: Option<TaggedFile>;
 
     let mut flac_covers: Option<Vec<CoverArt>> = None;
+    let mut mpeg_vbr_mode: Option<(Option<bool>, Option<String>)> = None;
     match file_type {
         Some(FileType::Mpeg) => {
             let mut r = probe.into_inner();
             let mpeg = MpegFile::read_from(&mut r, parse_opts)
                 .map_err(|e| format!("Failed to read MP3 ({}): {e}", path.display()))?;
+            mpeg_vbr_mode = Some(detect_mpeg_vbr_and_mode_reader(&mut r, path));
             if mpeg.id3v2().is_some() {
                 acc.record_present("ID3v2");
             }
@@ -375,8 +379,10 @@ pub fn read_track_and_covers_with_options(
 
     let tf = tagged_file_opt.ok_or_else(|| "Unreadable audio file.".to_string())?;
     let props = tf.properties();
-    let (is_vbr, channel_mode) =
-        detect_vbr_and_channel_mode(path, tf.file_type(), props.channels());
+    let (is_vbr, channel_mode) = match mpeg_vbr_mode {
+        Some(v) => finish_mpeg_vbr_and_channel_mode(v, props.channels()),
+        None => detect_vbr_and_channel_mode(path, tf.file_type(), props.channels()),
+    };
     let properties = AudioProperties {
         duration_secs: props.duration().as_secs(),
         bitrate_kbps: props.audio_bitrate().or_else(|| props.overall_bitrate()),

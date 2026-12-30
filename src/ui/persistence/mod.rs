@@ -16,22 +16,34 @@ use crate::ui::{DialogState, KrateApp};
 pub struct AppPersistenceState {
     pub db: Option<LibraryDb>,
     pub active_drafts_cache: HashMap<String, TagDraftRecord>,
+    pub persisted_draft_keys: HashSet<String>,
     pub restored_drafts_count: usize,
     pub pending_restore_selected_paths: Vec<PathBuf>,
     pub discarded_drafts_on_close: bool,
-    pub last_persisted_rev: u64,
+    pub last_persisted_drafts_rev: u64,
     pub last_persist_at: Instant,
 }
 
 impl AppPersistenceState {
     pub fn new(db: Option<LibraryDb>) -> Self {
+        let persisted_draft_keys = db
+            .as_ref()
+            .and_then(|d| match d.load_tag_draft_keys() {
+                Ok(keys) => Some(keys),
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed loading initial tag draft keys");
+                    None
+                }
+            })
+            .unwrap_or_default();
         Self {
             db,
             active_drafts_cache: HashMap::new(),
+            persisted_draft_keys,
             restored_drafts_count: 0,
             pending_restore_selected_paths: Vec::new(),
             discarded_drafts_on_close: false,
-            last_persisted_rev: 1,
+            last_persisted_drafts_rev: 1,
             last_persist_at: Instant::now(),
         }
     }
@@ -264,12 +276,12 @@ impl KrateApp {
     }
 
     pub(super) fn maybe_persist_debounced(&mut self) {
-        if self.persistence.last_persisted_rev == self.ui_rev {
+        if self.persistence.last_persisted_drafts_rev == self.ws.drafts_rev {
             return;
         }
         if self.persistence.last_persist_at.elapsed() >= Duration::from_secs(3) {
             self.sync_tag_drafts_to_db();
-            self.persistence.last_persisted_rev = self.ui_rev;
+            self.persistence.last_persisted_drafts_rev = self.ws.drafts_rev;
             self.persistence.last_persist_at = Instant::now();
         }
     }

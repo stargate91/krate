@@ -8,6 +8,7 @@ use crate::worker::WorkerCommand;
 impl KrateApp {
     pub fn undo(&mut self) {
         let s = self.strings();
+        self.ws.flush_pending_coalesce();
         if let Some(entry) = self.ws.history.pop_undo() {
             let label = entry.label.clone();
             match entry.payload {
@@ -33,6 +34,7 @@ impl KrateApp {
 
     pub fn redo(&mut self) {
         let s = self.strings();
+        self.ws.flush_pending_coalesce();
         if let Some(entry) = self.ws.history.pop_redo() {
             let label = entry.label.clone();
             match entry.payload {
@@ -105,6 +107,7 @@ impl KrateApp {
     }
 
     pub fn commit_inline_edit(&mut self) {
+        self.ws.flush_pending_coalesce();
         let Some(edit) = self.table.inline_edit.take() else {
             return;
         };

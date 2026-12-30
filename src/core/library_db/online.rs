@@ -179,7 +179,7 @@ impl LibraryDb {
                         .optional()
                         .map_err(|e| format!("Check online cover exists failed: {e}"))?;
                     if exists.is_none() {
-                        insert_cover_with_thumb(&mut cov_stmt, art)?;
+                        insert_cover_with_thumb(&mut cov_stmt, &h, art, None)?;
                     }
                     hashes.push(h);
                 }

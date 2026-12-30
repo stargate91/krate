@@ -20,6 +20,10 @@ pub struct WorkspaceState {
     pub manual_order_mode: bool,
     pub view_dirty: bool,
     pub sort_needed: bool,
+    pub content_rev: u64,
+    pub drafts_rev: u64,
+    pub pending_coalesce_after: Option<((u64, FieldKey), Vec<u64>)>,
+    pub compiled_filter_cache: Option<(String, CompiledFilter)>,
 
     pub history: UndoHistory,
     pub removed_undo_stack: Vec<Vec<(usize, Track)>>,
@@ -39,6 +43,10 @@ impl Default for WorkspaceState {
             manual_order_mode: false,
             view_dirty: false,
             sort_needed: false,
+            content_rev: 1,
+            drafts_rev: 1,
+            pending_coalesce_after: None,
+            compiled_filter_cache: None,
             history: UndoHistory::default(),
             removed_undo_stack: Vec::new(),
         }
@@ -64,14 +72,46 @@ impl WorkspaceState {
         }
     }
 
+    pub fn bump_content_rev(&mut self) {
+        self.content_rev = self.content_rev.wrapping_add(1);
+    }
+
+    pub fn bump_drafts_rev(&mut self) {
+        self.drafts_rev = self.drafts_rev.wrapping_add(1);
+        self.content_rev = self.content_rev.wrapping_add(1);
+    }
+
+    pub fn flush_pending_coalesce(&mut self) {
+        if let Some((tag, ids)) = self.pending_coalesce_after.take() {
+            let after = self.capture_snapshots(&ids);
+            if !self.history.update_coalesced_after(tag, after) {
+                tracing::warn!(field = ?tag.1, "Coalesced history entry missing during flush");
+            }
+        }
+    }
+
     pub fn clear_for_scan(&mut self) {
         self.tracks.clear();
         self.track_index_by_id.clear();
         self.visible_indices.clear();
         self.selected_ids.clear();
         self.selection_anchor_vis_idx = None;
+        self.pending_coalesce_after = None;
         self.history.clear();
         self.removed_undo_stack.clear();
+        self.bump_content_rev();
+    }
+
+    fn cached_filter(&mut self, query: &str) -> &CompiledFilter {
+        let matches_cached = self
+            .compiled_filter_cache
+            .as_ref()
+            .is_some_and(|(q, _)| q == query);
+        if !matches_cached {
+            let compiled = CompiledFilter::parse(query);
+            self.compiled_filter_cache = Some((query.to_string(), compiled));
+        }
+        &self.compiled_filter_cache.as_ref().unwrap().1
     }
 
     pub fn append_scanned_batch(
@@ -81,8 +121,13 @@ impl WorkspaceState {
         show_only_dirty: bool,
     ) {
         let start_idx = self.tracks.len();
-        let compiled = if show_filter_bar && !self.filter_query.trim().is_empty() {
-            Some(CompiledFilter::parse(&self.filter_query))
+        let has_query = show_filter_bar && !self.filter_query.trim().is_empty();
+        if has_query {
+            let query = self.filter_query.clone();
+            let _ = self.cached_filter(&query);
+        }
+        let compiled = if has_query {
+            self.compiled_filter_cache.as_ref().map(|(_, c)| c)
         } else {
             None
         };
@@ -90,25 +135,26 @@ impl WorkspaceState {
             let global_idx = start_idx + offset;
             self.track_index_by_id.insert(t.id, global_idx);
             let visible = (!show_only_dirty || t.is_dirty())
-                && compiled
-                    .as_ref()
-                    .is_none_or(|c| c.matches(&t, show_only_dirty));
+                && compiled.is_none_or(|c| c.matches(&t, show_only_dirty));
             if visible {
                 self.visible_indices.push(global_idx);
             }
             self.tracks.push(t);
         }
+        self.bump_content_rev();
     }
 
     pub fn retain_tracks(&mut self, del_set: &HashSet<u64>) {
         if del_set.is_empty() {
             return;
         }
+        self.flush_pending_coalesce();
         self.tracks.retain(|t| !del_set.contains(&t.id));
         self.rebuild_track_index();
         self.selected_ids.retain(|id| !del_set.contains(id));
         self.view_dirty = true;
         self.sort_needed = true;
+        self.bump_content_rev();
     }
 
     pub fn capture_snapshots(&self, ids: &[u64]) -> Vec<TrackSnapshot> {
@@ -124,6 +170,7 @@ impl WorkspaceState {
         before: Vec<TrackSnapshot>,
         coalesce_tag: Option<(u64, FieldKey)>,
     ) {
+        self.flush_pending_coalesce();
         let ids: Vec<u64> = before.iter().map(|s| s.track_id).collect();
         let after = self.capture_snapshots(&ids);
         let changed = before
@@ -136,10 +183,12 @@ impl WorkspaceState {
                 payload: HistoryPayload::Tags { before, after },
                 coalesce_tag,
             });
+            self.bump_drafts_rev();
         }
     }
 
     pub fn apply_snapshots(&mut self, snaps: &[TrackSnapshot]) {
+        self.flush_pending_coalesce();
         for snap in snaps {
             if let Some(tr) = self.track_by_id_mut(snap.track_id) {
                 tr.current_tags = snap.tags.clone();
@@ -148,6 +197,7 @@ impl WorkspaceState {
         }
         self.view_dirty = true;
         self.sort_needed = true;
+        self.bump_drafts_rev();
     }
 
     pub fn selected_tracks_in_display_order(&self) -> Vec<&Track> {
@@ -180,19 +230,33 @@ impl WorkspaceState {
             .and_then(|vis| self.visible_indices.get(vis))
             .map(|&t_idx| self.tracks[t_idx].id)
             .or_else(|| self.selected_ids.iter().next().copied());
-        let compiled = if opts.show_filter_bar {
-            CompiledFilter::parse(&self.filter_query)
+        let query = if opts.show_filter_bar {
+            self.filter_query.clone()
         } else {
-            CompiledFilter::parse("")
+            String::new()
         };
         let only_dirty = opts.show_only_dirty;
-        let mut indices: Vec<usize> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| compiled.matches(t, only_dirty))
-            .map(|(i, _)| i)
-            .collect();
+        let mut indices: Vec<usize> = if query.trim().is_empty() {
+            if !only_dirty {
+                (0..self.tracks.len()).collect()
+            } else {
+                self.tracks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.is_dirty())
+                    .map(|(i, _)| i)
+                    .collect()
+            }
+        } else {
+            let _ = self.cached_filter(&query);
+            let compiled = &self.compiled_filter_cache.as_ref().unwrap().1;
+            self.tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| compiled.matches(t, only_dirty))
+                .map(|(i, _)| i)
+                .collect()
+        };
 
         if !scanning && !self.manual_order_mode {
             sort_visible_indices(
@@ -348,6 +412,7 @@ impl WorkspaceState {
         if self.selected_ids.is_empty() {
             return 0;
         }
+        self.flush_pending_coalesce();
         let mut removed = Vec::new();
         let mut kept = Vec::with_capacity(self.tracks.len());
         for (idx, t) in self.tracks.drain(..).enumerate() {
@@ -369,10 +434,12 @@ impl WorkspaceState {
         self.selection_anchor_vis_idx = None;
         self.rebuild_track_index();
         self.view_dirty = true;
+        self.bump_content_rev();
         count
     }
 
     pub fn undo_remove_from_list(&mut self) -> Option<usize> {
+        self.flush_pending_coalesce();
         let entries = self.removed_undo_stack.pop()?;
         let count = entries.len();
         self.selected_ids.clear();
@@ -383,6 +450,7 @@ impl WorkspaceState {
         }
         self.rebuild_track_index();
         self.view_dirty = true;
+        self.bump_content_rev();
         Some(count)
     }
 

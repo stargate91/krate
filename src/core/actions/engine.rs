@@ -1,11 +1,13 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use crate::core::model::{CoverEdit, FieldKey, Track};
 use crate::core::pattern::format_track_template;
 
 use super::io_steps::{execute_io_step, read_import_text_for_track};
 use super::paths::resolve_directory_target;
-use super::pure::{new_filename_from_stem, preview_pure_batch_action, push_change};
+use super::pure::{
+    new_filename_from_stem, preview_pure_batch_action, push_change, run_pure_batch_action,
+};
 use super::types::{ActionGroup, BatchAction, BatchPreviewChange};
 
 pub fn preview_batch_action(
@@ -102,35 +104,92 @@ pub fn apply_in_memory_batch_action(
     selected_ids: &HashSet<u64>,
     action: &BatchAction,
 ) -> Result<usize, String> {
-    let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
-    let changes = preview_batch_action(&refs, action)?;
-    let mut by_id: HashMap<u64, Vec<(String, String)>> = HashMap::new();
-    let mut count = 0usize;
-    let mut clear_covers_ids: HashSet<u64> = HashSet::new();
-    for ch in changes {
-        if ch.field_name == "_FILENAME" || ch.field_name == "_DIRECTORY" {
-            continue;
-        }
-        if ch.field_name == "PICTURE" {
-            count += 1;
-            clear_covers_ids.insert(ch.track_id);
-            continue;
-        }
-        count += 1;
-        by_id
-            .entry(ch.track_id)
-            .or_default()
-            .push((ch.field_name, ch.new_value));
+    let sel_indices: Vec<usize> = tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| selected_ids.contains(&t.id))
+        .map(|(i, _)| i)
+        .collect();
+    if sel_indices.is_empty() {
+        return Ok(0);
     }
-    for track in tracks.iter_mut() {
-        if clear_covers_ids.contains(&track.id) {
-            track.cover_edit = CoverEdit::Modified(Vec::new());
-        }
-        if let Some(updates) = by_id.remove(&track.id) {
-            for (field_name, val) in updates {
-                track.current_tags.set_any(&field_name, val);
+
+    let mut updates: Vec<(usize, String, String)> = Vec::new();
+    let mut clear_covers: Vec<usize> = Vec::new();
+    let mut count = 0usize;
+
+    let handled_pure = {
+        let refs: Vec<&Track> = sel_indices.iter().map(|&i| &tracks[i]).collect();
+        run_pure_batch_action(&refs, action, &mut |pos, _, field_name, _, new_val| {
+            let track_idx = sel_indices[pos];
+            if field_name == "_FILENAME" || field_name == "_DIRECTORY" {
+                return;
             }
+            count += 1;
+            if field_name == "PICTURE" {
+                clear_covers.push(track_idx);
+            } else {
+                updates.push((track_idx, field_name, new_val));
+            }
+        })?
+    };
+
+    if !handled_pure {
+        match action {
+            BatchAction::FormatAnyField {
+                field_name,
+                template,
+                pad_track,
+            } => {
+                let canon = field_name.trim().to_ascii_uppercase();
+                if canon.is_empty() {
+                    return Err("Target field cannot be empty.".to_string());
+                }
+                if canon != "_FILENAME" && canon != "_DIRECTORY" {
+                    let total = sel_indices.len().max(1);
+                    for (pos, &track_idx) in sel_indices.iter().enumerate() {
+                        let t = &tracks[track_idx];
+                        let new_val = format_track_template(t, pos + 1, total, template, *pad_track);
+                        if t.current_tags.get_any(&canon) != new_val {
+                            count += 1;
+                            updates.push((track_idx, canon.clone(), new_val));
+                        }
+                    }
+                }
+            }
+            BatchAction::ImportTextFile {
+                target_field,
+                file_pattern,
+            } => {
+                let canon = target_field.trim().to_ascii_uppercase();
+                if canon.is_empty() {
+                    return Err("Target field cannot be empty.".to_string());
+                }
+                if file_pattern.trim().is_empty() {
+                    return Err("File pattern cannot be empty.".to_string());
+                }
+                let total = sel_indices.len().max(1);
+                for (pos, &track_idx) in sel_indices.iter().enumerate() {
+                    let t = &tracks[track_idx];
+                    let trimmed = read_import_text_for_track(t, pos, total, file_pattern)?;
+                    if t.current_tags.get_any(&canon) != trimmed {
+                        count += 1;
+                        updates.push((track_idx, canon.clone(), trimmed));
+                    }
+                }
+            }
+            BatchAction::GeneratePlaylistStep { .. }
+            | BatchAction::ExportStep { .. }
+            | BatchAction::Cover(_) => {}
+            _ => {}
         }
+    }
+
+    for track_idx in clear_covers {
+        tracks[track_idx].cover_edit = CoverEdit::Modified(Vec::new());
+    }
+    for (track_idx, field_name, val) in updates {
+        tracks[track_idx].current_tags.set_any(&field_name, val);
     }
     Ok(count)
 }

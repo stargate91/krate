@@ -32,12 +32,20 @@ pub(crate) fn hash_cover(art: &CoverArt) -> String {
 
 pub(crate) fn insert_cover_with_thumb(
     stmt: &mut rusqlite::Statement<'_>,
+    hash: &str,
     art: &CoverArt,
-) -> Result<String, String> {
-    let hash = hash_cover(art);
-    let thumb = decode_cover_thumbnail(&art.data, COVER_THUMB_DIM);
-    let (tw, th, trgba) = match thumb {
-        Some(t) => (Some(t.width as i64), Some(t.height as i64), Some(t.rgba)),
+    predecoded_thumb: Option<Option<&DecodedThumb>>,
+) -> Result<(), String> {
+    let owned_thumb;
+    let thumb_ref = match predecoded_thumb {
+        Some(t) => t,
+        None => {
+            owned_thumb = decode_cover_thumbnail(&art.data, COVER_THUMB_DIM);
+            owned_thumb.as_ref()
+        }
+    };
+    let (tw, th, trgba) = match thumb_ref {
+        Some(t) => (Some(t.width as i64), Some(t.height as i64), Some(t.rgba.as_slice())),
         None => (None, None, None),
     };
     stmt.execute(params![
@@ -51,7 +59,7 @@ pub(crate) fn insert_cover_with_thumb(
         trgba
     ])
     .map_err(|e| format!("Failed to cache cover: {e}"))?;
-    Ok(hash)
+    Ok(())
 }
 
 impl LibraryDb {

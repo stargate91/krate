@@ -145,7 +145,7 @@ impl LibraryDb {
                                 .optional()
                                 .map_err(|e| format!("Check draft cover exists failed: {e}"))?;
                             if exists.is_none() {
-                                insert_cover_with_thumb(&mut cov_insert, art)?;
+                                insert_cover_with_thumb(&mut cov_insert, &h, art, None)?;
                             }
                         }
                         hashes.push(h);
@@ -172,6 +172,19 @@ impl LibraryDb {
         }
         tx.commit()
             .map_err(|e| format!("Commit tag drafts tx failed: {e}"))
+    }
+
+    pub fn load_tag_draft_keys(&self) -> Result<HashSet<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM tag_drafts")
+            .map_err(|e| format!("Prepare tag draft keys load failed: {e}"))?;
+        let keys = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("Iterate tag draft keys failed: {e}"))?
+            .collect::<Result<HashSet<_>, _>>()
+            .map_err(|e| format!("Read tag draft key failed: {e}"))?;
+        Ok(keys)
     }
 
     pub fn load_tag_drafts_map(&self) -> Result<HashMap<String, TagDraftRecord>, String> {

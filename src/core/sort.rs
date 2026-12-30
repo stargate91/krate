@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::model::Track;
+use crate::core::model::{FieldKey, Track};
 use crate::core::pattern::format_track_template;
 use crate::core::settings::{ColumnDef, ColumnId};
 pub use crate::core::text_util::{cmp_ignore_case, cmp_natural_ci};
@@ -249,5 +249,41 @@ pub fn compare_tracks_multi_with_options(
     } else {
         cmp_ignore_case(&a.file_name, &b.file_name)
     }
+}
+
+/// Returns true if modifying `field_upper` can change the ordering of `sort_stack`.
+pub fn field_affects_sort(
+    sort_stack: &[SortColumnSpec],
+    column_defs: &[ColumnDef],
+    field_upper: &str,
+) -> bool {
+    let edited_fk = FieldKey::from_name(field_upper);
+    for spec in sort_stack {
+        if let Some(col_id) = spec.builtin
+            && spec.sort_pattern.is_none()
+        {
+            if col_id == ColumnId::Dirty {
+                return true;
+            }
+            let matches_builtin = match (col_id, edited_fk) {
+                (ColumnId::Title, Some(FieldKey::Title))
+                | (ColumnId::Artist, Some(FieldKey::Artist))
+                | (ColumnId::Album, Some(FieldKey::Album))
+                | (ColumnId::AlbumArtist, Some(FieldKey::AlbumArtist))
+                | (ColumnId::Composer, Some(FieldKey::Composer))
+                | (ColumnId::Year, Some(FieldKey::Year))
+                | (ColumnId::Track, Some(FieldKey::Track | FieldKey::TrackTotal))
+                | (ColumnId::Genre, Some(FieldKey::Genre)) => true,
+                _ => false,
+            };
+            if matches_builtin {
+                return true;
+            }
+        } else {
+            let _ = column_defs;
+            return true;
+        }
+    }
+    false
 }
 

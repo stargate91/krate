@@ -331,6 +331,18 @@ impl CompiledTemplate {
     }
 
     fn eval(&self, ctx: TemplateContext<'_>, state: &mut EvalState) -> (String, bool) {
+        if self.nodes.len() == 1
+            && let TemplateNode::Token { lower, orig } = &self.nodes[0]
+        {
+            return match resolve_token(ctx, lower, state) {
+                Some(val) => {
+                    let active = !val.is_empty();
+                    (val.into_owned(), active)
+                }
+                None => (orig.clone(), false),
+            };
+        }
+
         let mut result = String::with_capacity(self.cap_hint);
         let mut any_active = false;
 

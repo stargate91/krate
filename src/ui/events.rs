@@ -114,6 +114,7 @@ impl KrateApp {
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
+                    self.ws.bump_drafts_rev();
                     self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.status_message = if err_count == 0 {
                         format!("Read tags from {count} track(s).")
@@ -138,6 +139,7 @@ impl KrateApp {
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
+                    self.ws.bump_drafts_rev();
                 }
                 WorkerEvent::TrackSaveError { track_id, error } => {
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
@@ -241,6 +243,7 @@ impl KrateApp {
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
+                    self.ws.bump_drafts_rev();
                 }
                 WorkerEvent::CoverBatchFinished {
                     processed,
@@ -273,6 +276,7 @@ impl KrateApp {
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
+                    self.ws.bump_drafts_rev();
                 }
                 WorkerEvent::StripFinished { stripped, failed } => {
                     self.status_message = if failed == 0 {

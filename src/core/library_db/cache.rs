@@ -1,12 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use rusqlite::{OptionalExtension, params};
 
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, TagData, Track};
+use crate::core::cover_ops::decode_cover_thumbnail;
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, DecodedThumb, TagData, Track};
 
 use super::covers::{hash_cover, insert_cover_with_thumb};
-use super::{LibraryDb, normalize_dir_key, normalize_path_key};
+use super::{COVER_THUMB_DIM, LibraryDb, normalize_dir_key, normalize_path_key};
 
 pub type CachedFileRow = (
     i64,
@@ -198,6 +200,67 @@ impl LibraryDb {
         if items.is_empty() {
             return Ok(());
         }
+
+        // Phase 1: hash all covers in parallel and deduplicate unique cover blobs.
+        let mut flat_arts: Vec<(usize, usize, &CoverArt)> = Vec::new();
+        for (item_idx, (_, covers_opt)) in items.iter().enumerate() {
+            if let Some(list) = covers_opt {
+                for (art_idx, art) in list.iter().enumerate() {
+                    flat_arts.push((item_idx, art_idx, art));
+                }
+            }
+        }
+
+        let mut item_cover_hashes: Vec<Option<Vec<String>>> = items
+            .iter()
+            .map(|(_, covs)| covs.map(|l| vec![String::new(); l.len()]))
+            .collect();
+        let mut unique_covers: HashMap<String, &CoverArt> = HashMap::new();
+
+        if !flat_arts.is_empty() {
+            let computed_hashes: Vec<String> = flat_arts
+                .par_iter()
+                .map(|(_, _, art)| hash_cover(art))
+                .collect();
+            for ((item_idx, art_idx, art), h) in flat_arts.into_iter().zip(computed_hashes) {
+                unique_covers.entry(h.clone()).or_insert(art);
+                if let Some(ref mut vec_h) = item_cover_hashes[item_idx] {
+                    vec_h[art_idx] = h;
+                }
+            }
+        }
+
+        // Phase 2: check which unique covers are missing from DB and decode their thumbnails in parallel.
+        let mut missing_covers: Vec<(String, &CoverArt)> = Vec::new();
+        if !unique_covers.is_empty() {
+            let mut cov_exists_stmt = self
+                .conn
+                .prepare_cached("SELECT 1 FROM covers WHERE hash = ?1")
+                .map_err(|e| format!("Prepare cover exists check failed: {e}"))?;
+            for (h, art) in unique_covers {
+                let already: Option<i64> = cov_exists_stmt
+                    .query_row(params![h], |r| r.get(0))
+                    .optional()
+                    .map_err(|e| format!("Failed checking existing cover: {e}"))?;
+                if already.is_none() {
+                    missing_covers.push((h, art));
+                }
+            }
+        }
+
+        let decoded_missing: Vec<(String, &CoverArt, Option<DecodedThumb>)> = if missing_covers.is_empty() {
+            Vec::new()
+        } else {
+            missing_covers
+                .into_par_iter()
+                .map(|(h, art)| {
+                    let thumb = decode_cover_thumbnail(&art.data, COVER_THUMB_DIM);
+                    (h, art, thumb)
+                })
+                .collect()
+        };
+
+        // Phase 3: write covers and file rows inside a single short SQLite transaction.
         let tx = self
             .conn
             .transaction()
@@ -206,9 +269,6 @@ impl LibraryDb {
             let mut existing_cov_stmt = tx
                 .prepare_cached("SELECT cover_hashes_json FROM files WHERE path = ?1")
                 .map_err(|e| format!("Prepare existing cover lookup failed: {e}"))?;
-            let mut cov_exists_stmt = tx
-                .prepare_cached("SELECT 1 FROM covers WHERE hash = ?1")
-                .map_err(|e| format!("Prepare cover exists check failed: {e}"))?;
             let mut cov_stmt = tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO covers (hash, pic_type, mime_type, description, data, thumb_w, thumb_h, thumb_rgba)
@@ -242,26 +302,15 @@ impl LibraryDb {
                 )
                 .map_err(|e| format!("Prepare file upsert failed: {e}"))?;
 
-            let mut seen_hashes = HashSet::new();
-            for (track, covers) in items {
+            for (h, art, thumb_opt) in &decoded_missing {
+                insert_cover_with_thumb(&mut cov_stmt, h, art, Some(thumb_opt.as_ref()))?;
+            }
+
+            for ((track, _), hashes_opt) in items.iter().zip(item_cover_hashes.into_iter()) {
                 let (mtime_ns, file_size) = Self::file_mtime_and_size(&track.path)?;
                 let key = normalize_path_key(&track.path);
                 let dir_key = normalize_dir_key(&track.path);
-                let cover_hashes: Vec<String> = if let Some(list) = covers {
-                    let mut hashes = Vec::with_capacity(list.len());
-                    for art in *list {
-                        let h = hash_cover(art);
-                        if seen_hashes.insert(h.clone()) {
-                            let already: Option<i64> = cov_exists_stmt
-                                .query_row(params![h], |r| r.get(0))
-                                .optional()
-                                .map_err(|e| format!("Failed checking existing cover: {e}"))?;
-                            if already.is_none() {
-                                insert_cover_with_thumb(&mut cov_stmt, art)?;
-                            }
-                        }
-                        hashes.push(h);
-                    }
+                let cover_hashes: Vec<String> = if let Some(hashes) = hashes_opt {
                     hashes
                 } else {
                     let existing: Option<String> = existing_cov_stmt

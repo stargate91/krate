@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use rayon::prelude::*;
 use rusqlite::params;
 
 use super::{LibraryDb, unix_now_secs};
@@ -29,10 +30,15 @@ impl LibraryDb {
             .map_err(|e| format!("Read library file row failed: {e}"))?;
         drop(stmt);
 
+        let exists_flags: Vec<bool> = rows
+            .par_iter()
+            .map(|(p, _)| Path::new(p).exists())
+            .collect();
+
         let mut missing_paths = Vec::new();
         let mut referenced_hashes: HashSet<String> = HashSet::new();
-        for (p, hashes_json) in rows {
-            if Path::new(&p).exists() {
+        for ((p, hashes_json), exists) in rows.into_iter().zip(exists_flags) {
+            if exists {
                 let hashes = serde_json::from_str::<Vec<String>>(&hashes_json).map_err(|e| {
                     format!("Corrupt cover hash list for '{p}' in library DB: {e}")
                 })?;

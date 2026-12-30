@@ -4,14 +4,14 @@ use std::path::Path;
 
 use lofty::file::FileType;
 
-fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
-    let mut f = match fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) => {
-            tracing::debug!(path = %path.display(), error = %e, "Could not open MPEG file to inspect VBR header");
-            return (None, None);
-        }
-    };
+pub(super) fn detect_mpeg_vbr_and_mode_reader<R: Read + Seek>(
+    f: &mut R,
+    path: &Path,
+) -> (Option<bool>, Option<String>) {
+    if let Err(e) = f.seek(SeekFrom::Start(0)) {
+        tracing::debug!(path = %path.display(), error = %e, "Could not rewind MPEG file to inspect VBR header");
+        return (None, None);
+    }
     let mut hdr10 = [0u8; 10];
     let n10 = match f.read(&mut hdr10) {
         Ok(n) => n,
@@ -75,6 +75,17 @@ fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
     (is_vbr, mode)
 }
 
+fn detect_mpeg_vbr_and_mode(path: &Path) -> (Option<bool>, Option<String>) {
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::debug!(path = %path.display(), error = %e, "Could not open MPEG file to inspect VBR header");
+            return (None, None);
+        }
+    };
+    detect_mpeg_vbr_and_mode_reader(&mut f, path)
+}
+
 pub(super) fn detect_vbr_and_channel_mode(
     path: &Path,
     file_type: FileType,
@@ -85,6 +96,17 @@ pub(super) fn detect_vbr_and_channel_mode(
         let final_mode = mode.or_else(|| default_channel_mode(channels));
         return (vbr, final_mode);
     }
+    non_mpeg_vbr_and_mode(file_type, channels)
+}
+
+pub(super) fn finish_mpeg_vbr_and_channel_mode(
+    (vbr, mode): (Option<bool>, Option<String>),
+    channels: Option<u8>,
+) -> (Option<bool>, Option<String>) {
+    (vbr, mode.or_else(|| default_channel_mode(channels)))
+}
+
+fn non_mpeg_vbr_and_mode(file_type: FileType, channels: Option<u8>) -> (Option<bool>, Option<String>) {
     let is_vbr = match file_type {
         FileType::Flac | FileType::WavPack | FileType::Ape | FileType::Vorbis | FileType::Opus => {
             Some(true)

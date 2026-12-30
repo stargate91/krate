@@ -168,6 +168,7 @@ impl KrateApp {
         if refresh_sort {
             self.ws.sort_needed = true;
         }
+        self.ws.bump_drafts_rev();
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 }
@@ -206,6 +207,13 @@ impl eframe::App for KrateApp {
         self.handle_dropped_files(&ctx);
         self.maybe_persist_debounced();
 
+        if let Some(needs_sort) = self.editor.take_due_view_refresh(false) {
+            self.ws.flush_pending_coalesce();
+            self.ws.view_dirty = true;
+            if needs_sort {
+                self.ws.sort_needed = true;
+            }
+        }
         if self.ws.view_dirty || self.editor.sync_needed {
             self.ui_rev = self.ui_rev.wrapping_add(1);
         }
@@ -214,8 +222,8 @@ impl eframe::App for KrateApp {
                 .refresh_visible_view(&self.settings, self.worker_status.scanning);
         }
         self.ensure_selected_covers_loaded();
-        if self.cached_dirty_count.0 != self.ui_rev {
-            self.cached_dirty_count = (self.ui_rev, self.ws.dirty_count());
+        if self.cached_dirty_count.0 != self.ws.content_rev {
+            self.cached_dirty_count = (self.ws.content_rev, self.ws.dirty_count());
         }
         self.frame_dirty_count = self.cached_dirty_count.1;
 
