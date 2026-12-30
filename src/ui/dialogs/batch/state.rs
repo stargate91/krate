@@ -5,6 +5,7 @@ use crate::core::actions::{
 };
 use crate::core::cover_ops::CoverTargetFormat;
 use crate::core::export::PlaylistFormat;
+use crate::core::library_db::BatchDialogPrefs;
 use crate::core::model::CoverKind;
 
 use super::group_draft::GroupDraftState;
@@ -271,5 +272,67 @@ impl BatchDialogState {
     pub fn current_cover_action(&self) -> CoverBatchAction {
         self.cover.clone()
     }
+
+    pub fn apply_prefs(&mut self, p: BatchDialogPrefs) {
+        self.tab = BATCH_TABS_ORDER
+            .get(p.tab_index)
+            .copied()
+            .unwrap_or(BatchTab::Case);
+        self.custom_target = p.custom_target;
+        self.case = p.case;
+        self.trim = p.trim;
+        self.replace = p.replace;
+        self.regex = p.regex;
+        self.format = p.format;
+        self.guess = p.guess;
+        self.codepage = p.codepage;
+        self.import_text = p.import_text;
+        self.cleanup = p.cleanup;
+        self.export_is_playlist = p.export_is_playlist;
+        self.playlist_step = p.playlist_step;
+        self.export_step = p.export_step;
+        self.cover = p.cover;
+        self.selected_group_idx = p.selected_group_idx;
+    }
+
+    pub fn to_prefs(&self) -> BatchDialogPrefs {
+        let tab_index = BATCH_TABS_ORDER
+            .iter()
+            .position(|t| *t == self.tab)
+            .unwrap_or(0);
+        BatchDialogPrefs {
+            tab_index,
+            custom_target: self.custom_target.clone(),
+            case: self.case.clone(),
+            trim: self.trim.clone(),
+            replace: self.replace.clone(),
+            regex: self.regex.clone(),
+            format: self.format.clone(),
+            guess: self.guess.clone(),
+            codepage: self.codepage.clone(),
+            import_text: self.import_text.clone(),
+            cleanup: self.cleanup.clone(),
+            export_is_playlist: self.export_is_playlist,
+            playlist_step: self.playlist_step.clone(),
+            export_step: self.export_step.clone(),
+            cover: self.cover.clone(),
+            selected_group_idx: self.selected_group_idx,
+        }
+    }
 }
+
+const BATCH_TABS_ORDER: [BatchTab; 12] = [
+    BatchTab::Case,
+    BatchTab::Trim,
+    BatchTab::SimpleReplace,
+    BatchTab::Regex,
+    BatchTab::Format,
+    BatchTab::Guess,
+    BatchTab::Codepage,
+    BatchTab::ImportText,
+    BatchTab::Cleanup,
+    BatchTab::CoverActions,
+    BatchTab::ExportPlaylist,
+    BatchTab::Groups,
+];
 

@@ -1,6 +1,7 @@
 mod actions;
 mod batch;
 mod config;
+mod context;
 mod covers;
 mod online;
 mod playback;

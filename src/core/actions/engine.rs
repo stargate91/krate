@@ -1,168 +1,25 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use regex::RegexBuilder;
-
-use crate::core::model::{CoverEdit, Track};
-use crate::core::pattern::{GenericPatternParser, format_track_template};
+use crate::core::model::Track;
+use crate::core::pattern::format_track_template;
 
 use super::io_steps::{execute_io_step, read_import_text_for_track};
 use super::paths::resolve_directory_target;
-use super::text::{
-    convert_codepage_str, resolve_codepage_encoding, to_sentence_case_with_options,
-    to_title_case_with_options, trim_spaces,
+use super::pure::{
+    apply_in_memory_batch_action, new_filename_from_stem, preview_pure_batch_action, push_change,
 };
-use super::types::{ActionGroup, BatchAction, BatchPreviewChange, CaseMode, FieldTarget};
-
-fn push_change(
-    out: &mut Vec<BatchPreviewChange>,
-    track: &Track,
-    field_name: String,
-    old_val: String,
-    new_val: String,
-) {
-    if old_val != new_val {
-        out.push(BatchPreviewChange {
-            track_id: track.id,
-            file_name: track.file_name.clone(),
-            field_name,
-            old_value: old_val,
-            new_value: new_val,
-        });
-    }
-}
-
-fn track_file_stem(track: &Track) -> String {
-    track
-        .path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&track.file_name)
-        .to_string()
-}
-
-fn new_filename_from_stem(track: &Track, new_stem: &str) -> String {
-    let cleaned = new_stem.trim();
-    match track.path.extension().and_then(|e| e.to_str()) {
-        Some(ext) if !ext.is_empty() => format!("{cleaned}.{ext}"),
-        _ => cleaned.to_string(),
-    }
-}
-
-fn preview_target_transform(
-    tracks: &[&Track],
-    target: &FieldTarget,
-    changes: &mut Vec<BatchPreviewChange>,
-    allow_empty_filename: bool,
-    transform: impl Fn(&str) -> String,
-) {
-    for t in tracks {
-        for name in target.field_names_for_track(t) {
-            let old_val = t.current_tags.get_any(&name);
-            if old_val.is_empty() {
-                continue;
-            }
-            let new_val = transform(&old_val);
-            push_change(changes, t, name, old_val, new_val);
-        }
-        if target.includes_filename() {
-            let stem = track_file_stem(t);
-            let new_stem = transform(&stem);
-            if new_stem != stem && (allow_empty_filename || !new_stem.trim().is_empty()) {
-                push_change(
-                    changes,
-                    t,
-                    "_FILENAME".to_string(),
-                    t.file_name.clone(),
-                    new_filename_from_stem(t, &new_stem),
-                );
-            }
-        }
-    }
-}
+use super::types::{ActionGroup, BatchAction, BatchPreviewChange};
 
 pub fn preview_batch_action(
     tracks: &[&Track],
     action: &BatchAction,
 ) -> Result<Vec<BatchPreviewChange>, String> {
+    if let Some(pure_changes) = preview_pure_batch_action(tracks, action)? {
+        return Ok(pure_changes);
+    }
+
     let mut changes = Vec::new();
-
     match action {
-        BatchAction::ChangeCaseCustom {
-            target,
-            mode,
-            word_delimiters,
-            preserve_uppercase,
-            sentence_first_only,
-        } => {
-            preview_target_transform(tracks, target, &mut changes, true, |old_val| match mode {
-                CaseMode::TitleCase => {
-                    to_title_case_with_options(old_val, word_delimiters, *preserve_uppercase)
-                }
-                CaseMode::Upper => old_val.to_uppercase(),
-                CaseMode::Lower => old_val.to_lowercase(),
-                CaseMode::SentenceCase => {
-                    to_sentence_case_with_options(old_val, *sentence_first_only)
-                }
-            });
-        }
-        BatchAction::TrimWhitespace {
-            target,
-            collapse_inner,
-        } => {
-            preview_target_transform(tracks, target, &mut changes, true, |old_val| {
-                trim_spaces(old_val, *collapse_inner)
-            });
-        }
-        BatchAction::RegexReplace {
-            target,
-            pattern,
-            replacement,
-            case_insensitive,
-            whole_words,
-        } => {
-            if pattern.is_empty() {
-                return Err("Regex pattern cannot be empty.".to_string());
-            }
-            let effective_pattern = if *whole_words {
-                format!(r"\b(?:{pattern})\b")
-            } else {
-                pattern.clone()
-            };
-            let re = RegexBuilder::new(&effective_pattern)
-                .case_insensitive(*case_insensitive)
-                .build()
-                .map_err(|e| format!("Invalid regex: {e}"))?;
-
-            preview_target_transform(tracks, target, &mut changes, false, |old_val| {
-                re.replace_all(old_val, replacement.as_str()).into_owned()
-            });
-        }
-        BatchAction::SimpleReplace {
-            target,
-            find,
-            replace,
-            case_sensitive,
-            whole_words,
-        } => {
-            if find.is_empty() {
-                return Err("Search text cannot be empty.".to_string());
-            }
-            let escaped = regex::escape(find);
-            let pat = if *whole_words {
-                format!(r"\b{escaped}\b")
-            } else {
-                escaped
-            };
-            let re = RegexBuilder::new(&pat)
-                .case_insensitive(!*case_sensitive)
-                .build()
-                .map_err(|e| format!("Replace compile error: {e}"))?;
-
-            preview_target_transform(tracks, target, &mut changes, false, |old_val| {
-                re.replace_all(old_val, regex::NoExpand(replace.as_str()))
-                    .into_owned()
-            });
-        }
         BatchAction::FormatAnyField {
             field_name,
             template,
@@ -213,37 +70,6 @@ pub fn preview_batch_action(
                 }
             }
         }
-        BatchAction::GuessValues {
-            source_template,
-            target_pattern,
-        } => {
-            let parser = GenericPatternParser::compile(target_pattern)?;
-            let total = tracks.len().max(1);
-            for (idx, t) in tracks.iter().enumerate() {
-                let src = format_track_template(t, idx + 1, total, source_template, false);
-                if let Some((_, pairs)) = parser.parse_line(&src) {
-                    for (field_name, new_val) in pairs {
-                        let old_val = t.current_tags.get_any(&field_name);
-                        push_change(&mut changes, t, field_name, old_val, new_val);
-                    }
-                } else {
-                    tracing::debug!(track = %t.file_name, src = %src, "GuessValues pattern did not match track");
-                }
-            }
-        }
-        BatchAction::ConvertCodepage { target, codepage } => {
-            let _ = resolve_codepage_encoding(codepage)?;
-            for t in tracks {
-                for name in target.field_names_for_track(t) {
-                    let old_val = t.current_tags.get_any(&name);
-                    if old_val.is_empty() {
-                        continue;
-                    }
-                    let new_val = convert_codepage_str(&old_val, codepage)?;
-                    push_change(&mut changes, t, name, old_val, new_val);
-                }
-            }
-        }
         BatchAction::ImportTextFile {
             target_field,
             file_pattern,
@@ -265,186 +91,10 @@ pub fn preview_batch_action(
         BatchAction::GeneratePlaylistStep { .. }
         | BatchAction::ExportStep { .. }
         | BatchAction::Cover(_) => {}
-        BatchAction::SplitFieldBySeparator {
-            field_name,
-            separator,
-        } => {
-            if separator.is_empty() {
-                return Err("Separator cannot be empty.".to_string());
-            }
-            let canon = field_name.trim().to_ascii_uppercase();
-            for t in tracks {
-                let old_val = t.current_tags.get_any(&canon);
-                if old_val.is_empty() {
-                    continue;
-                }
-                let parts: Vec<String> = old_val
-                    .split(separator.as_str())
-                    .map(|p| p.trim().to_string())
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                let new_val = parts.join(r"\\");
-                push_change(&mut changes, t, canon.clone(), old_val, new_val);
-            }
-        }
-        BatchAction::MergeDuplicateFields {
-            field_name,
-            separator,
-            remove_duplicates,
-        } => {
-            let canon = field_name.trim().to_ascii_uppercase();
-            for t in tracks {
-                let old_val = t.current_tags.get_any(&canon);
-                if !old_val.contains(r"\\") {
-                    continue;
-                }
-                let mut seen = HashSet::new();
-                let parts: Vec<&str> = old_val
-                    .split(r"\\")
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .filter(|p| !*remove_duplicates || seen.insert(p.to_lowercase()))
-                    .collect();
-                let new_val = parts.join(separator);
-                push_change(&mut changes, t, canon.clone(), old_val, new_val);
-            }
-        }
-        BatchAction::RemoveDuplicateFields { field_name } => {
-            for t in tracks {
-                let targets: Vec<String> = match field_name {
-                    Some(name) if !name.trim().is_empty() => {
-                        vec![name.trim().to_ascii_uppercase()]
-                    }
-                    _ => {
-                        let mut ks: Vec<String> = crate::core::model::FieldKey::ALL
-                            .iter()
-                            .filter(|&&fk| !t.current_tags.get(fk).is_empty())
-                            .map(|fk| fk.canonical_name().to_string())
-                            .collect();
-                        ks.extend(t.current_tags.extra.keys().cloned());
-                        ks
-                    }
-                };
-                for canon in targets {
-                    let old_val = t.current_tags.get_any(&canon);
-                    if !old_val.contains(r"\\") {
-                        continue;
-                    }
-                    let mut seen = HashSet::new();
-                    let mut deduped = Vec::new();
-                    for part in old_val.split(r"\\").map(str::trim).filter(|p| !p.is_empty()) {
-                        if seen.insert(part.to_lowercase()) {
-                            deduped.push(part);
-                        }
-                    }
-                    let new_val = deduped.join(r"\\");
-                    push_change(&mut changes, t, canon, old_val, new_val);
-                }
-            }
-        }
-        BatchAction::RemoveFields { fields } => {
-            let targets: Vec<String> = fields
-                .iter()
-                .map(|f| f.trim().to_ascii_uppercase())
-                .filter(|f| !f.is_empty())
-                .collect();
-            for t in tracks {
-                for canon in &targets {
-                    if canon == "PICTURE" {
-                        let cov_cnt = match &t.cover_edit {
-                            CoverEdit::Unchanged { cover_count } => *cover_count,
-                            CoverEdit::Modified(v) => v.len(),
-                        };
-                        if cov_cnt > 0 {
-                            push_change(
-                                &mut changes,
-                                t,
-                                "PICTURE".to_string(),
-                                format!("<{cov_cnt} cover(s)>"),
-                                String::new(),
-                            );
-                        }
-                        continue;
-                    }
-                    let old_val = t.current_tags.get_any(canon);
-                    if !old_val.is_empty() {
-                        push_change(&mut changes, t, canon.clone(), old_val, String::new());
-                    }
-                }
-            }
-        }
-        BatchAction::RemoveFieldsExcept { keep_fields } => {
-            let keep: HashSet<String> = keep_fields
-                .iter()
-                .map(|f| f.trim().to_ascii_uppercase())
-                .filter(|f| !f.is_empty())
-                .collect();
-            for t in tracks {
-                for (canon, old_val) in t.current_tags.all_entries() {
-                    if !keep.contains(&canon) && !old_val.is_empty() {
-                        push_change(&mut changes, t, canon, old_val, String::new());
-                    }
-                }
-                if !keep.contains("PICTURE") {
-                    let cov_cnt = match &t.cover_edit {
-                        CoverEdit::Unchanged { cover_count } => *cover_count,
-                        CoverEdit::Modified(v) => v.len(),
-                    };
-                    if cov_cnt > 0 {
-                        push_change(
-                            &mut changes,
-                            t,
-                            "PICTURE".to_string(),
-                            format!("<{cov_cnt} cover(s)>"),
-                            String::new(),
-                        );
-                    }
-                }
-            }
-        }
+        _ => unreachable!("handled by preview_pure_batch_action"),
     }
 
     Ok(changes)
-}
-
-/// Applies only pure in-memory tag and cover mutations for a single `BatchAction`
-/// (skipping `_FILENAME`/`_DIRECTORY` disk moves and playlist/export I/O steps).
-pub fn apply_in_memory_batch_action(
-    tracks: &mut [Track],
-    selected_ids: &HashSet<u64>,
-    action: &BatchAction,
-) -> Result<usize, String> {
-    let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
-    let changes = preview_batch_action(&refs, action)?;
-    let mut by_id: HashMap<u64, Vec<(String, String)>> = HashMap::new();
-    let mut count = 0usize;
-    let mut clear_covers_ids: HashSet<u64> = HashSet::new();
-    for ch in changes {
-        if ch.field_name == "_FILENAME" || ch.field_name == "_DIRECTORY" {
-            continue;
-        }
-        if ch.field_name == "PICTURE" {
-            count += 1;
-            clear_covers_ids.insert(ch.track_id);
-            continue;
-        }
-        count += 1;
-        by_id
-            .entry(ch.track_id)
-            .or_default()
-            .push((ch.field_name, ch.new_value));
-    }
-    for track in tracks.iter_mut() {
-        if clear_covers_ids.contains(&track.id) {
-            track.cover_edit = CoverEdit::Modified(Vec::new());
-        }
-        if let Some(updates) = by_id.remove(&track.id) {
-            for (field_name, val) in updates {
-                track.current_tags.set_any(&field_name, val);
-            }
-        }
-    }
-    Ok(count)
 }
 
 pub fn apply_batch_action(
@@ -483,68 +133,3 @@ pub fn apply_action_group(
     }
     Ok(total_changes)
 }
-
-pub fn preview_action_group(
-    tracks: &[&Track],
-    group: &ActionGroup,
-) -> Result<Vec<BatchPreviewChange>, String> {
-    let active_actions: Vec<&BatchAction> = group
-        .actions
-        .iter()
-        .enumerate()
-        .filter(|(idx, act)| {
-            !group.disabled_steps.contains(idx)
-                && !matches!(
-                    act,
-                    BatchAction::GeneratePlaylistStep { .. }
-                        | BatchAction::ExportStep { .. }
-                        | BatchAction::Cover(_)
-                )
-        })
-        .map(|(_, act)| act)
-        .collect();
-
-    if active_actions.is_empty() {
-        return Ok(Vec::new());
-    }
-    if active_actions.len() == 1 {
-        return preview_batch_action(tracks, active_actions[0]);
-    }
-
-    let mut sim: Vec<Track> = tracks.iter().map(|&t| t.clone()).collect();
-    let ids: HashSet<u64> = sim.iter().map(|t| t.id).collect();
-    for action in active_actions {
-        let _ = apply_in_memory_batch_action(&mut sim, &ids, action)?;
-    }
-    let mut changes = Vec::new();
-    let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for (orig, after) in tracks.iter().zip(sim.iter()) {
-        keys.clear();
-        for fk in crate::core::model::FieldKey::ALL {
-            if !orig.current_tags.get(fk).is_empty() || !after.current_tags.get(fk).is_empty() {
-                keys.insert(fk.canonical_name().to_string());
-            }
-        }
-        for k in orig.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in after.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in &keys {
-            let old_v = orig.current_tags.get_any(k);
-            let new_v = after.current_tags.get_any(k);
-            if old_v != new_v {
-                changes.push(BatchPreviewChange {
-                    track_id: orig.id,
-                    file_name: orig.file_name.clone(),
-                    field_name: k.clone(),
-                    old_value: old_v,
-                    new_value: new_v,
-                });
-            }
-        }
-    }
-    Ok(changes)
-}
-

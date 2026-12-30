@@ -6,7 +6,54 @@ use image::ImageFormat;
 use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
 
-use crate::core::model::{CoverArt, CoverKind};
+use crate::core::model::{CoverArt, CoverKind, DecodedThumb};
+
+/// Fast content fingerprint for deduplicating and caching cover art thumbnails.
+pub fn cover_content_key(bytes: &[u8]) -> (usize, u64) {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    (bytes.len(), hash)
+}
+
+/// Probes image width/height from raw bytes without full pixel decode when possible.
+pub fn probe_cover_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    match image::ImageReader::new(Cursor::new(bytes)).with_guessed_format() {
+        Ok(reader) => match reader.into_dimensions() {
+            Ok(d) => Some(d),
+            Err(e) => {
+                tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover image dimensions");
+                None
+            }
+        },
+        Err(e) => {
+            tracing::debug!(error = %e, bytes = bytes.len(), "Failed guessing cover image format");
+            None
+        }
+    }
+}
+
+/// Decodes and resizes cover image bytes to a thumbnail RGBA buffer (safe to call off UI thread).
+pub fn decode_cover_thumbnail(bytes: &[u8], max_dim: u32) -> Option<DecodedThumb> {
+    let key = cover_content_key(bytes);
+    let img = match image::load_from_memory(bytes) {
+        Ok(i) => i,
+        Err(e) => {
+            tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover thumbnail");
+            return None;
+        }
+    };
+    let rgba = img.thumbnail(max_dim, max_dim).to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(DecodedThumb {
+        key,
+        width,
+        height,
+        rgba: rgba.into_raw(),
+    })
+}
 
 pub fn load_cover_from_image_file(path: &Path) -> Result<CoverArt, String> {
     load_cover_from_image_file_typed(path, CoverKind::Front)
@@ -63,6 +110,58 @@ impl CoverTargetFormat {
     }
 }
 
+fn encode_cover_image(
+    img: &image::DynamicImage,
+    orig_mime: &str,
+    target_format: CoverTargetFormat,
+    jpeg_quality: u8,
+) -> Result<(String, Vec<u8>), String> {
+    let mut buf = Vec::new();
+    let mime = match target_format {
+        CoverTargetFormat::Jpeg => {
+            let rgb = img.to_rgb8();
+            let mut cursor = Cursor::new(&mut buf);
+            let encoder = JpegEncoder::new_with_quality(&mut cursor, jpeg_quality.clamp(30, 100));
+            rgb.write_with_encoder(encoder)
+                .map_err(|e| format!("JPEG encode failed: {e}"))?;
+            "image/jpeg".to_string()
+        }
+        CoverTargetFormat::Png => {
+            let mut cursor = Cursor::new(&mut buf);
+            img.write_to(&mut cursor, ImageFormat::Png)
+                .map_err(|e| format!("PNG encode failed: {e}"))?;
+            "image/png".to_string()
+        }
+        CoverTargetFormat::KeepOriginal => {
+            if orig_mime == "image/jpeg" {
+                let rgb = img.to_rgb8();
+                let mut cursor = Cursor::new(&mut buf);
+                let encoder =
+                    JpegEncoder::new_with_quality(&mut cursor, jpeg_quality.clamp(30, 100));
+                rgb.write_with_encoder(encoder)
+                    .map_err(|e| format!("JPEG encode failed: {e}"))?;
+                "image/jpeg".to_string()
+            } else {
+                let (fmt, out_mime) = match orig_mime {
+                    "image/png" => (ImageFormat::Png, "image/png".to_string()),
+                    "image/webp" => (ImageFormat::WebP, "image/webp".to_string()),
+                    "image/gif" => (ImageFormat::Gif, "image/gif".to_string()),
+                    "image/bmp" => (ImageFormat::Bmp, "image/bmp".to_string()),
+                    other => {
+                        tracing::warn!(mime = %other, "Unknown cover MIME type in KeepOriginal; re-encoding as image/png");
+                        (ImageFormat::Png, "image/png".to_string())
+                    }
+                };
+                let mut cursor = Cursor::new(&mut buf);
+                img.write_to(&mut cursor, fmt)
+                    .map_err(|e| format!("Image encode failed: {e}"))?;
+                out_mime
+            }
+        }
+    };
+    Ok((mime, buf))
+}
+
 pub fn adjust_cover_image_fmt(
     art: &CoverArt,
     max_dim: Option<u32>,
@@ -90,48 +189,7 @@ pub fn adjust_cover_image_fmt(
         return Ok(art.clone());
     }
 
-    let mut buf = Vec::new();
-    let mime = match target_format {
-        CoverTargetFormat::Jpeg => {
-            let rgb = img.to_rgb8();
-            let mut cursor = Cursor::new(&mut buf);
-            let encoder = JpegEncoder::new_with_quality(&mut cursor, jpeg_quality.clamp(30, 100));
-            rgb.write_with_encoder(encoder)
-                .map_err(|e| format!("JPEG encode failed: {e}"))?;
-            "image/jpeg".to_string()
-        }
-        CoverTargetFormat::Png => {
-            let mut cursor = Cursor::new(&mut buf);
-            img.write_to(&mut cursor, ImageFormat::Png)
-                .map_err(|e| format!("PNG encode failed: {e}"))?;
-            "image/png".to_string()
-        }
-        CoverTargetFormat::KeepOriginal => {
-            if art.mime_type == "image/jpeg" {
-                let rgb = img.to_rgb8();
-                let mut cursor = Cursor::new(&mut buf);
-                let encoder = JpegEncoder::new_with_quality(&mut cursor, jpeg_quality.clamp(30, 100));
-                rgb.write_with_encoder(encoder)
-                    .map_err(|e| format!("JPEG encode failed: {e}"))?;
-                "image/jpeg".to_string()
-            } else {
-                let (fmt, out_mime) = match art.mime_type.as_str() {
-                    "image/png" => (ImageFormat::Png, "image/png".to_string()),
-                    "image/webp" => (ImageFormat::WebP, "image/webp".to_string()),
-                    "image/gif" => (ImageFormat::Gif, "image/gif".to_string()),
-                    "image/bmp" => (ImageFormat::Bmp, "image/bmp".to_string()),
-                    other => {
-                        tracing::warn!(mime = %other, "Unknown cover MIME type in KeepOriginal; re-encoding as image/png");
-                        (ImageFormat::Png, "image/png".to_string())
-                    }
-                };
-                let mut cursor = Cursor::new(&mut buf);
-                img.write_to(&mut cursor, fmt)
-                    .map_err(|e| format!("Image encode failed: {e}"))?;
-                out_mime
-            }
-        }
-    };
+    let (mime, buf) = encode_cover_image(&img, &art.mime_type, target_format, jpeg_quality)?;
 
     Ok(CoverArt {
         pic_type: art.pic_type,
@@ -174,56 +232,8 @@ pub fn adjust_cover_image_with_budget(
         return Ok(art.clone());
     }
 
-    let encode_fmt = |image: &image::DynamicImage, fmt: CoverTargetFormat, q: u8| -> Result<(String, Vec<u8>), String> {
-        let mut buf = Vec::new();
-        let mime = match fmt {
-            CoverTargetFormat::Jpeg => {
-                let rgb = image.to_rgb8();
-                let mut cursor = Cursor::new(&mut buf);
-                let encoder = JpegEncoder::new_with_quality(&mut cursor, q.clamp(30, 100));
-                rgb.write_with_encoder(encoder)
-                    .map_err(|e| format!("JPEG encode failed: {e}"))?;
-                "image/jpeg".to_string()
-            }
-            CoverTargetFormat::Png => {
-                let mut cursor = Cursor::new(&mut buf);
-                image
-                    .write_to(&mut cursor, ImageFormat::Png)
-                    .map_err(|e| format!("PNG encode failed: {e}"))?;
-                "image/png".to_string()
-            }
-            CoverTargetFormat::KeepOriginal => {
-                if art.mime_type == "image/jpeg" {
-                    let rgb = image.to_rgb8();
-                    let mut cursor = Cursor::new(&mut buf);
-                    let encoder = JpegEncoder::new_with_quality(&mut cursor, q.clamp(30, 100));
-                    rgb.write_with_encoder(encoder)
-                        .map_err(|e| format!("JPEG encode failed: {e}"))?;
-                    "image/jpeg".to_string()
-                } else {
-                    let (img_fmt, out_mime) = match art.mime_type.as_str() {
-                        "image/png" => (ImageFormat::Png, "image/png".to_string()),
-                        "image/webp" => (ImageFormat::WebP, "image/webp".to_string()),
-                        "image/gif" => (ImageFormat::Gif, "image/gif".to_string()),
-                        "image/bmp" => (ImageFormat::Bmp, "image/bmp".to_string()),
-                        other => {
-                            tracing::warn!(mime = %other, "Unknown cover MIME type in KeepOriginal; re-encoding as image/png");
-                            (ImageFormat::Png, "image/png".to_string())
-                        }
-                    };
-                    let mut cursor = Cursor::new(&mut buf);
-                    image
-                        .write_to(&mut cursor, img_fmt)
-                        .map_err(|e| format!("Image encode failed: {e}"))?;
-                    out_mime
-                }
-            }
-        };
-        Ok((mime, buf))
-    };
-
     let (mime, buf) = if need_reencode {
-        encode_fmt(&img, target_format, jpeg_quality)?
+        encode_cover_image(&img, &art.mime_type, target_format, jpeg_quality)?
     } else {
         (art.mime_type.clone(), art.data.as_ref().clone())
     };
@@ -263,7 +273,8 @@ pub fn adjust_cover_image_with_budget(
         };
 
         // Quick check at q=30 to see if this scale can even fit the budget
-        let (_, min_buf) = encode_fmt(&candidate_img, CoverTargetFormat::Jpeg, lo)?;
+        let (_, min_buf) =
+            encode_cover_image(&candidate_img, &art.mime_type, CoverTargetFormat::Jpeg, lo)?;
         let min_art = CoverArt {
             pic_type: art.pic_type,
             mime_type: "image/jpeg".to_string(),
@@ -278,7 +289,12 @@ pub fn adjust_cover_image_with_budget(
             lo = 31;
             while lo <= hi {
                 let mid = lo + (hi - lo) / 2;
-                let (_, q_buf) = encode_fmt(&candidate_img, CoverTargetFormat::Jpeg, mid)?;
+                let (_, q_buf) = encode_cover_image(
+                    &candidate_img,
+                    &art.mime_type,
+                    CoverTargetFormat::Jpeg,
+                    mid,
+                )?;
                 if q_buf.len() <= budget {
                     best = CoverArt {
                         pic_type: art.pic_type,

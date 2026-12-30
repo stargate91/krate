@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::core::cover_ops::decode_cover_thumbnail;
 use crate::core::io::read_covers_from_disk;
 use crate::core::library_db::{LibraryDb, LibraryStats};
-use crate::core::model::{CoverArt, DecodedThumb, decode_cover_thumbnail};
+use crate::core::model::{CoverArt, DecodedThumb};
 
 use super::WorkerEvent;
 

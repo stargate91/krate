@@ -200,19 +200,7 @@ impl CoverArt {
         description: impl Into<String>,
         bytes: Vec<u8>,
     ) -> Self {
-        let dims = match image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format() {
-            Ok(reader) => match reader.into_dimensions() {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover image dimensions");
-                    None
-                }
-            },
-            Err(e) => {
-                tracing::debug!(error = %e, bytes = bytes.len(), "Failed guessing cover image format");
-                None
-            }
-        };
+        let dims = crate::core::cover_ops::probe_cover_dimensions(&bytes);
         Self {
             pic_type,
             mime_type: mime_type.into(),
@@ -234,36 +222,6 @@ pub struct DecodedThumb {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-}
-
-/// Fast content fingerprint for deduplicating and caching cover art thumbnails.
-pub fn cover_content_key(bytes: &[u8]) -> (usize, u64) {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    (bytes.len(), hash)
-}
-
-/// Decodes and resizes cover image bytes to a thumbnail RGBA buffer (safe to call off UI thread).
-pub fn decode_cover_thumbnail(bytes: &[u8], max_dim: u32) -> Option<DecodedThumb> {
-    let key = cover_content_key(bytes);
-    let img = match image::load_from_memory(bytes) {
-        Ok(i) => i,
-        Err(e) => {
-            tracing::debug!(error = %e, bytes = bytes.len(), "Failed decoding cover thumbnail");
-            return None;
-        }
-    };
-    let rgba = img.thumbnail(max_dim, max_dim).to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Some(DecodedThumb {
-        key,
-        width,
-        height,
-        rgba: rgba.into_raw(),
-    })
 }
 
 /// Memory-efficient cover state so scanning 50,000 tracks does not retain 50,000 cover buffers.

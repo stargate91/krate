@@ -4,6 +4,7 @@ mod playlist_tab;
 use eframe::egui;
 
 use crate::core::export::{ExportFormat, PlaylistOptions};
+use crate::core::library_db::ExportDialogPrefs;
 use crate::ui::dialogs::dialog_window;
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -34,6 +35,34 @@ impl Default for ExportDialogState {
             per_file: false,
             per_file_expr: "%_folderpath%export.txt".to_string(),
             append: false,
+        }
+    }
+}
+
+impl ExportDialogState {
+    pub fn apply_prefs(&mut self, p: ExportDialogPrefs) {
+        self.tab = p.tab.min(1);
+        self.playlist_opts = p.playlist_opts;
+        self.format = p.format;
+        self.custom_header = p.custom_header;
+        self.custom_row = p.custom_row;
+        self.custom_footer = p.custom_footer;
+        self.per_file = p.per_file;
+        self.per_file_expr = p.per_file_expr;
+        self.append = p.append;
+    }
+
+    pub fn to_prefs(&self) -> ExportDialogPrefs {
+        ExportDialogPrefs {
+            tab: self.tab,
+            playlist_opts: self.playlist_opts.clone(),
+            format: self.format,
+            custom_header: self.custom_header.clone(),
+            custom_row: self.custom_row.clone(),
+            custom_footer: self.custom_footer.clone(),
+            per_file: self.per_file,
+            per_file_expr: self.per_file_expr.clone(),
+            append: self.append,
         }
     }
 }

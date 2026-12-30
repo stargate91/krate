@@ -6,9 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use crate::core::model::{CoverArt, TagData, Track};
 use crate::core::sort::SortColumnSpec;
 
-use super::{
-    LibraryDb, hash_cover, insert_cover_with_thumb, normalize_path_key, unix_now_secs,
-};
+use super::covers::{hash_cover, insert_cover_with_thumb};
+use super::{LibraryDb, normalize_path_key, unix_now_secs};
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceSessionRecord {

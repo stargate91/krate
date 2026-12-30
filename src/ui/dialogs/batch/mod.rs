@@ -2,6 +2,7 @@ mod action_editor;
 mod cover_editor;
 mod cover_tab;
 mod group_draft;
+mod group_modals;
 mod groups_tab;
 mod registry;
 mod state;

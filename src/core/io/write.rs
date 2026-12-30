@@ -23,11 +23,12 @@ use lofty::wavpack::WavPackFile;
 use super::ape::build_updated_ape;
 use super::ape_ext::{is_ape_ext_path, save_ape_ext_tags, strip_ape_ext_tags};
 use super::asf::{save_asf_tags, save_asf_tags_with_mappings};
+use super::containers::{
+    apply_id3v1_slot, apply_id3v2_slot, write_ape_id3v1_container, write_vorbis_container,
+};
 use super::covers::cover_kind_to_lofty;
 use super::formats::{is_asf_path, is_matroska_path};
 use super::generic::populate_generic_tag;
-use super::id3v1::populate_id3v1;
-use super::id3v2::build_updated_id3v2;
 use super::matroska::{save_matroska_tags, save_matroska_tags_with_mappings};
 use super::mp4::build_updated_ilst;
 use super::vorbis::build_updated_vorbis;
@@ -145,23 +146,17 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read MP3 before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                mpeg.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = mpeg.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                mpeg.set_id3v2(updated);
-            }
+            apply_id3v2_slot(&mut mpeg, track, opts)?;
 
-            if opts.tag_config.remove.id3v1
-                || (opts.remove_others && opts.tag_config.write.id3v2 && !opts.tag_config.write.id3v1)
-            {
-                mpeg.remove_id3v1();
-            } else if opts.tag_config.write.id3v1 {
-                let mut v1 = mpeg.id3v1().cloned().unwrap_or_default();
-                populate_id3v1(&mut v1, track);
-                mpeg.set_id3v1(v1);
-            }
+            apply_id3v1_slot(
+                &mut mpeg,
+                track,
+                opts.tag_config.remove.id3v1
+                    || (opts.remove_others
+                        && opts.tag_config.write.id3v2
+                        && !opts.tag_config.write.id3v1),
+                opts.tag_config.write.id3v1,
+            );
 
             if opts.tag_config.remove.ape
                 || (opts.remove_others && opts.tag_config.write.id3v2 && !opts.tag_config.write.ape)
@@ -209,43 +204,13 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
             }
         }
         Some(FileType::Vorbis) => {
-            let mut r = probe.into_inner();
-            let mut vf = VorbisFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read Vorbis before save: {e}"))?;
-            drop(r);
-
-            let existing = vf.vorbis_comments().clone();
-            let updated = build_updated_vorbis(Some(existing), track, opts, true)?;
-            *vf.vorbis_comments_mut() = updated;
-
-            vf.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save Vorbis ({}): {e}", track.path.display()))?;
+            write_vorbis_container::<VorbisFile>(probe, parse_opts, "Vorbis", track, opts, write_opts)?;
         }
         Some(FileType::Opus) => {
-            let mut r = probe.into_inner();
-            let mut of = OpusFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read Opus before save: {e}"))?;
-            drop(r);
-
-            let existing = of.vorbis_comments().clone();
-            let updated = build_updated_vorbis(Some(existing), track, opts, true)?;
-            *of.vorbis_comments_mut() = updated;
-
-            of.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save Opus ({}): {e}", track.path.display()))?;
+            write_vorbis_container::<OpusFile>(probe, parse_opts, "Opus", track, opts, write_opts)?;
         }
         Some(FileType::Speex) => {
-            let mut r = probe.into_inner();
-            let mut sf = SpeexFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read Speex before save: {e}"))?;
-            drop(r);
-
-            let existing = sf.vorbis_comments().clone();
-            let updated = build_updated_vorbis(Some(existing), track, opts, true)?;
-            *sf.vorbis_comments_mut() = updated;
-
-            sf.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save Speex ({}): {e}", track.path.display()))?;
+            write_vorbis_container::<SpeexFile>(probe, parse_opts, "Speex", track, opts, write_opts)?;
         }
         Some(FileType::Mp4) => {
             let mut r = probe.into_inner();
@@ -261,77 +226,13 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to save MP4 ({}): {e}", track.path.display()))?;
         }
         Some(FileType::Ape) => {
-            let mut r = probe.into_inner();
-            let mut ape_f = ApeFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read APE before save: {e}"))?;
-            drop(r);
-
-            if opts.tag_config.remove.ape {
-                ape_f.remove_ape();
-            } else if opts.tag_config.write.ape || !opts.tag_config.write.id3v1 {
-                let existing = ape_f.ape().cloned();
-                let updated = build_updated_ape(existing, track, opts)?;
-                ape_f.set_ape(updated);
-            }
-            if opts.tag_config.remove.id3v1 || opts.remove_others {
-                ape_f.remove_id3v1();
-            } else if opts.tag_config.write.id3v1 {
-                let mut v1 = ape_f.id3v1().cloned().unwrap_or_default();
-                populate_id3v1(&mut v1, track);
-                ape_f.set_id3v1(v1);
-            }
-
-            ape_f
-                .save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save APE ({}): {e}", track.path.display()))?;
+            write_ape_id3v1_container::<ApeFile>(probe, parse_opts, "APE", track, opts, write_opts)?;
         }
         Some(FileType::WavPack) => {
-            let mut r = probe.into_inner();
-            let mut wv = WavPackFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read WavPack before save: {e}"))?;
-            drop(r);
-
-            if opts.tag_config.remove.ape {
-                wv.remove_ape();
-            } else if opts.tag_config.write.ape || !opts.tag_config.write.id3v1 {
-                let existing = wv.ape().cloned();
-                let updated = build_updated_ape(existing, track, opts)?;
-                wv.set_ape(updated);
-            }
-            if opts.tag_config.remove.id3v1 || opts.remove_others {
-                wv.remove_id3v1();
-            } else if opts.tag_config.write.id3v1 {
-                let mut v1 = wv.id3v1().cloned().unwrap_or_default();
-                populate_id3v1(&mut v1, track);
-                wv.set_id3v1(v1);
-            }
-
-            wv.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save WavPack ({}): {e}", track.path.display()))?;
+            write_ape_id3v1_container::<WavPackFile>(probe, parse_opts, "WavPack", track, opts, write_opts)?;
         }
         Some(FileType::Mpc) => {
-            let mut r = probe.into_inner();
-            let mut mpc = MpcFile::read_from(&mut r, parse_opts)
-                .map_err(|e| format!("Failed to read MPC before save: {e}"))?;
-            drop(r);
-
-            if opts.tag_config.remove.ape {
-                mpc.remove_ape();
-            } else if opts.tag_config.write.ape || !opts.tag_config.write.id3v1 {
-                let existing = mpc.ape().cloned();
-                let updated = build_updated_ape(existing, track, opts)?;
-                mpc.set_ape(updated);
-            }
-            if opts.tag_config.remove.id3v1 || opts.remove_others {
-                mpc.remove_id3v1();
-            } else if opts.tag_config.write.id3v1 {
-                let mut v1 = mpc.id3v1().cloned().unwrap_or_default();
-                populate_id3v1(&mut v1, track);
-                mpc.set_id3v1(v1);
-            }
-
-            mpc.save_to_path(&track.path, write_opts)
-                .map_err(|e| format!("Failed to save MPC ({}): {e}", track.path.display()))?;
+            write_ape_id3v1_container::<MpcFile>(probe, parse_opts, "MPC", track, opts, write_opts)?;
         }
         Some(FileType::Wav) => {
             let mut r = probe.into_inner();
@@ -339,13 +240,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read WAV before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                wav.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = wav.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                wav.set_id3v2(updated);
-            }
+            apply_id3v2_slot(&mut wav, track, opts)?;
             if opts.remove_others && opts.tag_config.write.id3v2 {
                 wav.remove_riff_info();
             } else {
@@ -377,13 +272,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read AIFF before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                aiff.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = aiff.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                aiff.set_id3v2(updated);
-            }
+            apply_id3v2_slot(&mut aiff, track, opts)?;
             if opts.remove_others && opts.tag_config.write.id3v2 {
                 aiff.remove_text_chunks();
             } else {
@@ -415,13 +304,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read DSF before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                dsf.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = dsf.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                dsf.set_id3v2(updated);
-            }
+            apply_id3v2_slot(&mut dsf, track, opts)?;
             dsf.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save DSF ({}): {e}", track.path.display()))?;
         }
@@ -431,13 +314,7 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read DFF before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                dff.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = dff.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                dff.set_id3v2(updated);
-            }
+            apply_id3v2_slot(&mut dff, track, opts)?;
             dff.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save DFF ({}): {e}", track.path.display()))?;
         }
@@ -447,20 +324,13 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
                 .map_err(|e| format!("Failed to read AAC before save: {e}"))?;
             drop(r);
 
-            if opts.tag_config.remove.id3v2 {
-                aac.remove_id3v2();
-            } else if opts.tag_config.write.id3v2 {
-                let existing = aac.id3v2().cloned();
-                let updated = build_updated_id3v2(existing, track, opts)?;
-                aac.set_id3v2(updated);
-            }
-            if opts.tag_config.remove.id3v1 || opts.remove_others {
-                aac.remove_id3v1();
-            } else if opts.tag_config.write.id3v1 {
-                let mut v1 = aac.id3v1().cloned().unwrap_or_default();
-                populate_id3v1(&mut v1, track);
-                aac.set_id3v1(v1);
-            }
+            apply_id3v2_slot(&mut aac, track, opts)?;
+            apply_id3v1_slot(
+                &mut aac,
+                track,
+                opts.tag_config.remove.id3v1 || opts.remove_others,
+                opts.tag_config.write.id3v1,
+            );
 
             aac.save_to_path(&track.path, write_opts)
                 .map_err(|e| format!("Failed to save AAC ({}): {e}", track.path.display()))?;

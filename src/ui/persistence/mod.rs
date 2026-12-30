@@ -11,7 +11,6 @@ use crate::core::library_db::{
 };
 use crate::core::settings::AppSettings;
 use crate::core::sort::SortColumnSpec;
-use crate::ui::dialogs::BatchTab;
 use crate::ui::{DialogState, KrateApp};
 
 pub struct AppPersistenceState {
@@ -121,32 +120,6 @@ pub(super) fn bootstrap_app_state(
     }
 }
 
-const BATCH_TABS_ORDER: [BatchTab; 12] = [
-    BatchTab::Case,
-    BatchTab::Trim,
-    BatchTab::SimpleReplace,
-    BatchTab::Regex,
-    BatchTab::Format,
-    BatchTab::Guess,
-    BatchTab::Codepage,
-    BatchTab::ImportText,
-    BatchTab::Cleanup,
-    BatchTab::CoverActions,
-    BatchTab::ExportPlaylist,
-    BatchTab::Groups,
-];
-
-fn batch_tab_to_index(tab: BatchTab) -> usize {
-    BATCH_TABS_ORDER
-        .iter()
-        .position(|t| *t == tab)
-        .unwrap_or(0)
-}
-
-fn batch_tab_from_index(idx: usize) -> BatchTab {
-    BATCH_TABS_ORDER.get(idx).copied().unwrap_or(BatchTab::Case)
-}
-
 pub(super) fn apply_loaded_ui_prefs(
     db: &LibraryDb,
     dialogs: &mut DialogState,
@@ -154,64 +127,13 @@ pub(super) fn apply_loaded_ui_prefs(
     last_clicked_edit_field: &mut String,
 ) {
     if let Some(p) = db.get_ui_pref::<OnlineDialogPrefs>(UI_PREF_ONLINE_DIALOG) {
-        let provider = if matches!(
-            p.provider,
-            crate::core::online_types::OnlineProvider::Bandcamp
-                | crate::core::online_types::OnlineProvider::GnuDb
-        ) {
-            crate::core::online_types::OnlineProvider::MusicBrainz
-        } else {
-            p.provider
-        };
-        dialogs.online.provider = provider.clone();
-        dialogs.online.last_provider = provider;
-        dialogs.online.cover_resolution = if p.cover_max_v1 {
-            p.cover_resolution
-        } else {
-            crate::core::online_types::CoverResolution::Original
-        };
-        dialogs.online.fetch_all_covers = p.fetch_all_covers;
-        dialogs.online.fetch_cover = p.fetch_cover;
-        dialogs.online.apply_cover = p.apply_cover;
-        dialogs.online.discogs_mode = p.discogs_mode;
-        dialogs.online.itunes_opts = p.itunes_opts;
-        if !p.cover_max_v1 {
-            dialogs.online.itunes_opts.cover_size = 3000;
-        }
-        dialogs.online.bandcamp_opts = p.bandcamp_opts;
-        if !p.cover_max_v1 {
-            dialogs.online.bandcamp_opts.highest_quality_cover = true;
-        }
-        dialogs.online.import_fields = p.import_fields;
+        dialogs.online.apply_prefs(p);
     }
     if let Some(p) = db.get_ui_pref::<ExportDialogPrefs>(UI_PREF_EXPORT_DIALOG) {
-        dialogs.export.tab = p.tab.min(1);
-        dialogs.export.playlist_opts = p.playlist_opts;
-        dialogs.export.format = p.format;
-        dialogs.export.custom_header = p.custom_header;
-        dialogs.export.custom_row = p.custom_row;
-        dialogs.export.custom_footer = p.custom_footer;
-        dialogs.export.per_file = p.per_file;
-        dialogs.export.per_file_expr = p.per_file_expr;
-        dialogs.export.append = p.append;
+        dialogs.export.apply_prefs(p);
     }
     if let Some(p) = db.get_ui_pref::<BatchDialogPrefs>(UI_PREF_BATCH_DIALOG) {
-        dialogs.batch.tab = batch_tab_from_index(p.tab_index);
-        dialogs.batch.custom_target = p.custom_target;
-        dialogs.batch.case = p.case;
-        dialogs.batch.trim = p.trim;
-        dialogs.batch.replace = p.replace;
-        dialogs.batch.regex = p.regex;
-        dialogs.batch.format = p.format;
-        dialogs.batch.guess = p.guess;
-        dialogs.batch.codepage = p.codepage;
-        dialogs.batch.import_text = p.import_text;
-        dialogs.batch.cleanup = p.cleanup;
-        dialogs.batch.export_is_playlist = p.export_is_playlist;
-        dialogs.batch.playlist_step = p.playlist_step;
-        dialogs.batch.export_step = p.export_step;
-        dialogs.batch.cover = p.cover;
-        dialogs.batch.selected_group_idx = p.selected_group_idx;
+        dialogs.batch.apply_prefs(p);
     }
     if let Some(p) = db.get_ui_pref::<PlayerPrefs>(UI_PREF_PLAYER) {
         player.set_volume(p.volume);
@@ -300,47 +222,9 @@ impl KrateApp {
             selected_paths,
         };
 
-        let online_prefs = OnlineDialogPrefs {
-            provider: self.dialogs.online.last_provider.clone(),
-            cover_resolution: self.dialogs.online.cover_resolution,
-            fetch_all_covers: self.dialogs.online.fetch_all_covers,
-            fetch_cover: self.dialogs.online.fetch_cover,
-            apply_cover: self.dialogs.online.apply_cover,
-            discogs_mode: self.dialogs.online.discogs_mode,
-            itunes_opts: self.dialogs.online.itunes_opts.clone(),
-            bandcamp_opts: self.dialogs.online.bandcamp_opts.clone(),
-            import_fields: self.dialogs.online.import_fields.clone(),
-            cover_max_v1: true,
-        };
-        let export_prefs = ExportDialogPrefs {
-            tab: self.dialogs.export.tab,
-            playlist_opts: self.dialogs.export.playlist_opts.clone(),
-            format: self.dialogs.export.format,
-            custom_header: self.dialogs.export.custom_header.clone(),
-            custom_row: self.dialogs.export.custom_row.clone(),
-            custom_footer: self.dialogs.export.custom_footer.clone(),
-            per_file: self.dialogs.export.per_file,
-            per_file_expr: self.dialogs.export.per_file_expr.clone(),
-            append: self.dialogs.export.append,
-        };
-        let batch_prefs = BatchDialogPrefs {
-            tab_index: batch_tab_to_index(self.dialogs.batch.tab),
-            custom_target: self.dialogs.batch.custom_target.clone(),
-            case: self.dialogs.batch.case.clone(),
-            trim: self.dialogs.batch.trim.clone(),
-            replace: self.dialogs.batch.replace.clone(),
-            regex: self.dialogs.batch.regex.clone(),
-            format: self.dialogs.batch.format.clone(),
-            guess: self.dialogs.batch.guess.clone(),
-            codepage: self.dialogs.batch.codepage.clone(),
-            import_text: self.dialogs.batch.import_text.clone(),
-            cleanup: self.dialogs.batch.cleanup.clone(),
-            export_is_playlist: self.dialogs.batch.export_is_playlist,
-            playlist_step: self.dialogs.batch.playlist_step.clone(),
-            export_step: self.dialogs.batch.export_step.clone(),
-            cover: self.dialogs.batch.cover.clone(),
-            selected_group_idx: self.dialogs.batch.selected_group_idx,
-        };
+        let online_prefs = self.dialogs.online.to_prefs();
+        let export_prefs = self.dialogs.export.to_prefs();
+        let batch_prefs = self.dialogs.batch.to_prefs();
         let player_prefs = PlayerPrefs {
             volume: self.player.volume(),
         };

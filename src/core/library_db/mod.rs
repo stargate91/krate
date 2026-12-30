@@ -1,10 +1,12 @@
 mod cache;
 mod config;
+mod covers;
 mod history;
 mod maintenance;
 mod online;
 mod prefs;
 mod session;
+mod vocab;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,10 +14,8 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use include_dir::{Dir, include_dir};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
-
-use crate::core::model::{CoverArt, decode_cover_thumbnail};
 
 pub use cache::CachedFileRow;
 pub use history::{HistoryItem, HistoryKind};
@@ -164,58 +164,11 @@ pub(crate) fn normalize_dir_key(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn hash_cover(art: &CoverArt) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x9e37_79b9_7f4a_7c15;
-    let feed = |b: &[u8], s1: &mut u64, s2: &mut u64| {
-        for &byte in b {
-            *s1 ^= byte as u64;
-            *s1 = s1.wrapping_mul(0x0100_0000_01b3);
-            *s2 = s2
-                .rotate_left(7)
-                .wrapping_add(byte as u64)
-                .wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        }
-    };
-    feed(art.pic_type.label().as_bytes(), &mut h1, &mut h2);
-    feed(b"|", &mut h1, &mut h2);
-    feed(art.mime_type.as_bytes(), &mut h1, &mut h2);
-    feed(b"|", &mut h1, &mut h2);
-    feed(art.description.as_bytes(), &mut h1, &mut h2);
-    feed(b"|", &mut h1, &mut h2);
-    feed(&art.data, &mut h1, &mut h2);
-    format!("{h1:016x}{h2:016x}")
-}
-
 pub(crate) fn unix_now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
         .unwrap_or(0)
-}
-
-pub(crate) fn insert_cover_with_thumb(
-    stmt: &mut rusqlite::Statement<'_>,
-    art: &CoverArt,
-) -> Result<String, String> {
-    let hash = hash_cover(art);
-    let thumb = decode_cover_thumbnail(&art.data, COVER_THUMB_DIM);
-    let (tw, th, trgba) = match thumb {
-        Some(t) => (Some(t.width as i64), Some(t.height as i64), Some(t.rgba)),
-        None => (None, None, None),
-    };
-    stmt.execute(params![
-        hash,
-        art.pic_type.label(),
-        art.mime_type,
-        art.description,
-        art.data.as_slice(),
-        tw,
-        th,
-        trgba
-    ])
-    .map_err(|e| format!("Failed to cache cover: {e}"))?;
-    Ok(hash)
 }
 
 #[cfg(test)]

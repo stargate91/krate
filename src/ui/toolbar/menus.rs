@@ -2,6 +2,10 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::settings::ThemeMode;
+use crate::ui::menus_shared::{
+    SharedConvertAction, SharedTagSourceAction, menu_item_row, render_action_groups_menu_items,
+    render_convert_menu_items, render_tag_sources_menu_items,
+};
 use crate::ui::{ActiveDialog, KrateApp, apply_theme};
 
 pub(super) struct MenuBarState {
@@ -13,73 +17,7 @@ pub(super) struct MenuBarState {
 }
 
 fn menu_item(ui: &mut egui::Ui, enabled: bool, label: &str, shortcut: &str) -> bool {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let label_galley = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), font.clone(), egui::Color32::WHITE);
-    let sc_galley = if shortcut.is_empty() {
-        None
-    } else {
-        Some(
-            ui.painter()
-                .layout_no_wrap(shortcut.to_string(), font, egui::Color32::WHITE),
-        )
-    };
-    let pad_x = 6.0;
-    let gap = if sc_galley.is_some() { 18.0 } else { 0.0 };
-    let needed_w = label_galley.size().x
-        + sc_galley.as_ref().map_or(0.0, |g| g.size().x)
-        + pad_x * 2.0
-        + gap;
-    let width = needed_w.max(ui.available_width()).max(210.0);
-    let height = ui.spacing().interact_size.y;
-
-    let clicked = ui
-        .add_enabled_ui(enabled, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-            if ui.is_rect_visible(rect) {
-                let visuals = ui.style().interact(&resp);
-                if resp.hovered() && enabled {
-                    ui.painter().rect_filled(
-                        rect,
-                        visuals.corner_radius,
-                        ui.visuals().widgets.hovered.weak_bg_fill,
-                    );
-                }
-                let fg = if enabled {
-                    visuals.text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                ui.painter().galley(
-                    egui::pos2(rect.min.x + pad_x, rect.center().y - label_galley.size().y * 0.5),
-                    label_galley,
-                    fg,
-                );
-                if let Some(scg) = sc_galley {
-                    let sc_color = if enabled {
-                        ui.visuals().weak_text_color()
-                    } else {
-                        ui.visuals().weak_text_color().gamma_multiply(0.6)
-                    };
-                    ui.painter().galley(
-                        egui::pos2(
-                            rect.max.x - pad_x - scg.size().x,
-                            rect.center().y - scg.size().y * 0.5,
-                        ),
-                        scg,
-                        sc_color,
-                    );
-                }
-            }
-            resp.clicked()
-        })
-        .inner;
-
-    if clicked {
-        ui.close();
-    }
-    clicked
+    menu_item_row(ui, enabled, None, false, label, shortcut, 210.0)
 }
 
 pub(super) fn show_menu_bar(
@@ -378,27 +316,11 @@ pub(super) fn show_menu_bar(
 
         ui.menu_button(s.menu_convert, |ui| {
             ui.set_min_width(240.0);
-            if menu_item(ui, has_tracks, s.menu_t2f, "Alt+1") {
-                app.dialogs.active = ActiveDialog::TagToFilename;
-            }
-            if menu_item(ui, has_tracks, s.menu_f2t, "Alt+2") {
-                app.dialogs.active = ActiveDialog::FilenameToTag;
-            }
-            if menu_item(ui, has_tracks, s.menu_f2f, "Alt+3") {
-                app.dialogs.active = ActiveDialog::FilenameToFilename;
-            }
-            if menu_item(ui, has_tracks, s.menu_text_to_tag, "Alt+4") {
-                app.dialogs.active = ActiveDialog::TextToTag;
-            }
-            if menu_item(ui, has_tracks, s.menu_t2t, "Alt+5") {
-                app.dialogs.active = ActiveDialog::TagToTag;
-            }
-            if menu_item(ui, has_tracks, "Import Tags from CUE...", "") {
-                app.import_cue_tags_dialog();
-            }
-            ui.separator();
-            if menu_item(ui, has_tracks, s.menu_numbering, "Ctrl+K") {
-                app.dialogs.active = ActiveDialog::TrackNumbering;
+            if let Some(conv) = render_convert_menu_items(ui, s, has_tracks, false, true) {
+                match conv {
+                    SharedConvertAction::OpenDialog(dlg) => app.dialogs.active = dlg,
+                    SharedConvertAction::ImportCueTags => app.import_cue_tags_dialog(),
+                }
             }
         });
 
@@ -411,33 +333,12 @@ pub(super) fn show_menu_bar(
                 app.open_quick_action_dialog();
             }
             ui.menu_button("Run Action Group", |ui| {
-                let grouped = crate::core::actions::group_action_groups_by_folder(
-                    &app.settings.action_groups,
-                );
-                for (folder, items) in grouped.folders {
-                    ui.menu_button(folder, |ui| {
-                        for (lbl, grp) in items {
-                            if ui.add_enabled(has_tracks, egui::Button::new(lbl)).clicked() {
-                                ui.close();
-                                if let Err(e) = app.execute_action_groups(&[grp]) {
-                                    tracing::warn!(error = %e, "Failed running action group from menu");
-                                    app.status_message = e;
-                                }
-                            }
-                        }
-                    });
-                }
-                for grp in grouped.root_groups {
-                    if ui
-                        .add_enabled(has_tracks, egui::Button::new(&grp.name))
-                        .clicked()
-                    {
-                        ui.close();
-                        if let Err(e) = app.execute_action_groups(&[grp]) {
-                            tracing::warn!(error = %e, "Failed running action group from menu");
-                            app.status_message = e;
-                        }
-                    }
+                if let Some(grp) =
+                    render_action_groups_menu_items(ui, &app.settings.action_groups, has_tracks)
+                    && let Err(e) = app.execute_action_groups(&[grp])
+                {
+                    tracing::warn!(error = %e, "Failed running action group from menu");
+                    app.status_message = e;
                 }
             });
             ui.separator();
@@ -447,37 +348,23 @@ pub(super) fn show_menu_bar(
         });
 
         ui.menu_button(s.menu_tag_sources, |ui| {
-            use crate::core::discogs::DiscogsSearchMode;
-            use crate::core::online_types::OnlineProvider;
-
             ui.set_min_width(240.0);
-            if menu_item(ui, has_tracks, "MusicBrainz...", "") {
-                app.open_tag_source(OnlineProvider::MusicBrainz, None);
-            }
-            ui.menu_button("Discogs", |ui| {
-                for mode in DiscogsSearchMode::ALL {
-                    if menu_item(ui, has_tracks, mode.label(), "") {
-                        app.open_tag_source(OnlineProvider::Discogs, Some(mode));
-                    }
+            let web_sources = app.definitions.web_sources.clone();
+            let last_provider = app.dialogs.online.last_provider.clone();
+            if let Some(ts) = render_tag_sources_menu_items(
+                ui,
+                &web_sources,
+                &last_provider,
+                has_tracks,
+                false,
+                true,
+                "Ctrl+I",
+            ) {
+                match ts {
+                    SharedTagSourceAction::OpenProvider(p, mode) => app.open_tag_source(p, mode),
+                    SharedTagSourceAction::OpenCoverSearch => app.open_online_cover_search(),
+                    SharedTagSourceAction::RepeatLast => app.open_musicbrainz_dialog(),
                 }
-            });
-            if menu_item(ui, has_tracks, "Apple Music (Countries)...", "") {
-                app.open_tag_source(OnlineProvider::AppleMusic, None);
-            }
-            if menu_item(ui, has_tracks, "iTunes Store (Countries)...", "") {
-                app.open_tag_source(OnlineProvider::Itunes, None);
-            }
-            if menu_item(ui, has_tracks, "Deezer...", "") {
-                app.open_tag_source(OnlineProvider::Deezer, None);
-            }
-            ui.separator();
-            if menu_item(ui, has_tracks, "AcoustID (Fingerprint)...", "") {
-                app.open_tag_source(OnlineProvider::AcoustId, None);
-            }
-            ui.separator();
-            let last_lbl = format!("Repeat last ({})", app.dialogs.online.last_provider.label());
-            if menu_item(ui, has_tracks, &last_lbl, "Ctrl+I") {
-                app.open_musicbrainz_dialog();
             }
         });
 

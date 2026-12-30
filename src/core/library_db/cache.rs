@@ -3,15 +3,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::core::model::{
-    AudioProperties, CoverArt, CoverEdit, CoverKind, DecodedThumb, TagData, Track,
-    cover_content_key, decode_cover_thumbnail,
-};
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, TagData, Track};
 
-use super::{
-    COVER_THUMB_DIM, LibraryDb, hash_cover, insert_cover_with_thumb, normalize_dir_key,
-    normalize_path_key,
-};
+use super::covers::{hash_cover, insert_cover_with_thumb};
+use super::{LibraryDb, normalize_dir_key, normalize_path_key};
 
 pub type CachedFileRow = (
     i64,
@@ -193,114 +188,6 @@ impl LibraryDb {
 
         row.as_ref()
             .and_then(|r| Self::track_from_cached_row(r, path, mtime_ns, file_size, id))
-    }
-
-    pub fn get_covers(&self, path: &Path) -> Option<Vec<CoverArt>> {
-        self.get_covers_with_thumb(path).map(|(list, _)| list)
-    }
-
-    pub fn get_covers_with_thumb(
-        &self,
-        path: &Path,
-    ) -> Option<(Vec<CoverArt>, Option<DecodedThumb>)> {
-        let key = normalize_path_key(path);
-        let mut f_stmt = match self
-            .conn
-            .prepare_cached("SELECT cover_hashes_json FROM files WHERE path = ?1")
-        {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!(error = %e, "Library DB get_covers prepare failed");
-                return None;
-            }
-        };
-        let hashes_json: String = match f_stmt
-            .query_row(params![key], |r| r.get(0))
-            .optional()
-        {
-            Ok(Some(v)) => v,
-            Ok(None) => return None,
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Library DB get_covers query failed");
-                return None;
-            }
-        };
-        let hashes: Vec<String> = match serde_json::from_str(&hashes_json) {
-            Ok(h) => h,
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Corrupt cached cover hashes JSON");
-                return None;
-            }
-        };
-        self.load_covers_by_hashes(&hashes)
-    }
-
-    pub(crate) fn load_covers_by_hashes(
-        &self,
-        hashes: &[String],
-    ) -> Option<(Vec<CoverArt>, Option<DecodedThumb>)> {
-        type CoverRow = (String, String, String, Vec<u8>, Option<i64>, Option<i64>, Option<Vec<u8>>);
-        let mut c_stmt = match self.conn.prepare_cached(
-            "SELECT pic_type, mime_type, description, data, thumb_w, thumb_h, thumb_rgba
-             FROM covers WHERE hash = ?1",
-        ) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!(error = %e, "Library DB get_covers cover prepare failed");
-                return None;
-            }
-        };
-        let mut covers = Vec::with_capacity(hashes.len());
-        let mut first_thumb: Option<DecodedThumb> = None;
-
-        for (idx, h) in hashes.iter().enumerate() {
-            let row: Option<CoverRow> = match c_stmt
-                .query_row(params![h], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                })
-                .optional()
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    tracing::warn!(hash = %h, error = %e, "Library DB cover lookup failed");
-                    return None;
-                }
-            };
-            let Some((kind_str, mime, desc, data, tw, th, trgba)) = row else {
-                tracing::warn!(hash = %h, "Missing referenced cover blob in library DB cache; falling back to disk");
-                return None;
-            };
-            if idx == 0 {
-                if let (Some(w), Some(h_px), Some(rgba)) = (tw, th, trgba)
-                    && w > 0
-                    && h_px > 0
-                {
-                    first_thumb = Some(DecodedThumb {
-                        key: cover_content_key(&data),
-                        width: w as u32,
-                        height: h_px as u32,
-                        rgba,
-                    });
-                } else if let Some(t) = decode_cover_thumbnail(&data, COVER_THUMB_DIM) {
-                    let _ = self.conn.execute(
-                        "UPDATE covers SET thumb_w = ?2, thumb_h = ?3, thumb_rgba = ?4 WHERE hash = ?1",
-                        params![h, t.width as i64, t.height as i64, &t.rgba],
-                    );
-                    first_thumb = Some(t);
-                }
-            }
-            let pic_type = CoverKind::from_label(&kind_str);
-            covers.push(CoverArt::from_bytes_full(pic_type, mime, desc, data));
-        }
-        Some((covers, first_thumb))
     }
 
     pub fn upsert_track(&mut self, track: &Track, covers: Option<&[CoverArt]>) -> Result<(), String> {
@@ -570,62 +457,6 @@ impl LibraryDb {
         tx.commit()
             .map_err(|e| format!("Commit dir prefix rename tx failed: {e}"))
     }
-
-    /// Queries distinct indexed tag values from the library DB ordered by frequency.
-    pub fn query_tag_vocab(
-        &self,
-        field_name: &str,
-        prefix: &str,
-        limit: usize,
-    ) -> Result<Vec<String>, String> {
-        let col = match field_name.trim().to_ascii_uppercase().as_str() {
-            "ARTIST" => "artist",
-            "ALBUM" => "album",
-            "ALBUMARTIST" | "ALBUM_ARTIST" | "ALBUM ARTIST" => "album_artist",
-            "GENRE" => "genre",
-            "TITLE" => "title",
-            "YEAR" | "DATE" => "year",
-            _ => return Ok(Vec::new()),
-        };
-        let trimmed = prefix.trim();
-        let sql = if trimmed.is_empty() {
-            format!(
-                "SELECT {col} FROM files WHERE {col} != ''
-                 GROUP BY {col} COLLATE NOCASE
-                 ORDER BY COUNT(*) DESC, {col} COLLATE NOCASE ASC
-                 LIMIT ?1"
-            )
-        } else {
-            format!(
-                "SELECT {col} FROM files WHERE {col} != '' AND {col} LIKE ?1 ESCAPE '\\'
-                 GROUP BY {col} COLLATE NOCASE
-                 ORDER BY COUNT(*) DESC, {col} COLLATE NOCASE ASC
-                 LIMIT ?2"
-            )
-        };
-        let mut stmt = self
-            .conn
-            .prepare(&sql)
-            .map_err(|e| format!("Prepare tag vocab query failed: {e}"))?;
-        let lim = limit.clamp(1, 200) as i64;
-        let rows = if trimmed.is_empty() {
-            stmt.query_map(params![lim], |r| r.get::<_, String>(0))
-                .map_err(|e| format!("Execute tag vocab query failed: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Read tag vocab row failed: {e}"))?
-        } else {
-            let escaped = trimmed
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            let pat = format!("%{escaped}%");
-            stmt.query_map(params![pat, lim], |r| r.get::<_, String>(0))
-                .map_err(|e| format!("Execute filtered tag vocab query failed: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Read filtered tag vocab row failed: {e}"))?
-        };
-        Ok(rows)
-    }
 }
 
 #[cfg(test)]
@@ -633,6 +464,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::core::model::CoverKind;
 
     #[test]
     fn dir_cache_vocab_and_predecoded_cover_thumb() {

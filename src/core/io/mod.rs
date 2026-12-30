@@ -3,6 +3,7 @@ pub mod ape_ext;
 pub mod asf;
 mod audio_props;
 mod chapters;
+mod containers;
 mod covers;
 mod flac;
 mod formats;

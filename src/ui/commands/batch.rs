@@ -81,9 +81,7 @@ impl KrateApp {
             &sheet,
         );
         self.ws.push_tag_history("Import CUE tags", before, None);
-        self.editor.sync_needed = true;
-        self.ws.view_dirty = true;
-        self.ws.sort_needed = true;
+        self.mark_tracks_mutated(true);
         self.status_message = format!("Imported CUE tags onto {applied} track(s).");
         self.maybe_auto_save();
     }
@@ -155,9 +153,7 @@ impl KrateApp {
         if count > 0 {
             self.ws.push_tag_history(history_label, before, None);
         }
-        self.editor.sync_needed = true;
-        self.ws.view_dirty = true;
-        self.ws.sort_needed = true;
+        self.mark_tracks_mutated(true);
         self.maybe_auto_save();
         Ok(count)
     }
@@ -194,9 +190,7 @@ impl KrateApp {
             format!("{} ({} groups)", self.strings().hist_action_group_prefix, groups.len())
         };
         self.ws.push_tag_history(label, before, None);
-        self.editor.sync_needed = true;
-        self.ws.view_dirty = true;
-        self.ws.sort_needed = true;
+        self.mark_tracks_mutated(true);
         self.maybe_auto_save();
         Ok(total_count)
     }

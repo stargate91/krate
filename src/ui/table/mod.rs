@@ -5,6 +5,7 @@ pub(crate) mod filter_menu;
 mod header;
 mod interaction;
 
+pub(crate) use context_menu::RowContextAction;
 pub use interaction::{InlineCellEdit, TableInteractionState};
 
 use eframe::egui;
@@ -15,9 +16,7 @@ use crate::ui::icons::{IconKind, icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use cells::render_dynamic_cell;
-use context_menu::{
-    RowContextAction, RowContextMenuData, handle_row_context_action, render_row_context_menu,
-};
+use context_menu::{RowContextMenuData, render_row_context_menu};
 pub use filter_bar::show_filter_bar;
 use header::{HeaderRect, VisibleCol, handle_header_interactions, render_table_header};
 use interaction::{RowClickEvent, apply_row_pointer_events, read_table_input};
@@ -310,7 +309,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         );
 
         if let Some(act) = context_action {
-            handle_row_context_action(app, s, act);
+            app.handle_row_context_action(act);
         }
     });
 }

@@ -3,11 +3,9 @@ use std::collections::{HashMap, VecDeque};
 use eframe::egui;
 
 use crate::core::cover_cache::CoverCache;
+use crate::core::cover_ops::{cover_content_key, decode_cover_thumbnail};
 use crate::core::i18n::Strings;
-use crate::core::model::{
-    CoverArt, DecodedThumb, MultiCoverSummary, TrackSnapshot, cover_content_key,
-    decode_cover_thumbnail,
-};
+use crate::core::model::{CoverArt, DecodedThumb, MultiCoverSummary, TrackSnapshot};
 use crate::ui::dialogs::{dialog_footer, dialog_window};
 
 #[derive(Default)]

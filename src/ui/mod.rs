@@ -6,6 +6,7 @@ pub mod dialogs;
 pub mod editor;
 pub mod events;
 pub mod icons;
+mod menus_shared;
 mod persistence;
 pub mod scrollbar;
 pub mod shortcuts;
@@ -229,6 +230,16 @@ impl KrateApp {
     pub fn invalidate_selection_caches(&mut self) {
         self.covers.invalidate_selection();
         self.editor.sync_needed = true;
+        self.ui_rev = self.ui_rev.wrapping_add(1);
+    }
+
+    pub fn mark_tracks_mutated(&mut self, refresh_sort: bool) {
+        self.covers.invalidate_selection();
+        self.editor.sync_needed = true;
+        self.ws.view_dirty = true;
+        if refresh_sort {
+            self.ws.sort_needed = true;
+        }
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 }

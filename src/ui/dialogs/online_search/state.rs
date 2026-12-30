@@ -3,6 +3,7 @@ use eframe::egui;
 use crate::core::bandcamp::BandcampSearchOptions;
 use crate::core::discogs::DiscogsSearchMode;
 use crate::core::itunes::ItunesSearchOptions;
+use crate::core::library_db::OnlineDialogPrefs;
 use crate::core::model::{CoverArt, Track};
 use crate::core::online_match::{align_slots_by_duration, align_slots_by_title};
 use crate::core::online_types::{
@@ -190,6 +191,52 @@ impl OnlineSearchDialogState {
             .get(self.track_offset..)
             .unwrap_or(&detail.tracks);
         self.local_track_ids = align_slots_by_title(&local_refs, slice);
+    }
+
+    pub fn apply_prefs(&mut self, p: OnlineDialogPrefs) {
+        let provider = if matches!(
+            p.provider,
+            OnlineProvider::Bandcamp | OnlineProvider::GnuDb
+        ) {
+            OnlineProvider::MusicBrainz
+        } else {
+            p.provider
+        };
+        self.provider = provider.clone();
+        self.last_provider = provider;
+        self.cover_resolution = if p.cover_max_v1 {
+            p.cover_resolution
+        } else {
+            CoverResolution::Original
+        };
+        self.fetch_all_covers = p.fetch_all_covers;
+        self.fetch_cover = p.fetch_cover;
+        self.apply_cover = p.apply_cover;
+        self.discogs_mode = p.discogs_mode;
+        self.itunes_opts = p.itunes_opts;
+        if !p.cover_max_v1 {
+            self.itunes_opts.cover_size = 3000;
+        }
+        self.bandcamp_opts = p.bandcamp_opts;
+        if !p.cover_max_v1 {
+            self.bandcamp_opts.highest_quality_cover = true;
+        }
+        self.import_fields = p.import_fields;
+    }
+
+    pub fn to_prefs(&self) -> OnlineDialogPrefs {
+        OnlineDialogPrefs {
+            provider: self.last_provider.clone(),
+            cover_resolution: self.cover_resolution,
+            fetch_all_covers: self.fetch_all_covers,
+            fetch_cover: self.fetch_cover,
+            apply_cover: self.apply_cover,
+            discogs_mode: self.discogs_mode,
+            itunes_opts: self.itunes_opts.clone(),
+            bandcamp_opts: self.bandcamp_opts.clone(),
+            import_fields: self.import_fields.clone(),
+            cover_max_v1: true,
+        }
     }
 }
 
