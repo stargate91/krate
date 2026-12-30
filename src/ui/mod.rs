@@ -21,21 +21,14 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange};
-use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat};
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, TagData};
-use crate::core::numbering::{NumberingOptions, NumberingPreviewRow};
-use crate::core::pattern::{
-    ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
-};
 use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
 use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
 use cover_preview::CoverUiState;
 use definitions::ExternalDefinitions;
-use dialogs::PreviewCache;
 use editor::EditorPanelState;
 use persistence::AppPersistenceState;
 use table::{InlineCellEdit, TableInteractionState};
@@ -43,35 +36,10 @@ use table::{InlineCellEdit, TableInteractionState};
 pub use crate::core::platform::split_command_args;
 
 pub use dialogs::{
-    BatchDialogState, ColumnsDialogState, ExportDialogState, ExtendedTagsDialogState,
-    FilterHistoryDialogState, ManageCoversDialogState, OnlineSearchDialogState, OptionsDialogState,
+    ActiveDialog, BatchDialogState, ColumnsDialogState, DialogState, ExportDialogState,
+    ExtendedTagsDialogState, FilterHistoryDialogState, ManageCoversDialogState,
+    OnlineSearchDialogState, OptionsDialogState,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum ActiveDialog {
-    #[default]
-    None,
-    TagToFilename,
-    FilenameToTag,
-    FilenameToFilename,
-    TextToTag,
-    TagToTag,
-    TrackNumbering,
-    QuickAction,
-    BatchActions,
-    ExtendedTags,
-    FilterHistory,
-    Export,
-    MusicBrainz,
-    Columns,
-    Options,
-    ScanErrors,
-    ManageCovers,
-    ConfirmClose,
-    ConfirmDelete,
-    ConfirmStripTags,
-    HelpShortcuts,
-}
 
 #[derive(Debug, Default)]
 pub struct WorkerStatus {
@@ -83,47 +51,6 @@ pub struct WorkerStatus {
     pub save_done: usize,
     pub save_total: usize,
     pub renaming: bool,
-}
-
-type CharReplaceRules = Vec<(String, String)>;
-type RenamePreviewResult = Result<Vec<RenamePreview>, String>;
-type MetadataExportPreviewKey = (
-    u64,
-    ExportFormat,
-    String,
-    String,
-    String,
-    Option<String>,
-    Vec<(String, String)>,
-);
-type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
-
-#[derive(Default)]
-pub struct DialogState {
-    pub active: ActiveDialog,
-    pub numbering: NumberingOptions,
-    pub batch: BatchDialogState,
-    pub extended: ExtendedTagsDialogState,
-    pub filter_history: FilterHistoryDialogState,
-    pub export: ExportDialogState,
-    pub online: OnlineSearchDialogState,
-    pub options: OptionsDialogState,
-    pub columns: ColumnsDialogState,
-    pub covers: ManageCoversDialogState,
-    pub text_to_tag_content: String,
-    pub cover_zoom_open: bool,
-    pub cover_desc_dialog: Option<(usize, String)>,
-    pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
-    pub f2f_preview: PreviewCache<(u64, String, String, CharReplaceRules), RenamePreviewResult>,
-    pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,
-    pub text2tag_preview: PreviewCache<(u64, String, String), Result<Vec<TextTagPreview>, String>>,
-    pub t2t_preview:
-        PreviewCache<(u64, String, String, CharReplaceRules), Vec<TagToTagPreviewRow>>,
-    pub numbering_preview: PreviewCache<(u64, NumberingOptions), Vec<NumberingPreviewRow>>,
-    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, String), (String, String)>,
-    pub metadata_preview: PreviewCache<MetadataExportPreviewKey, (ExportOutput, String)>,
-    pub batch_single_preview: PreviewCache<(u64, BatchAction), BatchSinglePreviewVal>,
-    pub batch_group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
 }
 
 pub struct KrateApp {
@@ -269,32 +196,7 @@ impl eframe::App for KrateApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let mut ipc_incoming: Vec<(Vec<PathBuf>, bool)> = Vec::new();
-        let mut ipc_disconnected = false;
-        if let Some(ref rx) = self.ipc_rx {
-            loop {
-                match rx.try_recv() {
-                    Ok(msg) => ipc_incoming.push(msg),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        tracing::warn!("Single-instance IPC receiver disconnected");
-                        ipc_disconnected = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if ipc_disconnected {
-            self.ipc_rx = None;
-        }
-        if !ipc_incoming.is_empty() {
-            for (paths, append) in ipc_incoming {
-                if !paths.is_empty() {
-                    self.scan_paths(paths, append);
-                }
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
+        self.poll_ipc_requests(&ctx);
         self.handle_close_guard(&ctx);
         self.process_worker_events(&ctx);
         self.handle_shortcuts(&ctx);
@@ -322,33 +224,41 @@ impl eframe::App for KrateApp {
         dialogs::show_dialogs(self, &ctx);
 
         let tokens = rack_ui::theme_tokens(&ctx);
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if hovering {
-            let s = self.strings();
-            let screen_rect = ctx.content_rect();
-            let painter = ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::unique("dnd_overlay"),
-            ));
-            painter.rect_filled(
-                screen_rect,
-                0.0,
-                egui::Color32::from_rgba_unmultiplied(
-                    tokens.accent.r(),
-                    tokens.accent.g(),
-                    tokens.accent.b(),
-                    105,
-                ),
-            );
-            painter.text(
-                screen_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                s.dnd_overlay,
-                rack_ui::semibold_font(18.0),
-                egui::Color32::WHITE,
-            );
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            dnd::render_dnd_overlay(&ctx, self.strings().dnd_overlay, &tokens);
         }
 
         rack_ui::handle_window_resize_edges(&ctx, tokens.border_subtle);
+    }
+}
+
+impl KrateApp {
+    fn poll_ipc_requests(&mut self, ctx: &egui::Context) {
+        let mut ipc_incoming: Vec<(Vec<PathBuf>, bool)> = Vec::new();
+        let mut ipc_disconnected = false;
+        if let Some(ref rx) = self.ipc_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => ipc_incoming.push(msg),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        tracing::warn!("Single-instance IPC receiver disconnected");
+                        ipc_disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if ipc_disconnected {
+            self.ipc_rx = None;
+        }
+        if !ipc_incoming.is_empty() {
+            for (paths, append) in ipc_incoming {
+                if !paths.is_empty() {
+                    self.scan_paths(paths, append);
+                }
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 }

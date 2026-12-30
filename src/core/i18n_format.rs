@@ -1,4 +1,4 @@
-use crate::core::actions::{BatchAction, CaseMode, FieldTarget};
+use crate::core::actions::{BatchAction, CaseMode, CoverBatchAction, FieldTarget};
 use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
 use crate::core::settings::{ColumnId, ThemeMode};
@@ -73,18 +73,20 @@ impl Strings {
                 target,
                 mode,
                 word_delimiters,
+                preserve_uppercase,
                 ..
             } => {
+                let suffix = if *preserve_uppercase { " [keep UPPER]" } else { "" };
                 if word_delimiters.is_empty() {
                     format!(
-                        "{} ({}): {}",
+                        "{} ({}): {}{suffix}",
                         self.action_case_prefix,
                         self.field_target_label(target),
                         self.case_mode_label(*mode)
                     )
                 } else {
                     format!(
-                        "{} ({}): {} [{word_delimiters}]",
+                        "{} ({}): {} [{word_delimiters}]{suffix}",
                         self.action_case_prefix,
                         self.field_target_label(target),
                         self.case_mode_label(*mode)
@@ -155,7 +157,7 @@ impl Strings {
             BatchAction::ExportStep { output_path_pattern, .. } => {
                 format!("Export Step: {output_path_pattern}")
             }
-            BatchAction::Cover(c) => BatchAction::Cover(c.clone()).describe(),
+            BatchAction::Cover(c) => describe_cover_action(c),
             BatchAction::SplitFieldBySeparator {
                 field_name,
                 separator,
@@ -187,6 +189,36 @@ impl Strings {
                 keep_fields.join(", ")
             ),
         }
+    }
+}
+
+fn describe_cover_action(c: &CoverBatchAction) -> String {
+    match c {
+        CoverBatchAction::ImportFromFile {
+            pattern, pic_type, ..
+        } => format!("Import Cover ({}): {pattern}", pic_type.label()),
+        CoverBatchAction::ExportToFile { pattern, .. } => format!("Export Cover: {pattern}"),
+        CoverBatchAction::AdjustCover {
+            max_dim,
+            target_format,
+            max_size_kb,
+            ..
+        } => format!(
+            "Adjust Cover ({}, max={:?}, kb={:?})",
+            target_format.label(),
+            max_dim,
+            max_size_kb
+        ),
+        CoverBatchAction::SetCoverProperties {
+            pic_type,
+            description,
+            update_type,
+            ..
+        } => format!(
+            "Set Cover Props (type={}, desc={:?})",
+            if *update_type { pic_type.label() } else { "keep" },
+            description
+        ),
     }
 }
 

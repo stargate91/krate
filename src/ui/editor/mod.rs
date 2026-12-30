@@ -1,4 +1,6 @@
+mod cover_menu;
 mod cover_section;
+mod dir_switcher;
 mod state;
 
 pub use state::EditorPanelState;
@@ -12,6 +14,7 @@ use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 
 use cover_section::render_cover_section;
+use dir_switcher::render_directory_switcher;
 use state::{
     apply_field_to_selection, collect_field_history_values, collect_genre_options,
     field_display_label, is_field_dirty_in_selection, revert_field_in_selection,
@@ -163,61 +166,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
 
                 ui.add_space(4.0);
-                // Directory switcher (Mp3tag-style position above Cover Art)
-                ui.label(egui::RichText::new("Directory").small());
-                let mut picked_recent: Option<std::path::PathBuf> = None;
-                let dir_full = app
-                    .settings
-                    .last_folder
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
-                    .or_else(|| {
-                        app.last_scan_paths.first().map(|p| {
-                            if p.is_dir() {
-                                p.display().to_string()
-                            } else {
-                                p.parent()
-                                    .map(|par| par.display().to_string())
-                                    .unwrap_or_default()
-                            }
-                        })
-                    })
-                    .or_else(|| {
-                        app.ws
-                            .tracks
-                            .first()
-                            .and_then(|t| t.path.parent())
-                            .map(|p| p.display().to_string())
-                    })
-                    .unwrap_or_default();
-                let dir_label = if dir_full.is_empty() {
-                    "(No folder)".to_string()
-                } else {
-                    dir_full.clone()
-                };
-                egui::ComboBox::from_id_salt("tag_panel_dir_combo")
-                    .width(ui.available_width())
-                    .wrap_mode(egui::TextWrapMode::Truncate)
-                    .selected_text(dir_label)
-                    .show_ui(ui, |ui| {
-                        if app.settings.recent_folders.is_empty() {
-                            ui.add_enabled(false, egui::Label::new("(No recent folders)"));
-                        } else {
-                            for rec in &app.settings.recent_folders {
-                                let selected = rec.eq_ignore_ascii_case(&dir_full);
-                                if ui.selectable_label(selected, rec).clicked() {
-                                    picked_recent = Some(std::path::PathBuf::from(rec));
-                                    ui.close();
-                                }
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(&dir_full);
-                if let Some(p) = picked_recent {
-                    app.scan_paths(vec![p], false);
-                }
-
+                render_directory_switcher(app, ui);
                 ui.add_space(8.0);
                 render_cover_section(app, ui, dirty_color);
             });

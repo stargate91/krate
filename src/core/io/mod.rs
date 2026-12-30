@@ -22,7 +22,7 @@ mod write;
 pub use chapters::{read_tracks_with_chapters, read_tracks_with_chapters_and_covers};
 pub use covers::{read_cover_from_disk, read_covers_from_disk};
 pub use flac::optimize_flac_file;
-pub use formats::is_supported_audio;
+pub use formats::{SUPPORTED_EXTENSIONS, is_supported_audio};
 pub use hash::compute_file_md5;
 pub(crate) use id3v1::{build_id3v1_slice, read_id3v1_slice};
 pub use id3v1::{ID3V1_GENRES, id3v1_truncation_warnings};

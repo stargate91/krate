@@ -6,6 +6,31 @@ use crate::core::cover_files::is_supported_cover_image_path;
 use crate::core::model::CoverKind;
 use crate::ui::KrateApp;
 
+pub(super) fn render_dnd_overlay(ctx: &egui::Context, text: &str, tokens: &rack_ui::ThemeTokens) {
+    let screen_rect = ctx.content_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("dnd_overlay"),
+    ));
+    painter.rect_filled(
+        screen_rect,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(
+            tokens.accent.r(),
+            tokens.accent.g(),
+            tokens.accent.b(),
+            105,
+        ),
+    );
+    painter.text(
+        screen_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        rack_ui::semibold_font(18.0),
+        egui::Color32::WHITE,
+    );
+}
+
 impl KrateApp {
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let (dropped, drop_pos, shift_held) = ctx.input(|i| {

@@ -26,6 +26,80 @@ pub use widgets::{
     insert_snippet_into_text_edit,
 };
 
+use crate::core::actions::{ActionGroup, BatchAction, BatchPreviewChange};
+use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat};
+use crate::core::numbering::{NumberingOptions, NumberingPreviewRow};
+use crate::core::pattern::{
+    ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ActiveDialog {
+    #[default]
+    None,
+    TagToFilename,
+    FilenameToTag,
+    FilenameToFilename,
+    TextToTag,
+    TagToTag,
+    TrackNumbering,
+    QuickAction,
+    BatchActions,
+    ExtendedTags,
+    FilterHistory,
+    Export,
+    MusicBrainz,
+    Columns,
+    Options,
+    ScanErrors,
+    ManageCovers,
+    ConfirmClose,
+    ConfirmDelete,
+    ConfirmStripTags,
+    HelpShortcuts,
+}
+
+type CharReplaceRules = Vec<(String, String)>;
+type RenamePreviewResult = Result<Vec<RenamePreview>, String>;
+type MetadataExportPreviewKey = (
+    u64,
+    ExportFormat,
+    String,
+    String,
+    String,
+    Option<String>,
+    Vec<(String, String)>,
+);
+type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
+
+#[derive(Default)]
+pub struct DialogState {
+    pub active: ActiveDialog,
+    pub numbering: NumberingOptions,
+    pub batch: BatchDialogState,
+    pub extended: ExtendedTagsDialogState,
+    pub filter_history: FilterHistoryDialogState,
+    pub export: ExportDialogState,
+    pub online: OnlineSearchDialogState,
+    pub options: OptionsDialogState,
+    pub columns: ColumnsDialogState,
+    pub covers: ManageCoversDialogState,
+    pub text_to_tag_content: String,
+    pub cover_zoom_open: bool,
+    pub cover_desc_dialog: Option<(usize, String)>,
+    pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
+    pub f2f_preview: PreviewCache<(u64, String, String, CharReplaceRules), RenamePreviewResult>,
+    pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,
+    pub text2tag_preview: PreviewCache<(u64, String, String), Result<Vec<TextTagPreview>, String>>,
+    pub t2t_preview:
+        PreviewCache<(u64, String, String, CharReplaceRules), Vec<TagToTagPreviewRow>>,
+    pub numbering_preview: PreviewCache<(u64, NumberingOptions), Vec<NumberingPreviewRow>>,
+    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, String), (String, String)>,
+    pub metadata_preview: PreviewCache<MetadataExportPreviewKey, (ExportOutput, String)>,
+    pub batch_single_preview: PreviewCache<(u64, BatchAction), BatchSinglePreviewVal>,
+    pub batch_group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
+}
+
 pub struct PreviewCache<K, V> {
     key: Option<K>,
     value: Option<V>,
@@ -52,7 +126,7 @@ impl<K: PartialEq, V> PreviewCache<K, V> {
 
 use eframe::egui;
 
-use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::KrateApp;
 
 /// Creates a centered, viewport-clamped `egui::Window` with consistent sizing constraints.
 pub fn dialog_window<'a>(

@@ -1,29 +1,16 @@
 use eframe::egui;
 
-use crate::core::model::{CoverArt, CoverKind, MultiCoverSummary};
+use crate::core::model::{CoverArt, MultiCoverSummary};
+use crate::ui::KrateApp;
 use crate::ui::cover_preview::{
     aspect_cover_size, load_cover_texture_from_bytes, show_cover_description_modal,
     show_cover_lightbox_window,
 };
-use crate::ui::dialogs::BatchTab;
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
-use crate::ui::{ActiveDialog, KrateApp};
 
-enum CoverCtxAction {
-    Add,
-    Replace,
-    Extract,
-    Adjust,
-    Cut,
-    Copy,
-    Paste,
-    Remove,
-    Revert,
-    Manage,
-    SetKind(usize, CoverKind),
-    EditDescription(usize, String),
-    ToggleAspectRatio,
-}
+use super::cover_menu::{
+    CoverCtxAction, CoverMenuState, dispatch_cover_ctx_action, render_cover_context_menu,
+};
 
 fn ensure_cover_texture(
     app: &mut KrateApp,
@@ -105,124 +92,23 @@ pub(super) fn render_cover_section(
         _ => None,
     };
     let active_cover_idx = single_loaded_art.as_ref().map(|(_, i)| *i).unwrap_or(0);
-    let active_kind = single_loaded_art
-        .as_ref()
-        .and_then(|(arts, i)| arts.get(*i))
-        .map(|a| a.pic_type);
-    let active_desc = single_loaded_art
-        .as_ref()
-        .and_then(|(arts, i)| arts.get(*i))
-        .map(|a| a.description.clone())
-        .unwrap_or_default();
-
-    let render_cover_ctx = |ui: &mut egui::Ui, ctx_action: &mut Option<CoverCtxAction>| {
-        ui.set_min_width(210.0);
-        if ui
-            .add_enabled(
-                has_selection,
-                egui::Button::new("Add cover...\tCtrl+Alt+A"),
-            )
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Add);
-            ui.close();
-        }
-        if ui
-            .add_enabled(has_cover_any, egui::Button::new("Remove cover"))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Remove);
-            ui.close();
-        }
-        if ui
-            .add_enabled(has_cover_any, egui::Button::new("Replace cover..."))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Replace);
-            ui.close();
-        }
-        if ui
-            .add_enabled(
-                single_loaded_art.is_some(),
-                egui::Button::new("Extract cover..."),
-            )
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Extract);
-            ui.close();
-        }
-        if ui
-            .add_enabled(has_cover_any, egui::Button::new("Adjust cover..."))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Adjust);
-            ui.close();
-        }
-        ui.separator();
-        if ui
-            .add_enabled(
-                has_selection,
-                egui::Button::new("Manage covers...\tCtrl+Alt+M"),
-            )
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Manage);
-            ui.close();
-        }
-        ui.separator();
-        ui.add_enabled_ui(has_cover_any, |ui| {
-            ui.menu_button("Set cover type", |ui| {
-                for kind in CoverKind::ALL {
-                    if ui
-                        .radio(active_kind == Some(kind), kind.label())
-                        .clicked()
-                    {
-                        *ctx_action = Some(CoverCtxAction::SetKind(active_cover_idx, kind));
-                        ui.close();
-                    }
-                }
-            });
-            if ui.button("Set cover description...").clicked() {
-                *ctx_action =
-                    Some(CoverCtxAction::EditDescription(active_cover_idx, active_desc.clone()));
-                ui.close();
-            }
-        });
-        ui.separator();
-        if ui
-            .add_enabled(single_loaded_art.is_some(), egui::Button::new("Cut cover"))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Cut);
-            ui.close();
-        }
-        if ui
-            .add_enabled(single_loaded_art.is_some(), egui::Button::new("Copy cover"))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Copy);
-            ui.close();
-        }
-        if ui
-            .add_enabled(has_selection, egui::Button::new("Paste cover"))
-            .clicked()
-        {
-            *ctx_action = Some(CoverCtxAction::Paste);
-            ui.close();
-        }
-        ui.separator();
-        let mut aspect_chk = keep_aspect;
-        if ui.checkbox(&mut aspect_chk, "Correct aspect ratio").changed() {
-            *ctx_action = Some(CoverCtxAction::ToggleAspectRatio);
-            ui.close();
-        }
-        if cover_dirty {
-            ui.separator();
-            if ui.button(s.editor_cover_revert).clicked() {
-                *ctx_action = Some(CoverCtxAction::Revert);
-                ui.close();
-            }
-        }
+    let menu_state = CoverMenuState {
+        has_selection,
+        has_cover_any,
+        has_single_art: single_loaded_art.is_some(),
+        is_mixed,
+        cover_dirty,
+        keep_aspect,
+        active_cover_idx,
+        active_kind: single_loaded_art
+            .as_ref()
+            .and_then(|(arts, i)| arts.get(*i))
+            .map(|a| a.pic_type),
+        active_desc: single_loaded_art
+            .as_ref()
+            .and_then(|(arts, i)| arts.get(*i))
+            .map(|a| a.description.clone())
+            .unwrap_or_default(),
     };
 
     let box_resp = ui.horizontal_top(|ui| {
@@ -244,10 +130,14 @@ pub(super) fn render_cover_section(
                     if img_resp.clicked() {
                         app.dialogs.cover_zoom_open = true;
                     }
-                    img_resp.context_menu(|ui| render_cover_ctx(ui, &mut ctx_action));
+                    img_resp.context_menu(|ui| {
+                        render_cover_context_menu(ui, s, &menu_state, &mut ctx_action);
+                    });
                 } else {
                     let r = paint_disc_placeholder(ui, placeholder_size);
-                    r.context_menu(|ui| render_cover_ctx(ui, &mut ctx_action));
+                    r.context_menu(|ui| {
+                        render_cover_context_menu(ui, s, &menu_state, &mut ctx_action);
+                    });
                 }
 
                 ui.vertical(|ui| {
@@ -292,7 +182,9 @@ pub(super) fn render_cover_section(
             }
             MultiCoverSummary::SingleOnDisk => {
                 let r = paint_disc_placeholder(ui, placeholder_size);
-                r.context_menu(|ui| render_cover_ctx(ui, &mut ctx_action));
+                r.context_menu(|ui| {
+                    render_cover_context_menu(ui, s, &menu_state, &mut ctx_action);
+                });
                 ui.label(
                     egui::RichText::new(s.editor_cover_loading)
                         .small()
@@ -301,7 +193,9 @@ pub(super) fn render_cover_section(
             }
             MultiCoverSummary::Mixed => {
                 let r = paint_disc_placeholder(ui, placeholder_size);
-                r.context_menu(|ui| render_cover_ctx(ui, &mut ctx_action));
+                r.context_menu(|ui| {
+                    render_cover_context_menu(ui, s, &menu_state, &mut ctx_action);
+                });
                 ui.label(
                     egui::RichText::new("Cover varies")
                         .small()
@@ -312,48 +206,16 @@ pub(super) fn render_cover_section(
             | MultiCoverSummary::None
             | MultiCoverSummary::Empty => {
                 let r = paint_disc_placeholder(ui, placeholder_size);
-                r.context_menu(|ui| render_cover_ctx(ui, &mut ctx_action));
+                r.context_menu(|ui| {
+                    render_cover_context_menu(ui, s, &menu_state, &mut ctx_action);
+                });
             }
         }
     });
     app.covers.drop_rect = Some(box_resp.response.rect);
 
     if let Some(act) = ctx_action {
-        match act {
-            CoverCtxAction::Add => app.replace_selected_cover_from_dialog(true),
-            CoverCtxAction::Replace => {
-                if is_mixed {
-                    app.replace_selected_cover_from_dialog(false);
-                } else {
-                    app.replace_active_cover_slot_from_dialog(active_cover_idx);
-                }
-            }
-            CoverCtxAction::Extract => app.export_selected_cover(),
-            CoverCtxAction::Adjust => {
-                app.dialogs.batch.tab = BatchTab::CoverActions;
-                app.dialogs.active = ActiveDialog::QuickAction;
-            }
-            CoverCtxAction::Cut => app.cut_selected_cover(),
-            CoverCtxAction::Copy => app.copy_selected_cover(),
-            CoverCtxAction::Paste => app.paste_cover_to_selected(false),
-            CoverCtxAction::Remove => {
-                if is_mixed {
-                    app.remove_all_covers_from_selected();
-                } else {
-                    app.remove_current_cover_from_selected();
-                }
-            }
-            CoverCtxAction::Revert => app.revert_selected_covers(),
-            CoverCtxAction::Manage => app.open_manage_covers_dialog(),
-            CoverCtxAction::SetKind(idx, kind) => app.set_selected_cover_kind(idx, kind),
-            CoverCtxAction::EditDescription(idx, cur) => {
-                app.dialogs.cover_desc_dialog = Some((idx, cur));
-            }
-            CoverCtxAction::ToggleAspectRatio => {
-                app.settings.cover_keep_aspect_ratio = !app.settings.cover_keep_aspect_ratio;
-                app.ui_rev = app.ui_rev.wrapping_add(1);
-            }
-        }
+        dispatch_cover_ctx_action(app, act, &menu_state);
     }
 
     if let Some((idx, mut draft)) = app.dialogs.cover_desc_dialog.take() {

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::library_db::LibraryDb;
 use crate::core::model::{FieldKey, Track};
-use crate::core::settings::{AppSettings, TagInputKind, TagPanelFieldDef};
+use crate::core::settings::{AppSettings, GENRE_PRESETS, TagInputKind, TagPanelFieldDef};
 use crate::core::workspace::WorkspaceState;
 use crate::ui::KrateApp;
 
@@ -25,32 +25,6 @@ impl Default for EditorPanelState {
         }
     }
 }
-
-const GENRE_PRESETS: &[&str] = &[
-    "Alternative",
-    "Ambient",
-    "Blues",
-    "Classical",
-    "Country",
-    "Dance",
-    "Electronic",
-    "Folk",
-    "Funk",
-    "Hip-Hop",
-    "House",
-    "Indie",
-    "Jazz",
-    "Metal",
-    "Pop",
-    "Punk",
-    "R&B",
-    "Reggae",
-    "Rock",
-    "Soul",
-    "Soundtrack",
-    "Synthwave",
-    "Techno",
-];
 
 fn aggregate_field_dyn(tracks: &[&Track], field_name: &str) -> (String, bool) {
     let Some(first) = tracks.first() else {

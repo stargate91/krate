@@ -3,7 +3,7 @@ use std::path::Path;
 use lofty::file::FileType;
 use lofty::tag::TagType;
 
-pub(super) const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "mp3", "mp2", "mp1", "flac", "ogg", "oga", "opus", "m4a", "m4b", "m4p", "m4v", "mp4", "aac",
     "wav", "aiff", "aif", "aifc", "wma", "asf", "mka", "mkv", "webm", "wv", "mpc", "ape", "spx",
     "dsf", "dff", "tak", "tta", "ofr", "ofs",

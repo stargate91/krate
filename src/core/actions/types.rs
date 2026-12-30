@@ -12,17 +12,6 @@ pub enum CaseMode {
     SentenceCase,
 }
 
-impl CaseMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            CaseMode::TitleCase => "Title Case (Every Word Capitalized)",
-            CaseMode::Upper => "UPPERCASE",
-            CaseMode::Lower => "lowercase",
-            CaseMode::SentenceCase => "Sentence case",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldTarget {
     AllTextFields,
@@ -72,16 +61,6 @@ impl FieldTarget {
 
     pub fn includes_filename(&self) -> bool {
         matches!(self, FieldTarget::Filename | FieldTarget::AllWithFilename)
-    }
-
-    pub fn label(&self) -> &str {
-        match self {
-            FieldTarget::AllTextFields => "_TAG (All Tag Fields)",
-            FieldTarget::AllWithFilename => "_ALL (Tags + Filename)",
-            FieldTarget::Filename => "_FILENAME",
-            FieldTarget::Single(k) => k.label(),
-            FieldTarget::Custom(name) => name.as_str(),
-        }
     }
 }
 
@@ -226,131 +205,6 @@ pub struct ActionGroup {
     pub actions: Vec<BatchAction>,
     pub enabled: bool,
     pub disabled_steps: Vec<usize>,
-}
-
-impl BatchAction {
-    pub fn describe(&self) -> String {
-        match self {
-            BatchAction::ChangeCaseCustom {
-                target,
-                mode,
-                word_delimiters,
-                preserve_uppercase,
-                ..
-            } => {
-                let suffix = if *preserve_uppercase { " [keep UPPER]" } else { "" };
-                if word_delimiters.is_empty() {
-                    format!("Case ({}): {}{suffix}", target.label(), mode.label())
-                } else {
-                    format!(
-                        "Case ({}): {} [delims: {word_delimiters}]{suffix}",
-                        target.label(),
-                        mode.label()
-                    )
-                }
-            }
-            BatchAction::TrimWhitespace {
-                target,
-                collapse_inner,
-            } => {
-                if *collapse_inner {
-                    format!("Trim & collapse spaces ({})", target.label())
-                } else {
-                    format!("Trim spaces ({})", target.label())
-                }
-            }
-            BatchAction::RegexReplace {
-                target,
-                pattern,
-                replacement,
-                ..
-            } => format!("Regex ({}): /{pattern}/ -> \"{replacement}\"", target.label()),
-            BatchAction::SimpleReplace {
-                target,
-                find,
-                replace,
-                ..
-            } => format!("Replace ({}): \"{find}\" -> \"{replace}\"", target.label()),
-            BatchAction::FormatAnyField {
-                field_name,
-                template,
-                ..
-            } => format!("Format ({field_name}): {template}"),
-            BatchAction::GuessValues {
-                source_template,
-                target_pattern,
-            } => format!("Guess: {source_template} -> {target_pattern}"),
-            BatchAction::ConvertCodepage { target, codepage } => {
-                format!("Convert Codepage ({}): {codepage}", target.label())
-            }
-            BatchAction::ImportTextFile {
-                target_field,
-                file_pattern,
-            } => format!("Import Text File ({target_field}): {file_pattern}"),
-            BatchAction::SplitFieldBySeparator {
-                field_name,
-                separator,
-            } => format!("Split ({field_name}) by \"{separator}\""),
-            BatchAction::MergeDuplicateFields {
-                field_name,
-                separator,
-                ..
-            } => format!("Merge ({field_name}) with \"{separator}\""),
-            BatchAction::RemoveDuplicateFields { field_name } => match field_name {
-                Some(f) => format!("Remove duplicates ({f})"),
-                None => "Remove duplicates (All fields)".to_string(),
-            },
-            BatchAction::RemoveFields { fields } => {
-                format!("Remove fields: {}", fields.join(", "))
-            }
-            BatchAction::RemoveFieldsExcept { keep_fields } => {
-                format!("Remove all except: {}", keep_fields.join(", "))
-            }
-            BatchAction::GeneratePlaylistStep { template_path, .. } => {
-                format!("Generate Playlist: {template_path}")
-            }
-            BatchAction::ExportStep {
-                output_path_pattern, ..
-            } => {
-                format!("Export: {output_path_pattern}")
-            }
-            BatchAction::Cover(c) => match c {
-                CoverBatchAction::ImportFromFile {
-                    pattern, pic_type, ..
-                } => {
-                    format!("Import Cover ({}): {pattern}", pic_type.label())
-                }
-                CoverBatchAction::ExportToFile { pattern, .. } => {
-                    format!("Export Cover: {pattern}")
-                }
-                CoverBatchAction::AdjustCover {
-                    max_dim,
-                    target_format,
-                    max_size_kb,
-                    ..
-                } => {
-                    format!(
-                        "Adjust Cover ({}, max={:?}, kb={:?})",
-                        target_format.label(),
-                        max_dim,
-                        max_size_kb
-                    )
-                }
-                CoverBatchAction::SetCoverProperties {
-                    pic_type,
-                    description,
-                    update_type,
-                    ..
-                } => {
-                    format!(
-                        "Set Cover Props (type={}, desc={:?})",
-                        if *update_type { pic_type.label() } else { "keep" },
-                        description
-                    )
-                }
-            },
-        }
-    }
 }
 
 pub fn default_action_groups() -> Vec<ActionGroup> {

@@ -77,7 +77,7 @@ pub(super) fn execute_io_step(tracks: &[&Track], action: &BatchAction) -> Result
             Ok(written.len())
         }
         other => {
-            tracing::warn!(action = %other.describe(), "execute_io_step called for non-IO batch action");
+            tracing::warn!(action = ?other, "execute_io_step called for non-IO batch action");
             Ok(0)
         }
     }

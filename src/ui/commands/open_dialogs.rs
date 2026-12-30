@@ -1,13 +1,8 @@
 use std::path::PathBuf;
 
 use crate::core::export::parse_playlist_or_cue_paths;
+use crate::core::io::SUPPORTED_EXTENSIONS;
 use crate::ui::KrateApp;
-
-const AUDIO_FILE_EXTS: &[&str] = &[
-    "mp3", "mp2", "mp1", "flac", "ogg", "oga", "opus", "m4a", "m4b", "m4p", "m4v", "mp4", "aac",
-    "wav", "aiff", "aif", "aifc", "wma", "asf", "mka", "mkv", "webm", "wv", "mpc", "ape", "spx",
-    "dsf", "dff", "tak", "tta", "ofr", "ofs",
-];
 
 pub(super) fn file_dialog_in_last_dir(last_folder: Option<&str>) -> rfd::FileDialog {
     let mut dlg = rfd::FileDialog::new();
@@ -54,7 +49,7 @@ impl KrateApp {
 
     pub fn open_files_dialog(&mut self, append: bool) {
         let dlg = file_dialog_in_last_dir(self.settings.last_folder.as_deref())
-            .add_filter("Audio", AUDIO_FILE_EXTS);
+            .add_filter("Audio", SUPPORTED_EXTENSIONS);
         if let Some(files) = dlg.pick_files()
             && !files.is_empty()
         {

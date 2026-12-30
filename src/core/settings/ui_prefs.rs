@@ -260,6 +260,33 @@ impl ThemeMode {
     }
 }
 
+/// Built-in genre presets shown in the tag editor genre combo unless `use_only_custom_genres` is set.
+pub const GENRE_PRESETS: &[&str] = &[
+    "Alternative",
+    "Ambient",
+    "Blues",
+    "Classical",
+    "Country",
+    "Dance",
+    "Electronic",
+    "Folk",
+    "Funk",
+    "Hip-Hop",
+    "House",
+    "Indie",
+    "Jazz",
+    "Metal",
+    "Pop",
+    "Punk",
+    "R&B",
+    "Reggae",
+    "Rock",
+    "Soul",
+    "Soundtrack",
+    "Synthwave",
+    "Techno",
+];
+
 /// Borrowed view/filter/sort settings needed by `WorkspaceState::refresh_visible_view`,
 /// decoupling workspace view updates from unrelated `AppSettings` fields.
 pub struct ViewRefreshOpts<'a> {

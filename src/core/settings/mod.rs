@@ -11,8 +11,8 @@ use crate::core::numbering::NumberingOptions;
 
 pub use tag_config::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags};
 pub use ui_prefs::{
-    ColumnDef, ColumnId, FieldSize, TagInputKind, TagPanelFieldDef, ThemeMode, ViewRefreshOpts,
-    default_column_defs, default_tag_panel_fields, legacy_default_tag_panel_fields,
+    ColumnDef, ColumnId, FieldSize, GENRE_PRESETS, TagInputKind, TagPanelFieldDef, ThemeMode,
+    ViewRefreshOpts, default_column_defs, default_tag_panel_fields, legacy_default_tag_panel_fields,
 };
 
 fn default_true() -> bool {

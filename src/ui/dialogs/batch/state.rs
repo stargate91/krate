@@ -151,7 +151,7 @@ impl BatchDialogState {
             BatchAction::RemoveFields { .. } => CleanupOp::RemoveFields,
             BatchAction::RemoveFieldsExcept { .. } => CleanupOp::RemoveFieldsExcept,
             other => {
-                tracing::error!(action = %other.describe(), "Unexpected BatchAction stored in BatchDialogState::cleanup");
+                tracing::error!(action = ?other, "Unexpected BatchAction stored in BatchDialogState::cleanup");
                 CleanupOp::SplitField
             }
         }
