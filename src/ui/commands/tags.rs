@@ -1,4 +1,7 @@
 use crate::core::model::{CoverEdit, TagData};
+use crate::core::platform::{
+    copy_tags_to_system_clipboard, copy_text_to_clipboard, paste_tags_from_system_clipboard,
+};
 use crate::ui::KrateApp;
 
 impl KrateApp {
@@ -13,25 +16,14 @@ impl KrateApp {
             entries.push((tr.current_tags.clone(), covers));
         }
         let count = entries.len();
-        let mut sys_cb_err: Option<String> = None;
-        match serde_json::to_string(&selected.iter().map(|t| &t.current_tags).collect::<Vec<_>>())
-        {
-            Ok(json) => match arboard::Clipboard::new() {
-                Ok(mut cb) => {
-                    if let Err(e) = cb.set_text(format!("KRATE_TAGS_V1:{json}")) {
-                        tracing::warn!(error = %e, "Failed writing tags to system clipboard");
-                        sys_cb_err = Some(e.to_string());
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed opening system clipboard for tag copy");
-                    sys_cb_err = Some(e.to_string());
-                }
-            },
+        let tag_refs: Vec<&TagData> = selected.iter().map(|t| &t.current_tags).collect();
+        let sys_cb_err = match copy_tags_to_system_clipboard(&tag_refs) {
+            Ok(()) => None,
             Err(e) => {
-                tracing::warn!(error = %e, "Failed serializing tags for clipboard");
+                tracing::warn!(error = %e, "Failed writing tags to system clipboard");
+                Some(e)
             }
-        }
+        };
         self.tag_clipboard = entries;
         self.status_message = if let Some(err) = sys_cb_err {
             format!("Copied tags from {count} track(s) (system clipboard warning: {err}).")
@@ -68,32 +60,14 @@ impl KrateApp {
         let s = self.strings();
         let mut entries = self.tag_clipboard.clone();
         if entries.is_empty() {
-            match arboard::Clipboard::new() {
-                Ok(mut cb) => match cb.get_text() {
-                    Ok(txt) => {
-                        if let Some(payload) = txt.strip_prefix("KRATE_TAGS_V1:") {
-                            match serde_json::from_str::<Vec<TagData>>(payload) {
-                                Ok(parsed) => {
-                                    entries = parsed.into_iter().map(|t| (t, None)).collect();
-                                }
-                                Err(e) => {
-                                    tracing::warn!(error = %e, "Invalid KRATE_TAGS_V1 payload in clipboard");
-                                    self.status_message =
-                                        format!("Invalid clipboard tag payload: {e}");
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "Failed reading text from system clipboard");
-                        self.status_message = format!("Failed reading clipboard: {e}");
-                        return;
-                    }
-                },
+            match paste_tags_from_system_clipboard() {
+                Ok(Some(parsed)) => {
+                    entries = parsed.into_iter().map(|t| (t, None)).collect();
+                }
+                Ok(None) => {}
                 Err(e) => {
-                    tracing::warn!(error = %e, "Failed opening system clipboard");
-                    self.status_message = format!("Failed opening clipboard: {e}");
+                    tracing::warn!(error = %e, "Failed reading tags from system clipboard");
+                    self.status_message = e;
                     return;
                 }
             }
@@ -169,7 +143,7 @@ impl KrateApp {
             }
         }
         let text = lines.join("\n");
-        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
+        match copy_text_to_clipboard(&text) {
             Ok(()) => {
                 self.status_message = format!("Copied tags as text from {total} track(s).");
             }

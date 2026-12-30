@@ -1,16 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use regex::RegexBuilder;
 
-use crate::core::model::{CoverEdit, Track};
+use crate::core::model::Track;
 use crate::core::pattern::{GenericPatternParser, format_track_template};
 
-use super::engine::preview_batch_action;
 use super::text::{
     convert_codepage_str, resolve_codepage_encoding, to_sentence_case_with_options,
     to_title_case_with_options, trim_spaces,
 };
-use super::types::{ActionGroup, BatchAction, BatchPreviewChange, CaseMode, FieldTarget};
+use super::types::{BatchAction, BatchPreviewChange, CaseMode, FieldTarget};
 
 pub(super) fn push_change(
     out: &mut Vec<BatchPreviewChange>,
@@ -334,109 +333,5 @@ pub(super) fn preview_pure_batch_action(
     }
 
     Ok(Some(changes))
-}
-
-/// Applies only pure in-memory tag and cover mutations for a single `BatchAction`
-/// (skipping `_FILENAME`/`_DIRECTORY` disk moves and playlist/export I/O steps).
-pub fn apply_in_memory_batch_action(
-    tracks: &mut [Track],
-    selected_ids: &HashSet<u64>,
-    action: &BatchAction,
-) -> Result<usize, String> {
-    let refs: Vec<&Track> = tracks.iter().filter(|t| selected_ids.contains(&t.id)).collect();
-    let changes = preview_batch_action(&refs, action)?;
-    let mut by_id: HashMap<u64, Vec<(String, String)>> = HashMap::new();
-    let mut count = 0usize;
-    let mut clear_covers_ids: HashSet<u64> = HashSet::new();
-    for ch in changes {
-        if ch.field_name == "_FILENAME" || ch.field_name == "_DIRECTORY" {
-            continue;
-        }
-        if ch.field_name == "PICTURE" {
-            count += 1;
-            clear_covers_ids.insert(ch.track_id);
-            continue;
-        }
-        count += 1;
-        by_id
-            .entry(ch.track_id)
-            .or_default()
-            .push((ch.field_name, ch.new_value));
-    }
-    for track in tracks.iter_mut() {
-        if clear_covers_ids.contains(&track.id) {
-            track.cover_edit = CoverEdit::Modified(Vec::new());
-        }
-        if let Some(updates) = by_id.remove(&track.id) {
-            for (field_name, val) in updates {
-                track.current_tags.set_any(&field_name, val);
-            }
-        }
-    }
-    Ok(count)
-}
-
-pub fn preview_action_group(
-    tracks: &[&Track],
-    group: &ActionGroup,
-) -> Result<Vec<BatchPreviewChange>, String> {
-    let active_actions: Vec<&BatchAction> = group
-        .actions
-        .iter()
-        .enumerate()
-        .filter(|(idx, act)| {
-            !group.disabled_steps.contains(idx)
-                && !matches!(
-                    act,
-                    BatchAction::GeneratePlaylistStep { .. }
-                        | BatchAction::ExportStep { .. }
-                        | BatchAction::Cover(_)
-                )
-        })
-        .map(|(_, act)| act)
-        .collect();
-
-    if active_actions.is_empty() {
-        return Ok(Vec::new());
-    }
-    if active_actions.len() == 1 {
-        return preview_batch_action(tracks, active_actions[0]);
-    }
-
-    let mut sim: Vec<Track> = tracks.iter().map(|&t| t.clone()).collect();
-    let ids: HashSet<u64> = sim.iter().map(|t| t.id).collect();
-    for action in active_actions {
-        let _ = apply_in_memory_batch_action(&mut sim, &ids, action)?;
-    }
-    let mut changes = Vec::new();
-    let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for (orig, after) in tracks.iter().zip(sim.iter()) {
-        keys.clear();
-        for fk in crate::core::model::FieldKey::ALL {
-            if !orig.current_tags.get(fk).is_empty() || !after.current_tags.get(fk).is_empty() {
-                keys.insert(fk.canonical_name().to_string());
-            }
-        }
-        for k in orig.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in after.current_tags.extra.keys() {
-            keys.insert(k.clone());
-        }
-        for k in &keys {
-            let old_v = orig.current_tags.get_any(k);
-            let new_v = after.current_tags.get_any(k);
-            if old_v != new_v {
-                changes.push(BatchPreviewChange {
-                    track_id: orig.id,
-                    file_name: orig.file_name.clone(),
-                    field_name: k.clone(),
-                    old_value: old_v,
-                    new_value: new_v,
-                });
-            }
-        }
-    }
-    Ok(changes)
 }
 

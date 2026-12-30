@@ -11,8 +11,10 @@ pub use cover::{
     CoverBatchResult, CoverModifyOp, apply_cover_modify_to_list, run_cover_batch, run_cover_modify,
 };
 
-pub use engine::{apply_action_group, apply_batch_action, preview_batch_action};
-pub use pure::{apply_in_memory_batch_action, preview_action_group};
+pub use engine::{
+    apply_action_group, apply_batch_action, apply_in_memory_batch_action, preview_action_group,
+    preview_batch_action,
+};
 pub use paths::{
     collect_directory_renames, collect_filename_renames, resolve_directory_target,
     resolve_directory_target_with_rules,
