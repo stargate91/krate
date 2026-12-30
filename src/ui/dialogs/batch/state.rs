@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::actions::{
-    BatchAction, CaseMode, CoverBatchAction, CoverExportOverwrite, FieldTarget,
+    ActionGroup, BatchAction, BatchPreviewChange, CaseMode, CoverBatchAction,
+    CoverExportOverwrite, FieldTarget,
 };
 use crate::core::cover_ops::CoverTargetFormat;
 use crate::core::export::PlaylistFormat;
 use crate::core::library_db::BatchDialogPrefs;
 use crate::core::model::CoverKind;
+use crate::ui::dialogs::PreviewCache;
 
 use super::group_draft::GroupDraftState;
+
+type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchTab {
@@ -62,6 +66,8 @@ pub struct BatchDialogState {
     pub error: Option<String>,
     pub selected_group_idx: usize,
     pub draft: GroupDraftState,
+    pub single_preview: PreviewCache<(u64, BatchAction), BatchSinglePreviewVal>,
+    pub group_preview: PreviewCache<(u64, ActionGroup), Result<Vec<BatchPreviewChange>, String>>,
 }
 
 impl Default for BatchDialogState {
@@ -138,6 +144,8 @@ impl Default for BatchDialogState {
             error: None,
             selected_group_idx: 0,
             draft: GroupDraftState::default(),
+            single_preview: PreviewCache::default(),
+            group_preview: PreviewCache::default(),
         }
     }
 }

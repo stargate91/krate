@@ -45,17 +45,24 @@ pub(super) struct BootstrappedState {
 }
 
 fn load_legacy_ron_settings(storage: Option<&dyn eframe::Storage>) -> (AppSettings, bool) {
-    match storage {
-        Some(s) if s.get_string(eframe::APP_KEY).is_some() => {
-            match eframe::get_value::<AppSettings>(s, eframe::APP_KEY) {
-                Some(parsed) => (parsed, false),
-                None => {
-                    tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
-                    (AppSettings::default(), true)
-                }
+    let Some(raw) = storage.and_then(|s| s.get_string(eframe::APP_KEY)) else {
+        return (AppSettings::default(), false);
+    };
+    if raw.trim_start().starts_with('{') {
+        match AppSettings::import_settings_json(&raw) {
+            Ok(parsed) => return (parsed, false),
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to deserialize JSON AppSettings from eframe storage; falling back to defaults");
+                return (AppSettings::default(), true);
             }
         }
-        _ => (AppSettings::default(), false),
+    }
+    match eframe::get_value::<AppSettings>(storage.expect("checked above"), eframe::APP_KEY) {
+        Some(parsed) => (parsed, false),
+        None => {
+            tracing::error!("Failed to deserialize persisted AppSettings; falling back to defaults");
+            (AppSettings::default(), true)
+        }
     }
 }
 
@@ -101,7 +108,7 @@ pub(super) fn bootstrap_app_state(
         tracing::warn!(error = %e, "Failed seeding initial AppSettings into SQLite");
     }
 
-    dialogs.numbering = settings.numbering_options.clone();
+    dialogs.numbering.options = settings.patterns.numbering_options.clone();
     let mut initial_sort_stack = None;
     if let Some(ref db) = state_db {
         apply_loaded_ui_prefs(db, dialogs, player, last_clicked_edit_field);
@@ -173,7 +180,7 @@ impl KrateApp {
             }
         }
 
-        if let Some(last) = self.settings.last_folder.clone() {
+        if let Some(last) = self.settings.history.last_folder.clone() {
             let p = PathBuf::from(last);
             if p.exists() {
                 self.scan_paths(vec![p], false);

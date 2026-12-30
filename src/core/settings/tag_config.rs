@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -141,5 +143,50 @@ pub struct FieldMappingRule {
     pub tag_family: TagFamily,
     pub source_field: String,
     pub target_field: String,
+}
+
+pub fn default_filename_char_replacements() -> Vec<(String, String)> {
+    ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
+        .into_iter()
+        .map(|c| (c.to_string(), "_".to_string()))
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TagIoSettings {
+    pub tag_config: TagConfig,
+    pub preserve_mtime: bool,
+    pub field_mappings: Vec<FieldMappingRule>,
+    pub filename_char_replacements: Vec<(String, String)>,
+    pub scan_subdirectories: bool,
+    pub list_chapters_as_files: bool,
+    pub prune_empty_dirs_on_move: bool,
+    pub move_companion_files_on_rename: bool,
+    pub auto_save_on_batch: bool,
+    pub auto_save_on_selection_change: bool,
+    pub reload_last_folder_on_startup: bool,
+    pub library_enabled: bool,
+    pub library_include_dirs: Vec<PathBuf>,
+}
+
+impl Default for TagIoSettings {
+    fn default() -> Self {
+        Self {
+            tag_config: TagConfig::default(),
+            preserve_mtime: false,
+            field_mappings: Vec::new(),
+            filename_char_replacements: default_filename_char_replacements(),
+            scan_subdirectories: true,
+            list_chapters_as_files: false,
+            prune_empty_dirs_on_move: false,
+            move_companion_files_on_rename: false,
+            auto_save_on_batch: false,
+            auto_save_on_selection_change: false,
+            reload_last_folder_on_startup: false,
+            library_enabled: true,
+            library_include_dirs: Vec::new(),
+        }
+    }
 }
 

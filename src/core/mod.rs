@@ -32,6 +32,7 @@ pub mod online_types;
 pub mod pattern;
 pub mod platform;
 pub mod player;
+pub mod playlist_import;
 pub mod settings;
 pub mod sort;
 pub mod text_util;

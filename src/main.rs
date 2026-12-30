@@ -55,7 +55,7 @@ fn main() -> eframe::Result<()> {
             }
             if !initial_paths.is_empty() {
                 app.scan_paths(initial_paths, initial_append);
-            } else if app.settings.reload_last_folder_on_startup {
+            } else if app.settings.io.reload_last_folder_on_startup {
                 app.restore_last_workspace_session();
             }
             Ok(Box::new(app))

@@ -53,7 +53,7 @@ impl KrateApp {
     }
 
     pub fn on_selection_changed(&mut self, prev_selected: &HashSet<u64>) {
-        if !self.settings.auto_save_on_selection_change || self.worker_status.saving {
+        if !self.settings.io.auto_save_on_selection_change || self.worker_status.saving {
             return;
         }
         let left_dirty: Vec<Track> = prev_selected

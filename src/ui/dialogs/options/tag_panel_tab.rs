@@ -62,7 +62,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     );
     ui.add_space(6.0);
 
-    let len = app.settings.tag_panel_fields.len();
+    let len = app.settings.ui.tag_panel_fields.len();
     let mut swap_action: Option<(usize, usize)> = None;
     let mut remove_idx: Option<usize> = None;
 
@@ -89,7 +89,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             let can_add = !app.dialogs.options.tp_new_label.trim().is_empty()
                 && !app.dialogs.options.tp_new_field.trim().is_empty();
             if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-                app.settings.tag_panel_fields.push(TagPanelFieldDef {
+                app.settings.ui.tag_panel_fields.push(TagPanelFieldDef {
                     label: app.dialogs.options.tp_new_label.trim().to_string(),
                     field_name: app.dialogs.options.tp_new_field.trim().to_ascii_uppercase(),
                     kind: app.dialogs.options.tp_new_kind,
@@ -104,7 +104,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 app.editor.sync_needed = true;
             }
             if ui.button("Reset Defaults").clicked() {
-                app.settings.tag_panel_fields = default_tag_panel_fields();
+                app.settings.ui.tag_panel_fields = default_tag_panel_fields();
                 app.editor.sync_needed = true;
             }
         });
@@ -113,7 +113,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let list_h = (ui.available_height() - 2.0).max(120.0);
     krate_scroll_vertical_fill(ui, "tag_panel_fields_scroll", list_h, |ui| {
         for idx in 0..len {
-            let f = &mut app.settings.tag_panel_fields[idx];
+            let f = &mut app.settings.ui.tag_panel_fields[idx];
             ui.horizontal(|ui| {
                 ui.checkbox(&mut f.visible, "");
                 ui.add(egui::TextEdit::singleline(&mut f.label).desired_width(110.0));
@@ -144,11 +144,11 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     });
 
     if let Some((a, b)) = swap_action {
-        app.settings.tag_panel_fields.swap(a, b);
+        app.settings.ui.tag_panel_fields.swap(a, b);
         app.editor.sync_needed = true;
     }
     if let Some(idx) = remove_idx {
-        app.settings.tag_panel_fields.remove(idx);
+        app.settings.ui.tag_panel_fields.remove(idx);
         app.editor.sync_needed = true;
     }
 }

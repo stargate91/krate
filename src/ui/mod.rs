@@ -102,7 +102,7 @@ impl KrateApp {
         );
 
         rack_ui::install_fonts(&cc.egui_ctx);
-        apply_theme(&cc.egui_ctx, boot.settings.theme);
+        apply_theme(&cc.egui_ctx, boot.settings.ui.theme);
 
         let ctx_clone = cc.egui_ctx.clone();
         let worker = WorkerHandle::spawn(Arc::new(move || {
@@ -113,7 +113,7 @@ impl KrateApp {
             "Stored settings were incompatible/corrupt and reset to defaults (see logs)."
                 .to_string()
         } else {
-            boot.settings.locale.strings().ready_hint.to_string()
+            boot.settings.ui.locale.strings().ready_hint.to_string()
         };
         let mut ws = WorkspaceState::default();
         if let Some(sort_stack) = boot.initial_sort_stack {
@@ -152,7 +152,7 @@ impl KrateApp {
     }
 
     pub fn strings(&self) -> &'static Strings {
-        self.settings.locale.strings()
+        self.settings.ui.locale.strings()
     }
 
     pub fn invalidate_selection_caches(&mut self) {
@@ -191,7 +191,10 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 impl eframe::App for KrateApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.persist_all_state();
-        eframe::set_value(storage, eframe::APP_KEY, &self.settings);
+        match self.settings.export_settings_json() {
+            Ok(json) => storage.set_string(eframe::APP_KEY, json),
+            Err(e) => tracing::warn!(error = %e, "Failed serializing AppSettings for eframe storage"),
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -233,6 +236,14 @@ impl eframe::App for KrateApp {
 }
 
 impl KrateApp {
+    fn handle_close_guard(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.dialogs.active = ActiveDialog::ConfirmClose;
+        }
+    }
+
     fn poll_ipc_requests(&mut self, ctx: &egui::Context) {
         let mut ipc_incoming: Vec<(Vec<PathBuf>, bool)> = Vec::new();
         let mut ipc_disconnected = false;

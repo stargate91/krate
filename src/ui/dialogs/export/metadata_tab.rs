@@ -3,13 +3,47 @@ use std::path::Path;
 use eframe::egui;
 
 use crate::core::export::{
-    ExportFormat, ExportOutput, ExportRenderContext, default_export_configs_dir,
-    export_metadata_partitioned, export_script_presets, render_metadata_export_output,
-    write_export_output_to_path,
+    ExportFormat, ExportOutput, ExportRenderContext, export_script_presets,
+    render_metadata_export_output,
 };
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_scroll_box};
+
+fn cached_metadata_export<'a>(app: &'a mut KrateApp) -> &'a (ExportOutput, String) {
+    let visible_col_key: Vec<(String, String)> = app
+        .settings
+        .ui
+        .column_defs
+        .iter()
+        .filter(|c| c.visible)
+        .map(|c| (c.name.clone(), c.value_pattern.clone()))
+        .collect();
+    let cache_key = (
+        app.ui_rev,
+        app.dialogs.export.format,
+        app.dialogs.export.custom_header.clone(),
+        app.dialogs.export.custom_row.clone(),
+        app.dialogs.export.custom_footer.clone(),
+        app.settings.history.last_folder.clone(),
+        visible_col_key,
+    );
+    let ws = &app.ws;
+    let last_folder = app.settings.history.last_folder.as_deref();
+    let col_defs = &app.settings.ui.column_defs;
+    let fmt = app.dialogs.export.format;
+    let hdr = &app.dialogs.export.custom_header;
+    let row = &app.dialogs.export.custom_row;
+    let ftr = &app.dialogs.export.custom_footer;
+    app.dialogs.export.metadata_preview.get_or_compute(cache_key, || {
+        let targets = ws.target_tracks_for_tool();
+        let working_dir_buf = last_folder.map(Path::new);
+        let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, col_defs);
+        let output = render_metadata_export_output(&targets, fmt, hdr, row, ftr, &ectx);
+        let head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
+        (output, head)
+    })
+}
 
 pub(super) fn show_metadata_tab(
     app: &mut KrateApp,
@@ -42,40 +76,7 @@ pub(super) fn show_metadata_tab(
     }
 
     let has_targets = !app.ws.visible_indices.is_empty() || !app.ws.selected_ids.is_empty();
-    let visible_col_key: Vec<(String, String)> = app
-        .settings
-        .column_defs
-        .iter()
-        .filter(|c| c.visible)
-        .map(|c| (c.name.clone(), c.value_pattern.clone()))
-        .collect();
-    let cache_key = (
-        app.ui_rev,
-        app.dialogs.export.format,
-        app.dialogs.export.custom_header.clone(),
-        app.dialogs.export.custom_row.clone(),
-        app.dialogs.export.custom_footer.clone(),
-        app.settings.last_folder.clone(),
-        visible_col_key,
-    );
-    let preview_head = {
-        let ws = &app.ws;
-        let last_folder = app.settings.last_folder.as_deref();
-        let col_defs = &app.settings.column_defs;
-        let fmt = app.dialogs.export.format;
-        let hdr = &app.dialogs.export.custom_header;
-        let row = &app.dialogs.export.custom_row;
-        let ftr = &app.dialogs.export.custom_footer;
-        let (_out, head) = app.dialogs.metadata_preview.get_or_compute(cache_key.clone(), || {
-            let targets = ws.target_tracks_for_tool();
-            let working_dir_buf = last_folder.map(Path::new);
-            let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, col_defs);
-            let output = render_metadata_export_output(&targets, fmt, hdr, row, ftr, &ectx);
-            let head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
-            (output, head)
-        });
-        head.clone()
-    };
+    let preview_head = cached_metadata_export(app).1.clone();
 
     ui.separator();
     ui.label(s.lbl_preview_output);
@@ -105,28 +106,8 @@ pub(super) fn show_metadata_tab(
     });
 
     if save_export_clicked {
-        let output = {
-            let ws = &app.ws;
-            let last_folder = app.settings.last_folder.as_deref();
-            let col_defs = &app.settings.column_defs;
-            let fmt = app.dialogs.export.format;
-            let hdr = &app.dialogs.export.custom_header;
-            let row = &app.dialogs.export.custom_row;
-            let ftr = &app.dialogs.export.custom_footer;
-            app.dialogs
-                .metadata_preview
-                .get_or_compute(cache_key, || {
-                    let targets = ws.target_tracks_for_tool();
-                    let working_dir_buf = last_folder.map(Path::new);
-                    let ectx = ExportRenderContext::from_visible_columns(working_dir_buf, col_defs);
-                    let output = render_metadata_export_output(&targets, fmt, hdr, row, ftr, &ectx);
-                    let head: String = output.content.lines().take(28).collect::<Vec<_>>().join("\n");
-                    (output, head)
-                })
-                .0
-                .clone()
-        };
-        save_metadata_export_to_disk(app, &output);
+        let output = cached_metadata_export(app).0.clone();
+        app.save_metadata_export_dialog(&output);
     }
 }
 
@@ -153,27 +134,8 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
             });
         }
         if ui.small_button("Save Template...").clicked() {
-            let dir = default_export_configs_dir();
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                tracing::warn!(dir = %dir.display(), error = %e, "Failed creating export templates directory");
-                app.status_message = format!("Failed creating export directory: {e}");
-            } else if let Some(p) = rfd::FileDialog::new()
-                .set_directory(&dir)
-                .set_file_name("custom.txt")
-                .add_filter("Export Template", &["txt"])
-                .save_file()
-            {
-                match std::fs::write(&p, &app.dialogs.export.custom_row) {
-                    Ok(()) => {
-                        app.definitions.reload_export_templates();
-                        app.status_message = format!("Saved export template: {}", p.display());
-                    }
-                    Err(e) => {
-                        tracing::warn!(path = %p.display(), error = %e, "Failed saving export template");
-                        app.status_message = format!("Failed saving export template: {e}");
-                    }
-                }
-            }
+            let script = app.dialogs.export.custom_row.clone();
+            app.save_export_template_dialog(&script);
         }
         if ui.small_button("Reload").clicked() {
             app.definitions.reload_export_templates();
@@ -207,56 +169,5 @@ fn render_custom_template_controls(app: &mut KrateApp, s: &Strings, ui: &mut egu
         );
         ui.end_row();
     });
-}
-
-fn save_metadata_export_to_disk(app: &mut KrateApp, output: &ExportOutput) {
-    if app.dialogs.export.format == ExportFormat::CustomTemplate && app.dialogs.export.per_file {
-        let targets = app.ws.target_tracks_for_tool();
-        match export_metadata_partitioned(
-            &targets,
-            &output.content,
-            &app.dialogs.export.per_file_expr,
-            app.dialogs.export.append,
-        ) {
-            Ok(written) => {
-                app.status_message =
-                    format!("Exported {} file(s) per directory/group.", written.len());
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "Partitioned metadata export failed");
-                app.status_message = format!("Export failed: {e}");
-            }
-        }
-        return;
-    }
-
-    let default_name = output
-        .suggested_filename
-        .clone()
-        .unwrap_or_else(|| format!("export.{}", app.dialogs.export.format.ext()));
-    let ext = Path::new(&default_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_else(|| app.dialogs.export.format.ext());
-    let mut dlg = rfd::FileDialog::new()
-        .set_file_name(&default_name)
-        .add_filter("Export", &[ext]);
-    if let Some(last) = &app.settings.last_folder {
-        let p = Path::new(last);
-        if p.exists() {
-            dlg = dlg.set_directory(p);
-        }
-    }
-    if let Some(save_path) = dlg.save_file() {
-        match write_export_output_to_path(&save_path, output, app.dialogs.export.append) {
-            Ok(()) => {
-                app.status_message = format!("Exported metadata: {}", save_path.display());
-            }
-            Err(e) => {
-                tracing::warn!(path = %save_path.display(), error = %e, "Failed writing metadata export file");
-                app.status_message = format!("Export failed: {e}");
-            }
-        }
-    }
 }
 

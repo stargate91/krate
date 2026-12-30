@@ -8,50 +8,50 @@ impl KrateApp {
             return;
         };
         if let Some(edit_idx) = self.dialogs.batch.draft.editing_group_idx.take() {
-            if edit_idx < self.settings.action_groups.len() {
-                self.settings.action_groups[edit_idx] = grp;
+            if edit_idx < self.settings.presets.action_groups.len() {
+                self.settings.presets.action_groups[edit_idx] = grp;
                 self.dialogs.batch.selected_group_idx = edit_idx;
             } else {
-                tracing::warn!(edit_idx, len = self.settings.action_groups.len(), "Action group edit index out of bounds");
+                tracing::warn!(edit_idx, len = self.settings.presets.action_groups.len(), "Action group edit index out of bounds");
                 self.dialogs.batch.error = Some("Action group index no longer valid.".to_string());
                 return;
             }
         } else {
-            self.settings.action_groups.push(grp);
-            self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
+            self.settings.presets.action_groups.push(grp);
+            self.dialogs.batch.selected_group_idx = self.settings.presets.action_groups.len() - 1;
         }
         self.dialogs.batch.error = None;
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 
     pub fn duplicate_action_group(&mut self, idx: usize) {
-        let Some(mut copy) = self.settings.action_groups.get(idx).cloned() else {
-            tracing::warn!(idx, len = self.settings.action_groups.len(), "Cannot duplicate out-of-bounds action group");
+        let Some(mut copy) = self.settings.presets.action_groups.get(idx).cloned() else {
+            tracing::warn!(idx, len = self.settings.presets.action_groups.len(), "Cannot duplicate out-of-bounds action group");
             return;
         };
         copy.name = format!("{} (Copy)", copy.name);
-        self.settings.action_groups.push(copy);
-        self.dialogs.batch.selected_group_idx = self.settings.action_groups.len() - 1;
+        self.settings.presets.action_groups.push(copy);
+        self.dialogs.batch.selected_group_idx = self.settings.presets.action_groups.len() - 1;
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 
     pub fn delete_action_group(&mut self, idx: usize) {
-        if self.settings.action_groups.is_empty() {
+        if self.settings.presets.action_groups.is_empty() {
             return;
         }
-        if idx >= self.settings.action_groups.len() {
-            tracing::warn!(idx, len = self.settings.action_groups.len(), "Cannot delete out-of-bounds action group");
+        if idx >= self.settings.presets.action_groups.len() {
+            tracing::warn!(idx, len = self.settings.presets.action_groups.len(), "Cannot delete out-of-bounds action group");
             return;
         }
-        self.settings.action_groups.remove(idx);
+        self.settings.presets.action_groups.remove(idx);
         if self.dialogs.batch.draft.editing_group_idx == Some(idx) {
             self.dialogs.batch.draft.editing_group_idx = None;
             self.dialogs.batch.draft.editing_step_idx = None;
             self.dialogs.batch.draft.editing_step_draft = None;
         }
-        if self.dialogs.batch.selected_group_idx >= self.settings.action_groups.len() {
+        if self.dialogs.batch.selected_group_idx >= self.settings.presets.action_groups.len() {
             self.dialogs.batch.selected_group_idx =
-                self.settings.action_groups.len().saturating_sub(1);
+                self.settings.presets.action_groups.len().saturating_sub(1);
         }
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
@@ -64,7 +64,7 @@ impl KrateApp {
         else {
             return;
         };
-        match serde_json::to_string_pretty(&self.settings.action_groups) {
+        match serde_json::to_string_pretty(&self.settings.presets.action_groups) {
             Ok(json) => match std::fs::write(&path, json) {
                 Ok(()) => {
                     self.dialogs.batch.error = None;
@@ -100,7 +100,7 @@ impl KrateApp {
         match serde_json::from_str::<Vec<ActionGroup>>(&text) {
             Ok(imported) => {
                 let count = imported.len();
-                self.settings.action_groups.extend(imported);
+                self.settings.presets.action_groups.extend(imported);
                 self.dialogs.batch.error = None;
                 self.ui_rev = self.ui_rev.wrapping_add(1);
                 self.status_message = format!("Imported {count} action group(s).");

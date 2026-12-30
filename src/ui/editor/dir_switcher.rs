@@ -9,6 +9,7 @@ pub(super) fn render_directory_switcher(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut picked_recent: Option<PathBuf> = None;
     let dir_full = app
         .settings
+        .history
         .last_folder
         .clone()
         .filter(|s| !s.trim().is_empty())
@@ -41,10 +42,10 @@ pub(super) fn render_directory_switcher(app: &mut KrateApp, ui: &mut egui::Ui) {
         .wrap_mode(egui::TextWrapMode::Truncate)
         .selected_text(dir_label)
         .show_ui(ui, |ui| {
-            if app.settings.recent_folders.is_empty() {
+            if app.settings.history.recent_folders.is_empty() {
                 ui.add_enabled(false, egui::Label::new("(No recent folders)"));
             } else {
-                for rec in &app.settings.recent_folders {
+                for rec in &app.settings.history.recent_folders {
                     let selected = rec.eq_ignore_ascii_case(&dir_full);
                     if ui.selectable_label(selected, rec).clicked() {
                         picked_recent = Some(PathBuf::from(rec));

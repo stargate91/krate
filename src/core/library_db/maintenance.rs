@@ -212,8 +212,8 @@ mod tests {
 
         let mut db = LibraryDb::open(&db_path).unwrap();
         let mut settings = AppSettings::default();
-        settings.playlist_batch_pattern = "custom.m3u8".to_string();
-        settings.custom_genres = vec!["Synthpop".to_string()];
+        settings.patterns.playlist_batch_pattern = "custom.m3u8".to_string();
+        settings.presets.custom_genres = vec!["Synthpop".to_string()];
         db.save_app_settings(&settings).unwrap();
 
         db.save_workspace_session(&WorkspaceSessionRecord {
@@ -268,8 +268,8 @@ mod tests {
         assert!(db.get_fingerprint(&audio_path).is_none());
 
         let loaded_settings = db.load_app_settings().unwrap().unwrap();
-        assert_eq!(loaded_settings.playlist_batch_pattern, "custom.m3u8");
-        assert_eq!(loaded_settings.custom_genres, vec!["Synthpop".to_string()]);
+        assert_eq!(loaded_settings.patterns.playlist_batch_pattern, "custom.m3u8");
+        assert_eq!(loaded_settings.presets.custom_genres, vec!["Synthpop".to_string()]);
         let loaded_sess = db.load_workspace_session().unwrap().unwrap();
         assert_eq!(loaded_sess.filter_query, "artist:foo");
         assert_eq!(db.get_ui_pref::<PlayerPrefs>(UI_PREF_PLAYER).unwrap().volume, 0.42);

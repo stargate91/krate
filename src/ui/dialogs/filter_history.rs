@@ -37,7 +37,7 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     if !app.dialogs.filter_history.initialized {
         app.dialogs
             .filter_history
-            .open_with(&app.settings.filter_entries);
+            .open_with(&app.settings.history.filter_entries);
     }
 
     let s = app.strings();
@@ -319,11 +319,11 @@ pub fn show_filter_history_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     || !e.description.trim().is_empty()
             })
             .collect();
-        app.settings.filter_entries = cleaned;
+        app.settings.history.filter_entries = cleaned;
         app.settings.sync_filter_history_strings();
         if let Some(q) = selected_filter {
             app.ws.filter_query = q;
-            app.settings.show_filter_bar = true;
+            app.settings.ui.show_filter_bar = true;
             app.ws.view_dirty = true;
         }
         app.ui_rev = app.ui_rev.wrapping_add(1);

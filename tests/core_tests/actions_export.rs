@@ -412,11 +412,9 @@ fn phase6_playlists_cue_tools_and_settings_backup_work() {
         vec!["--title", "My Track", "C:\\Music Files\\01.mp3"]
     );
 
-    let mut cfg = AppSettings {
-        locale: Locale::En,
-        ..Default::default()
-    };
-    cfg.external_tools.push(ExternalToolDef {
+    let mut cfg = AppSettings::default();
+    cfg.ui.locale = Locale::En;
+    cfg.presets.external_tools.push(ExternalToolDef {
         name: "Audacity".to_string(),
         executable: "audacity".to_string(),
         args_template: "\"%_path%\"".to_string(),
@@ -425,7 +423,8 @@ fn phase6_playlists_cue_tools_and_settings_backup_work() {
     let _json = cfg.export_settings_json().unwrap();
     let cfg = AppSettings::default();
     assert_eq!(
-        cfg.column_defs
+        cfg.ui
+            .column_defs
             .iter()
             .find(|c| c.builtin_id == Some(ColumnId::FileName))
             .and_then(|c| c.edit_field.as_deref()),
@@ -1096,7 +1095,7 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
     assert_eq!(rows[99].new_track, "100");
 
     let cfg_default = AppSettings::default();
-    assert_eq!(cfg_default.numbering_options.zero_pad, 2);
+    assert_eq!(cfg_default.patterns.numbering_options.zero_pad, 2);
 
     let tiny_img = image::DynamicImage::new_rgb8(8, 8);
     let mut png = Vec::new();
@@ -1252,13 +1251,14 @@ fn fail_fast_and_logging_hardening() {
     assert!(rows[0].error.is_some());
 
     // 12. AppSettings favorite_directory roundtrip + move_selected_to_top + Mp3tag menu locales
-    let fav_cfg = AppSettings {
-        favorite_directory: Some(dir.path().display().to_string()),
-        ..Default::default()
-    };
+    let mut fav_cfg = AppSettings::default();
+    fav_cfg.presets.favorite_directory = Some(dir.path().display().to_string());
     let fav_json = fav_cfg.export_settings_json().unwrap();
     let fav_back = AppSettings::import_settings_json(&fav_json).unwrap();
-    assert_eq!(fav_back.favorite_directory, fav_cfg.favorite_directory);
+    assert_eq!(
+        fav_back.presets.favorite_directory,
+        fav_cfg.presets.favorite_directory
+    );
 
     let mut ws_move = krate::core::workspace::WorkspaceState {
         tracks: vec![

@@ -27,20 +27,23 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                 format_string_field(
                     ui,
                     "t2f_fmt",
-                    &mut app.settings.tag_to_filename_pattern,
+                    &mut app.settings.patterns.tag_to_filename_pattern,
                     340.0,
-                    &app.settings.pattern_history,
-                    &mut app.settings.favorite_patterns,
+                    &app.settings.history.pattern_history,
+                    &mut app.settings.presets.favorite_patterns,
                 );
-                ui.checkbox(&mut app.settings.pad_track_in_pattern, s.dlg_t2f_pad_track);
+                ui.checkbox(
+                    &mut app.settings.patterns.pad_track_in_pattern,
+                    s.dlg_t2f_pad_track,
+                );
             });
             ui.horizontal(|ui| {
                 ui.checkbox(
-                    &mut app.settings.prune_empty_dirs_on_move,
+                    &mut app.settings.io.prune_empty_dirs_on_move,
                     s.dlg_t2f_prune_dirs,
                 );
                 ui.checkbox(
-                    &mut app.settings.move_companion_files_on_rename,
+                    &mut app.settings.io.move_companion_files_on_rename,
                     "Move companion files (.jpg, .cue, .log, ...)",
                 );
             });
@@ -54,7 +57,7 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                     "%artist%/%album%/%track% - %title%",
                 ] {
                     if ui.small_button(preset).clicked() {
-                        app.settings.tag_to_filename_pattern = preset.to_string();
+                        app.settings.patterns.tag_to_filename_pattern = preset.to_string();
                     }
                 }
             });
@@ -62,16 +65,16 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
             ui.separator();
             let cache_key = (
                 app.ui_rev,
-                app.settings.tag_to_filename_pattern.clone(),
-                app.settings.pad_track_in_pattern,
-                app.settings.filename_char_replacements.clone(),
+                app.settings.patterns.tag_to_filename_pattern.clone(),
+                app.settings.patterns.pad_track_in_pattern,
+                app.settings.io.filename_char_replacements.clone(),
             );
             let previews = {
                 let ws = &app.ws;
-                let pat = &app.settings.tag_to_filename_pattern;
-                let pad = app.settings.pad_track_in_pattern;
-                let rules = &app.settings.filename_char_replacements;
-                app.dialogs.t2f_preview.get_or_compute(cache_key, || {
+                let pat = &app.settings.patterns.tag_to_filename_pattern;
+                let pad = app.settings.patterns.pad_track_in_pattern;
+                let rules = &app.settings.io.filename_char_replacements;
+                app.dialogs.patterns.t2f_preview.get_or_compute(cache_key, || {
                     let targets = ws.target_tracks_for_tool();
                     preview_tag_to_filename_with_rules(&targets, pat, pad, rules)
                 })
@@ -122,11 +125,11 @@ pub fn show_tag_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
         let targets = app.ws.target_tracks_for_tool();
         let previews = preview_tag_to_filename_with_rules(
             &targets,
-            &app.settings.tag_to_filename_pattern,
-            app.settings.pad_track_in_pattern,
-            &app.settings.filename_char_replacements,
+            &app.settings.patterns.tag_to_filename_pattern,
+            app.settings.patterns.pad_track_in_pattern,
+            &app.settings.io.filename_char_replacements,
         );
-        let pat = app.settings.tag_to_filename_pattern.clone();
+        let pat = app.settings.patterns.tag_to_filename_pattern.clone();
         dispatch_rename_jobs(app, previews, Some(pat), true);
         app.dialogs.active = ActiveDialog::None;
     } else if !open {
@@ -153,20 +156,20 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                 format_string_field(
                     ui,
                     "f2f_from_fmt",
-                    &mut app.settings.f2f_from_pattern,
+                    &mut app.settings.patterns.f2f_from_pattern,
                     380.0,
-                    &app.settings.pattern_history,
-                    &mut app.settings.favorite_patterns,
+                    &app.settings.history.pattern_history,
+                    &mut app.settings.presets.favorite_patterns,
                 );
                 ui.end_row();
                 ui.label(s.dlg_f2f_to_lbl);
                 format_string_field(
                     ui,
                     "f2f_to_fmt",
-                    &mut app.settings.f2f_to_pattern,
+                    &mut app.settings.patterns.f2f_to_pattern,
                     380.0,
-                    &app.settings.pattern_history,
-                    &mut app.settings.favorite_patterns,
+                    &app.settings.history.pattern_history,
+                    &mut app.settings.presets.favorite_patterns,
                 );
                 ui.end_row();
             });
@@ -175,25 +178,25 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
                 for n in 1..=5 {
                     let tok = format!("%{n}");
                     if ui.small_button(&tok).clicked() {
-                        app.settings.f2f_to_pattern.push_str(&tok);
+                        app.settings.patterns.f2f_to_pattern.push_str(&tok);
                     }
                 }
                 if ui.small_button("Preset: %1 - %2 - %3 -> %2 - %1 - %3").clicked() {
-                    app.settings.f2f_from_pattern = "%1 - %2 - %3".to_string();
-                    app.settings.f2f_to_pattern = "%2 - %1 - %3".to_string();
+                    app.settings.patterns.f2f_from_pattern = "%1 - %2 - %3".to_string();
+                    app.settings.patterns.f2f_to_pattern = "%2 - %1 - %3".to_string();
                 }
                 if ui.small_button("Preset: %1 - %2 -> %2 - %1").clicked() {
-                    app.settings.f2f_from_pattern = "%1 - %2".to_string();
-                    app.settings.f2f_to_pattern = "%2 - %1".to_string();
+                    app.settings.patterns.f2f_from_pattern = "%1 - %2".to_string();
+                    app.settings.patterns.f2f_to_pattern = "%2 - %1".to_string();
                 }
             });
             ui.horizontal(|ui| {
                 ui.checkbox(
-                    &mut app.settings.prune_empty_dirs_on_move,
+                    &mut app.settings.io.prune_empty_dirs_on_move,
                     s.dlg_t2f_prune_dirs,
                 );
                 ui.checkbox(
-                    &mut app.settings.move_companion_files_on_rename,
+                    &mut app.settings.io.move_companion_files_on_rename,
                     "Move companion files (.jpg, .cue, .log, ...)",
                 );
             });
@@ -201,16 +204,16 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
 
             let cache_key = (
                 app.ui_rev,
-                app.settings.f2f_from_pattern.clone(),
-                app.settings.f2f_to_pattern.clone(),
-                app.settings.filename_char_replacements.clone(),
+                app.settings.patterns.f2f_from_pattern.clone(),
+                app.settings.patterns.f2f_to_pattern.clone(),
+                app.settings.io.filename_char_replacements.clone(),
             );
             let preview_res = {
                 let ws = &app.ws;
-                let from_pat = &app.settings.f2f_from_pattern;
-                let to_pat = &app.settings.f2f_to_pattern;
-                let rules = &app.settings.filename_char_replacements;
-                app.dialogs.f2f_preview.get_or_compute(cache_key, || {
+                let from_pat = &app.settings.patterns.f2f_from_pattern;
+                let to_pat = &app.settings.patterns.f2f_to_pattern;
+                let rules = &app.settings.io.filename_char_replacements;
+                app.dialogs.patterns.f2f_preview.get_or_compute(cache_key, || {
                     let targets = ws.target_tracks_for_tool();
                     preview_filename_to_filename_with_rules(&targets, from_pat, to_pat, rules)
                 })
@@ -271,12 +274,12 @@ pub fn show_filename_to_filename(app: &mut KrateApp, ctx: &egui::Context) {
         let targets = app.ws.target_tracks_for_tool();
         match preview_filename_to_filename_with_rules(
             &targets,
-            &app.settings.f2f_from_pattern,
-            &app.settings.f2f_to_pattern,
-            &app.settings.filename_char_replacements,
+            &app.settings.patterns.f2f_from_pattern,
+            &app.settings.patterns.f2f_to_pattern,
+            &app.settings.io.filename_char_replacements,
         ) {
             Ok(previews) => {
-                let to_pat = app.settings.f2f_to_pattern.clone();
+                let to_pat = app.settings.patterns.f2f_to_pattern.clone();
                 dispatch_rename_jobs(app, previews, Some(to_pat), false);
                 app.dialogs.active = ActiveDialog::None;
             }

@@ -8,13 +8,28 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
-use crate::core::pattern::RenamePreview;
+use crate::core::pattern::{
+    ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
+};
 use crate::ui::KrateApp;
-use crate::ui::dialogs::dialog_scroll_box;
+use crate::ui::dialogs::{PreviewCache, dialog_scroll_box};
 use crate::worker::WorkerCommand;
 
 pub(super) type TagUpdate = (String, String, String);
 pub(super) type ExtractedTrackUpdates = (u64, Vec<TagUpdate>);
+
+type CharReplaceRules = Vec<(String, String)>;
+type RenamePreviewResult = Result<Vec<RenamePreview>, String>;
+
+#[derive(Default)]
+pub struct PatternDialogsState {
+    pub text_to_tag_content: String,
+    pub t2f_preview: PreviewCache<(u64, String, bool, CharReplaceRules), Vec<RenamePreview>>,
+    pub f2f_preview: PreviewCache<(u64, String, String, CharReplaceRules), RenamePreviewResult>,
+    pub f2t_preview: PreviewCache<(u64, String), Result<Vec<ParsedAnyTagPreview>, String>>,
+    pub text2tag_preview: PreviewCache<(u64, String, String), Result<Vec<TextTagPreview>, String>>,
+    pub t2t_preview: PreviewCache<(u64, String, String, CharReplaceRules), Vec<TagToTagPreviewRow>>,
+}
 
 pub use rename::{show_filename_to_filename, show_tag_to_filename};
 pub use tag_convert::{show_filename_to_tag, show_text_to_tag};
@@ -81,8 +96,8 @@ pub(super) fn dispatch_rename_jobs(
         }
         app.worker.send(WorkerCommand::RenameTracks {
             jobs,
-            prune_empty_dirs: app.settings.prune_empty_dirs_on_move,
-            move_companion_files: app.settings.move_companion_files_on_rename,
+            prune_empty_dirs: app.settings.io.prune_empty_dirs_on_move,
+            move_companion_files: app.settings.io.move_companion_files_on_rename,
         });
     }
 }

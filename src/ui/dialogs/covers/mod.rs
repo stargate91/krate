@@ -58,7 +58,7 @@ pub fn show_manage_covers_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     let mut open = true;
     let mut commit_ok = false;
     let mut cancel_clicked = false;
-    let keep_aspect = app.settings.cover_keep_aspect_ratio;
+    let keep_aspect = app.settings.ui.cover_keep_aspect_ratio;
 
     dialog_window(
         ctx,

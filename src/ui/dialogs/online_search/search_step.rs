@@ -41,6 +41,7 @@ pub(super) fn dispatch_search(app: &mut KrateApp) {
         web_sources: app.definitions.web_sources.clone(),
         cache_db_path: app
             .settings
+            .io
             .library_enabled
             .then(crate::core::platform::default_library_db_path),
     });

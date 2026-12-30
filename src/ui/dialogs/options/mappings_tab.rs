@@ -45,7 +45,7 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             let can_add = !app.dialogs.options.mapping_source.trim().is_empty()
                 && !app.dialogs.options.mapping_target.trim().is_empty();
             if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-                app.settings.field_mappings.push(FieldMappingRule {
+                app.settings.io.field_mappings.push(FieldMappingRule {
                     tag_family: app.dialogs.options.mapping_family,
                     source_field: app.dialogs.options.mapping_source.trim().to_string(),
                     target_field: app
@@ -74,7 +74,7 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui.label("");
                 ui.end_row();
 
-                for (idx, rule) in app.settings.field_mappings.iter().enumerate() {
+                for (idx, rule) in app.settings.io.field_mappings.iter().enumerate() {
                     ui.label(rule.tag_family.label());
                     ui.label(egui::RichText::new(&rule.source_field).monospace());
                     ui.label(egui::RichText::new(&rule.target_field).monospace());
@@ -87,7 +87,7 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     });
 
     if let Some(idx) = remove_idx {
-        app.settings.field_mappings.remove(idx);
+        app.settings.io.field_mappings.remove(idx);
     }
 }
 

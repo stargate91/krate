@@ -10,7 +10,7 @@ use crate::worker::WorkerCommand;
 pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let db_path = default_library_db_path();
     ui.checkbox(
-        &mut app.settings.library_enabled,
+        &mut app.settings.io.library_enabled,
         "Enable SQLite Library Database Cache (faster loading & lower RAM on large collections)",
     );
     ui.label(
@@ -30,11 +30,8 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     dialog_bottom_panel(ui, "opt_library_actions_panel", |ui| {
         ui.horizontal(|ui| {
-            if ui.button("+ Add Folder...").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                && !app.settings.library_include_dirs.contains(&dir)
-            {
-                app.settings.library_include_dirs.push(dir);
+            if ui.button("+ Add Folder...").clicked() {
+                app.add_library_include_dir_dialog();
             }
             if ui.button("Cleanup (Remove Missing)").clicked() {
                 app.worker.send(WorkerCommand::LibraryCleanup {
@@ -55,7 +52,7 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut rm_dir: Option<usize> = None;
     let dirs_h = (ui.available_height() - 2.0).max(100.0);
     krate_scroll_vertical_fill(ui, "lib_include_dirs_scroll", dirs_h, |ui| {
-        for (idx, d) in app.settings.library_include_dirs.iter().enumerate() {
+        for (idx, d) in app.settings.io.library_include_dirs.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(d.display().to_string());
                 if small_icon_button(ui, IconKind::Clear, true)
@@ -68,7 +65,7 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
     });
     if let Some(idx) = rm_dir {
-        app.settings.library_include_dirs.remove(idx);
+        app.settings.io.library_include_dirs.remove(idx);
     }
 }
 

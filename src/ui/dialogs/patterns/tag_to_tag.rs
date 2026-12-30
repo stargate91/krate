@@ -29,36 +29,36 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("t2t_target_combo")
                         .width(150.0)
-                        .selected_text(app.settings.t2t_target_field.as_str())
+                        .selected_text(app.settings.patterns.t2t_target_field.as_str())
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
-                                &mut app.settings.t2t_target_field,
+                                &mut app.settings.patterns.t2t_target_field,
                                 "_FILENAME".to_string(),
                                 "_FILENAME",
                             );
                             ui.selectable_value(
-                                &mut app.settings.t2t_target_field,
+                                &mut app.settings.patterns.t2t_target_field,
                                 "_DIRECTORY".to_string(),
                                 "_DIRECTORY",
                             );
                             for fk in FieldKey::ALL {
                                 let name = fk.canonical_name();
                                 ui.selectable_value(
-                                    &mut app.settings.t2t_target_field,
+                                    &mut app.settings.patterns.t2t_target_field,
                                     name.to_string(),
                                     name,
                                 );
                             }
                             for &ext in common_extended_field_suggestions() {
                                 ui.selectable_value(
-                                    &mut app.settings.t2t_target_field,
+                                    &mut app.settings.patterns.t2t_target_field,
                                     ext.to_string(),
                                     ext,
                                 );
                             }
                         });
                     ui.add(
-                        egui::TextEdit::singleline(&mut app.settings.t2t_target_field)
+                        egui::TextEdit::singleline(&mut app.settings.patterns.t2t_target_field)
                             .desired_width(140.0),
                     );
                 });
@@ -67,10 +67,10 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                 format_string_field(
                     ui,
                     "t2t_fmt",
-                    &mut app.settings.t2t_pattern,
+                    &mut app.settings.patterns.t2t_pattern,
                     340.0,
-                    &app.settings.pattern_history,
-                    &mut app.settings.favorite_patterns,
+                    &app.settings.history.pattern_history,
+                    &mut app.settings.presets.favorite_patterns,
                 );
                 ui.end_row();
             });
@@ -78,16 +78,16 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
 
             let cache_key = (
                 app.ui_rev,
-                app.settings.t2t_target_field.clone(),
-                app.settings.t2t_pattern.clone(),
-                app.settings.filename_char_replacements.clone(),
+                app.settings.patterns.t2t_target_field.clone(),
+                app.settings.patterns.t2t_pattern.clone(),
+                app.settings.io.filename_char_replacements.clone(),
             );
             let rows = {
                 let ws = &app.ws;
-                let tf = &app.settings.t2t_target_field;
-                let pat = &app.settings.t2t_pattern;
-                let rules = &app.settings.filename_char_replacements;
-                app.dialogs.t2t_preview.get_or_compute(cache_key, || {
+                let tf = &app.settings.patterns.t2t_target_field;
+                let pat = &app.settings.patterns.t2t_pattern;
+                let rules = &app.settings.io.filename_char_replacements;
+                app.dialogs.patterns.t2t_preview.get_or_compute(cache_key, || {
                     let targets = ws.target_tracks_for_tool();
                     preview_tag_to_tag(&targets, tf, pat, rules)
                 })
@@ -101,7 +101,8 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     }
                     if ui
                         .add_enabled(
-                            changed_rows > 0 && !app.settings.t2t_target_field.trim().is_empty(),
+                            changed_rows > 0
+                                && !app.settings.patterns.t2t_target_field.trim().is_empty(),
                             egui::Button::new(format!("{} ({changed_rows})", s.btn_apply)),
                         )
                         .clicked()
@@ -144,8 +145,13 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_apply {
-        let target_field = app.settings.t2t_target_field.trim().to_ascii_uppercase();
-        let pattern = app.settings.t2t_pattern.clone();
+        let target_field = app
+            .settings
+            .patterns
+            .t2t_target_field
+            .trim()
+            .to_ascii_uppercase();
+        let pattern = app.settings.patterns.t2t_pattern.clone();
         app.settings.record_pattern_history(&pattern);
         if target_field == "_FILENAME" {
             let refs = app.ws.target_tracks_for_tool();
@@ -153,7 +159,7 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                 &refs,
                 &pattern,
                 true,
-                &app.settings.filename_char_replacements,
+                &app.settings.io.filename_char_replacements,
             );
             dispatch_rename_jobs(app, previews, None, false);
             app.dialogs.active = ActiveDialog::None;

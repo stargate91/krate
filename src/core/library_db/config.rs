@@ -8,52 +8,53 @@ use crate::core::settings::{
 
 use super::{HistoryKind, LibraryDb, unix_now_secs};
 
-/// Single source of truth for scalar/JSON-backed `AppSettings` keys stored in `app_config`.
+/// Single source of truth for scalar/JSON-backed `AppSettings` keys stored in `app_config`:
+/// `(sqlite_key, sub_struct.field)`.
 macro_rules! for_each_scalar_setting {
     ($cb:ident $(, $extra:tt)*) => {
         $cb!(
             $($extra,)*
-            theme,
-            custom_genres,
-            use_only_custom_genres,
-            show_filter_bar,
-            filter_auto_apply,
-            tag_to_filename_pattern,
-            filename_to_tag_pattern,
-            f2f_from_pattern,
-            f2f_to_pattern,
-            t2t_target_field,
-            t2t_pattern,
-            text_to_tag_pattern,
-            pad_track_in_pattern,
-            prune_empty_dirs_on_move,
-            move_companion_files_on_rename,
-            filename_char_replacements,
-            last_folder,
-            reload_last_folder_on_startup,
-            scan_subdirectories,
-            auto_save_on_batch,
-            auto_save_on_selection_change,
-            show_tag_panel,
-            natural_sorting,
-            show_grid_lines,
-            favorite_directory,
-            list_chapters_as_files,
-            library_enabled,
-            library_include_dirs,
-            editor_panel_width,
-            show_only_dirty,
-            cover_keep_aspect_ratio,
-            tag_config,
-            preserve_mtime,
-            playlist_batch_pattern,
-            locale,
-            numbering_options,
-            recent_folders,
-            filter_history,
-            filter_entries,
-            pattern_history,
-            favorite_patterns
+            (theme, ui.theme),
+            (custom_genres, presets.custom_genres),
+            (use_only_custom_genres, presets.use_only_custom_genres),
+            (show_filter_bar, ui.show_filter_bar),
+            (filter_auto_apply, ui.filter_auto_apply),
+            (tag_to_filename_pattern, patterns.tag_to_filename_pattern),
+            (filename_to_tag_pattern, patterns.filename_to_tag_pattern),
+            (f2f_from_pattern, patterns.f2f_from_pattern),
+            (f2f_to_pattern, patterns.f2f_to_pattern),
+            (t2t_target_field, patterns.t2t_target_field),
+            (t2t_pattern, patterns.t2t_pattern),
+            (text_to_tag_pattern, patterns.text_to_tag_pattern),
+            (pad_track_in_pattern, patterns.pad_track_in_pattern),
+            (prune_empty_dirs_on_move, io.prune_empty_dirs_on_move),
+            (move_companion_files_on_rename, io.move_companion_files_on_rename),
+            (filename_char_replacements, io.filename_char_replacements),
+            (last_folder, history.last_folder),
+            (reload_last_folder_on_startup, io.reload_last_folder_on_startup),
+            (scan_subdirectories, io.scan_subdirectories),
+            (auto_save_on_batch, io.auto_save_on_batch),
+            (auto_save_on_selection_change, io.auto_save_on_selection_change),
+            (show_tag_panel, ui.show_tag_panel),
+            (natural_sorting, ui.natural_sorting),
+            (show_grid_lines, ui.show_grid_lines),
+            (favorite_directory, presets.favorite_directory),
+            (list_chapters_as_files, io.list_chapters_as_files),
+            (library_enabled, io.library_enabled),
+            (library_include_dirs, io.library_include_dirs),
+            (editor_panel_width, ui.editor_panel_width),
+            (show_only_dirty, ui.show_only_dirty),
+            (cover_keep_aspect_ratio, ui.cover_keep_aspect_ratio),
+            (tag_config, io.tag_config),
+            (preserve_mtime, io.preserve_mtime),
+            (playlist_batch_pattern, patterns.playlist_batch_pattern),
+            (locale, ui.locale),
+            (numbering_options, patterns.numbering_options),
+            (recent_folders, history.recent_folders),
+            (filter_history, history.filter_history),
+            (filter_entries, history.filter_entries),
+            (pattern_history, history.pattern_history),
+            (favorite_patterns, presets.favorite_patterns)
         );
     };
 }
@@ -105,8 +106,8 @@ impl LibraryDb {
                 .map_err(|e| format!("Prepare app_config upsert failed: {e}"))?;
 
             macro_rules! save_fields {
-                ($($field:ident),+) => {
-                    $(save_kv_field(&mut kv, stringify!($field), &s.$field, now)?;)+
+                ($(($key:ident, $group:ident . $field:ident)),+) => {
+                    $(save_kv_field(&mut kv, stringify!($key), &s.$group.$field, now)?;)+
                 };
             }
             for_each_scalar_setting!(save_fields);
@@ -119,7 +120,7 @@ impl LibraryDb {
             let mut stmt = tx
                 .prepare_cached("INSERT INTO action_groups (ord, name, payload_json) VALUES (?1, ?2, ?3)")
                 .map_err(|e| format!("Prepare action_groups insert failed: {e}"))?;
-            for (ord, grp) in s.action_groups.iter().enumerate() {
+            for (ord, grp) in s.presets.action_groups.iter().enumerate() {
                 let json = serde_json::to_string(grp)
                     .map_err(|e| format!("Serialize action_group failed: {e}"))?;
                 stmt.execute(params![ord as i64, grp.name, json])
@@ -133,7 +134,7 @@ impl LibraryDb {
             let mut stmt = tx
                 .prepare_cached("INSERT INTO column_defs (ord, id, payload_json) VALUES (?1, ?2, ?3)")
                 .map_err(|e| format!("Prepare column_defs insert failed: {e}"))?;
-            for (ord, col) in s.column_defs.iter().enumerate() {
+            for (ord, col) in s.ui.column_defs.iter().enumerate() {
                 let json = serde_json::to_string(col)
                     .map_err(|e| format!("Serialize column_def failed: {e}"))?;
                 stmt.execute(params![ord as i64, col.id, json])
@@ -147,7 +148,7 @@ impl LibraryDb {
             let mut stmt = tx
                 .prepare_cached("INSERT INTO tag_panel_fields (ord, payload_json) VALUES (?1, ?2)")
                 .map_err(|e| format!("Prepare tag_panel_fields insert failed: {e}"))?;
-            for (ord, fld) in s.tag_panel_fields.iter().enumerate() {
+            for (ord, fld) in s.ui.tag_panel_fields.iter().enumerate() {
                 let json = serde_json::to_string(fld)
                     .map_err(|e| format!("Serialize tag_panel_field failed: {e}"))?;
                 stmt.execute(params![ord as i64, json])
@@ -161,7 +162,7 @@ impl LibraryDb {
             let mut stmt = tx
                 .prepare_cached("INSERT INTO field_mappings (ord, payload_json) VALUES (?1, ?2)")
                 .map_err(|e| format!("Prepare field_mappings insert failed: {e}"))?;
-            for (ord, rule) in s.field_mappings.iter().enumerate() {
+            for (ord, rule) in s.io.field_mappings.iter().enumerate() {
                 let json = serde_json::to_string(rule)
                     .map_err(|e| format!("Serialize field_mapping failed: {e}"))?;
                 stmt.execute(params![ord as i64, json])
@@ -175,7 +176,7 @@ impl LibraryDb {
             let mut stmt = tx
                 .prepare_cached("INSERT INTO external_tools (ord, payload_json) VALUES (?1, ?2)")
                 .map_err(|e| format!("Prepare external_tools insert failed: {e}"))?;
-            for (ord, tool) in s.external_tools.iter().enumerate() {
+            for (ord, tool) in s.presets.external_tools.iter().enumerate() {
                 let json = serde_json::to_string(tool)
                     .map_err(|e| format!("Serialize external_tool failed: {e}"))?;
                 stmt.execute(params![ord as i64, json])
@@ -187,16 +188,16 @@ impl LibraryDb {
             .map_err(|e| format!("Commit app_settings tx failed: {e}"))?;
 
         // Seed history_entries for existing lists so usage tracking stays populated.
-        for f in s.recent_folders.iter().rev() {
+        for f in s.history.recent_folders.iter().rev() {
             let _ = self.record_history_item(HistoryKind::RecentFolder, f, false);
         }
-        for q in s.filter_history.iter().rev() {
+        for q in s.history.filter_history.iter().rev() {
             let _ = self.record_history_item(HistoryKind::FilterQuery, q, false);
         }
-        for p in s.pattern_history.iter().rev() {
+        for p in s.history.pattern_history.iter().rev() {
             let _ = self.record_history_item(HistoryKind::Pattern, p, false);
         }
-        for fp in s.favorite_patterns.iter().rev() {
+        for fp in s.presets.favorite_patterns.iter().rev() {
             let _ = self.record_history_item(HistoryKind::FavoritePattern, fp, true);
         }
 
@@ -223,8 +224,8 @@ impl LibraryDb {
         let mut s = AppSettings::default();
 
         macro_rules! load_fields {
-            ($($field:ident),+) => {
-                $(load_kv_field(&map, stringify!($field), &mut s.$field);)+
+            ($(($key:ident, $group:ident . $field:ident)),+) => {
+                $(load_kv_field(&map, stringify!($key), &mut s.$group.$field);)+
             };
         }
         for_each_scalar_setting!(load_fields);
@@ -232,23 +233,23 @@ impl LibraryDb {
         if let Some(groups) = self.load_ordered_json::<ActionGroup>("SELECT payload_json FROM action_groups ORDER BY ord ASC")?
             && !groups.is_empty()
         {
-            s.action_groups = groups;
+            s.presets.action_groups = groups;
         }
         if let Some(cols) = self.load_ordered_json::<ColumnDef>("SELECT payload_json FROM column_defs ORDER BY ord ASC")?
             && !cols.is_empty()
         {
-            s.column_defs = cols;
+            s.ui.column_defs = cols;
         }
         if let Some(fields) = self.load_ordered_json::<TagPanelFieldDef>("SELECT payload_json FROM tag_panel_fields ORDER BY ord ASC")?
             && !fields.is_empty()
         {
-            s.tag_panel_fields = fields;
+            s.ui.tag_panel_fields = fields;
         }
         if let Some(mappings) = self.load_ordered_json::<FieldMappingRule>("SELECT payload_json FROM field_mappings ORDER BY ord ASC")? {
-            s.field_mappings = mappings;
+            s.io.field_mappings = mappings;
         }
         if let Some(tools) = self.load_ordered_json::<ExternalToolDef>("SELECT payload_json FROM external_tools ORDER BY ord ASC")? {
-            s.external_tools = tools;
+            s.presets.external_tools = tools;
         }
 
         s.normalize();
@@ -292,8 +293,8 @@ mod tests {
         let mut db = LibraryDb::open(&db_path).unwrap();
 
         let mut s = AppSettings::default();
-        s.playlist_batch_pattern = "p.m3u".to_string();
-        s.recent_folders = vec!["C:/Music/A".to_string(), "C:/Music/B".to_string()];
+        s.patterns.playlist_batch_pattern = "p.m3u".to_string();
+        s.history.recent_folders = vec!["C:/Music/A".to_string(), "C:/Music/B".to_string()];
         db.save_app_settings(&s).unwrap();
 
         // Corrupt just one unrelated key; all other settings must survive!
@@ -305,8 +306,8 @@ mod tests {
             .unwrap();
 
         let loaded = db.load_app_settings().unwrap().unwrap();
-        assert_eq!(loaded.playlist_batch_pattern, "p.m3u");
-        assert_eq!(loaded.theme, AppSettings::default().theme);
+        assert_eq!(loaded.patterns.playlist_batch_pattern, "p.m3u");
+        assert_eq!(loaded.ui.theme, AppSettings::default().ui.theme);
 
         db.record_history_item(HistoryKind::RecentFolder, "C:/Music/A", false)
             .unwrap();

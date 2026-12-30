@@ -104,15 +104,15 @@ pub(super) fn show_menu_bar(
                     app.open_files_dialog(true);
                 }
             });
-            if !app.settings.recent_folders.is_empty() {
+            if !app.settings.history.recent_folders.is_empty() {
                 ui.menu_button("Recent Folders", |ui| {
-                    let recents = app.settings.recent_folders.clone();
+                    let recents = app.settings.history.recent_folders.clone();
                     for dir_str in recents {
                         if ui.button(&dir_str).clicked() {
                             ui.close();
                             let p = std::path::PathBuf::from(&dir_str);
                             if p.exists() {
-                                app.settings.last_folder = Some(dir_str);
+                                app.settings.history.last_folder = Some(dir_str);
                                 app.scan_paths(vec![p], false);
                             } else {
                                 app.status_message = "Folder no longer exists.".to_string();
@@ -132,7 +132,7 @@ pub(super) fn show_menu_bar(
             }
             if menu_item(
                 ui,
-                has_selection || app.settings.last_folder.is_some(),
+                has_selection || app.settings.history.last_folder.is_some(),
                 "Set Current Folder as Favorite",
                 "",
             ) {
@@ -140,7 +140,7 @@ pub(super) fn show_menu_bar(
             }
             if menu_item(
                 ui,
-                has_selection || app.settings.last_folder.is_some(),
+                has_selection || app.settings.history.last_folder.is_some(),
                 s.menu_open_explorer,
                 "",
             ) {
@@ -250,7 +250,7 @@ pub(super) fn show_menu_bar(
             ui.set_min_width(235.0);
             if menu_item(
                 ui,
-                !app.last_scan_paths.is_empty() || app.settings.last_folder.is_some(),
+                !app.last_scan_paths.is_empty() || app.settings.history.last_folder.is_some(),
                 s.menu_refresh,
                 "F5",
             ) {
@@ -258,13 +258,13 @@ pub(super) fn show_menu_bar(
             }
             ui.separator();
             if ui
-                .checkbox(&mut app.settings.show_tag_panel, "Tag Panel  (Ctrl+Q)")
+                .checkbox(&mut app.settings.ui.show_tag_panel, "Tag Panel  (Ctrl+Q)")
                 .changed()
             {
                 ui.close();
             }
             if ui
-                .checkbox(&mut app.settings.show_filter_bar, "Filter  (F3)")
+                .checkbox(&mut app.settings.ui.show_filter_bar, "Filter  (F3)")
                 .changed()
             {
                 app.ws.view_dirty = true;
@@ -281,14 +281,14 @@ pub(super) fn show_menu_bar(
             }
             ui.separator();
             if ui
-                .checkbox(&mut app.settings.natural_sorting, "Natural Sorting")
+                .checkbox(&mut app.settings.ui.natural_sorting, "Natural Sorting")
                 .changed()
             {
                 app.ws.view_dirty = true;
                 app.ws.sort_needed = true;
                 ui.close();
             }
-            ui.checkbox(&mut app.settings.show_grid_lines, "Grid Lines");
+            ui.checkbox(&mut app.settings.ui.show_grid_lines, "Grid Lines");
             if !app.scan_error_log.is_empty()
                 && menu_item(
                     ui,
@@ -303,10 +303,10 @@ pub(super) fn show_menu_bar(
             ui.menu_button(s.menu_theme, |ui| {
                 for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
                     if ui
-                        .selectable_label(app.settings.theme == mode, s.theme_label(mode))
+                        .selectable_label(app.settings.ui.theme == mode, s.theme_label(mode))
                         .clicked()
                     {
-                        app.settings.theme = mode;
+                        app.settings.ui.theme = mode;
                         apply_theme(ctx, mode);
                         ui.close();
                     }
@@ -334,7 +334,7 @@ pub(super) fn show_menu_bar(
             }
             ui.menu_button("Run Action Group", |ui| {
                 if let Some(grp) =
-                    render_action_groups_menu_items(ui, &app.settings.action_groups, has_tracks)
+                    render_action_groups_menu_items(ui, &app.settings.presets.action_groups, has_tracks)
                     && let Err(e) = app.execute_action_groups(&[grp])
                 {
                     tracing::warn!(error = %e, "Failed running action group from menu");

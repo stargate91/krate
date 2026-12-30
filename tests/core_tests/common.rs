@@ -23,9 +23,10 @@ pub use krate::core::actions::{
 pub use krate::core::cue::parse_cue_sheet;
 pub use krate::core::export::{
     ExportEncoding, ExportFormat, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
-    generate_playlists_per_folder, parse_playlist_or_cue_paths,
-    render_export_script, render_metadata_export, render_playlist, render_playlist_bytes,
+    generate_playlists_per_folder, render_export_script, render_metadata_export, render_playlist,
+    render_playlist_bytes,
 };
+pub use krate::core::playlist_import::parse_playlist_or_cue_paths;
 pub use krate::core::numbering::{
     NumberingOptions, apply_track_numbering, preview_track_numbering,
 };

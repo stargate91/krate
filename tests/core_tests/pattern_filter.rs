@@ -541,12 +541,13 @@ fn workspace_state_filter_sort_manual_order_remove_and_history_work() {
     let t2 = make_track(2, "02.flac", "Alpha", "Artist A", "Alb");
     let t3 = make_track(3, "03.flac", "Beta", "Artist A", "Alb");
 
-    ws.append_scanned_batch(vec![t1, t2, t3], settings.show_filter_bar, settings.show_only_dirty);
+    ws.append_scanned_batch(vec![t1, t2, t3], settings.ui.show_filter_bar, settings.ui.show_only_dirty);
     assert_eq!(ws.tracks.len(), 3);
     assert_eq!(ws.visible_indices.len(), 3);
 
     // Sort by Title ascending
     let title_col = settings
+        .ui
         .column_defs
         .iter()
         .find(|c| c.builtin_id == Some(ColumnId::Title))
@@ -835,26 +836,24 @@ fn mp3tag_filter_bar_functions_info_fields_and_history_work() {
     assert!(CompiledFilter::parse("%_file_size_kb% GREATER 1000").matches(&tr, false));
 
     // FilterHistoryEntry + legacy migration + preset preservation
-    let mut settings = AppSettings {
-        filter_history: vec!["artist IS Queen".to_string()],
-        ..Default::default()
-    };
+    let mut settings = AppSettings::default();
+    settings.history.filter_history = vec!["artist IS Queen".to_string()];
     settings.normalize();
-    assert_eq!(settings.filter_entries.len(), 1);
-    assert_eq!(settings.filter_entries[0].filter, "artist IS Queen");
+    assert_eq!(settings.history.filter_entries.len(), 1);
+    assert_eq!(settings.history.filter_entries[0].filter, "artist IS Queen");
 
-    settings.filter_entries.push(FilterHistoryEntry {
+    settings.history.filter_entries.push(FilterHistoryEntry {
         name: "FLAC Lossless".to_string(),
         filter: "%_extension% IS flac".to_string(),
         description: "Only FLAC files".to_string(),
     });
     settings.record_filter_history("%_extension% IS flac");
     // Named preset retains its name, description, and manual position
-    assert_eq!(settings.filter_entries[1].name, "FLAC Lossless");
-    assert_eq!(settings.filter_entries[1].description, "Only FLAC files");
+    assert_eq!(settings.history.filter_entries[1].name, "FLAC Lossless");
+    assert_eq!(settings.history.filter_entries[1].description, "Only FLAC files");
     settings.record_filter_history("bpm > 120");
-    assert_eq!(settings.filter_entries[0].filter, "bpm > 120");
-    assert_eq!(settings.filter_history[0], "bpm > 120");
+    assert_eq!(settings.history.filter_entries[0].filter, "bpm > 120");
+    assert_eq!(settings.history.filter_history[0], "bpm > 120");
 }
 
 

@@ -111,6 +111,7 @@ impl KrateApp {
         }
         let visible_cols: Vec<_> = self
             .settings
+            .ui
             .column_defs
             .iter()
             .filter(|c| c.visible && c.builtin_id != Some(crate::core::settings::ColumnId::Dirty))

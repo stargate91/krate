@@ -2,7 +2,7 @@ use std::path::Path;
 
 use eframe::egui;
 
-use crate::core::export::{PlaylistFormat, render_playlist, render_playlist_bytes};
+use crate::core::export::{PlaylistFormat, render_playlist};
 use crate::core::i18n::Strings;
 use crate::ui::KrateApp;
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_scroll_box};
@@ -55,7 +55,7 @@ pub(super) fn show_playlist_tab(
     let preview_head = {
         let ws = &app.ws;
         let opts = &app.dialogs.export.playlist_opts;
-        let (_, head) = app.dialogs.playlist_preview.get_or_compute(cache_key, || {
+        let (_, head) = app.dialogs.export.playlist_preview.get_or_compute(cache_key, || {
             let targets = ws.target_tracks_for_tool();
             let preview_dir = targets
                 .first()
@@ -76,7 +76,7 @@ pub(super) fn show_playlist_tab(
         ui.horizontal(|ui| {
             ui.label("Batch per-folder name:");
             ui.add(
-                egui::TextEdit::singleline(&mut app.settings.playlist_batch_pattern)
+                egui::TextEdit::singleline(&mut app.settings.patterns.playlist_batch_pattern)
                     .desired_width(200.0)
                     .hint_text("%album%.m3u8"),
             );
@@ -114,33 +114,7 @@ pub(super) fn show_playlist_tab(
     });
 
     if save_playlist_clicked {
-        save_playlist_to_disk(app);
-    }
-}
-
-fn save_playlist_to_disk(app: &mut KrateApp) {
-    let ext = app.dialogs.export.playlist_opts.format.ext();
-    let mut dlg = rfd::FileDialog::new()
-        .set_file_name(format!("playlist.{ext}"))
-        .add_filter("Playlist", &[ext]);
-    if let Some(last) = &app.settings.last_folder {
-        let p = Path::new(last);
-        if p.exists() {
-            dlg = dlg.set_directory(p);
-        }
-    }
-    if let Some(save_path) = dlg.save_file() {
-        let targets = app.ws.target_tracks_for_tool();
-        let bytes = render_playlist_bytes(&targets, &save_path, &app.dialogs.export.playlist_opts);
-        match std::fs::write(&save_path, bytes) {
-            Ok(()) => {
-                app.status_message = format!("Saved playlist: {}", save_path.display());
-            }
-            Err(e) => {
-                tracing::warn!(path = %save_path.display(), error = %e, "Failed saving playlist");
-                app.status_message = format!("Failed to save playlist: {e}");
-            }
-        }
+        app.save_playlist_from_export_dialog();
     }
 }
 

@@ -134,5 +134,12 @@ impl KrateApp {
         self.reload_web_sources_and_scripts();
         self.dialogs.active = ActiveDialog::MusicBrainz;
     }
+
+    pub fn open_online_preview_url(&mut self, url: &str) {
+        if let Err(e) = open::that(url) {
+            tracing::warn!(url = %url, error = %e, "Failed opening preview URL");
+            self.dialogs.online.error = Some(format!("Failed opening preview URL: {e}"));
+        }
+    }
 }
 

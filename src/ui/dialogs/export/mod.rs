@@ -3,13 +3,23 @@ mod playlist_tab;
 
 use eframe::egui;
 
-use crate::core::export::{ExportFormat, PlaylistOptions};
+use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat, PlaylistOptions};
 use crate::core::library_db::ExportDialogPrefs;
-use crate::ui::dialogs::dialog_window;
+use crate::ui::dialogs::{PreviewCache, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
 
 use metadata_tab::show_metadata_tab;
 use playlist_tab::show_playlist_tab;
+
+type MetadataExportPreviewKey = (
+    u64,
+    ExportFormat,
+    String,
+    String,
+    String,
+    Option<String>,
+    Vec<(String, String)>,
+);
 
 pub struct ExportDialogState {
     pub tab: usize,
@@ -21,6 +31,8 @@ pub struct ExportDialogState {
     pub per_file: bool,
     pub per_file_expr: String,
     pub append: bool,
+    pub playlist_preview: PreviewCache<(u64, PlaylistFormat, bool, String), (String, String)>,
+    pub metadata_preview: PreviewCache<MetadataExportPreviewKey, (ExportOutput, String)>,
 }
 
 impl Default for ExportDialogState {
@@ -35,6 +47,8 @@ impl Default for ExportDialogState {
             per_file: false,
             per_file_expr: "%_folderpath%export.txt".to_string(),
             append: false,
+            playlist_preview: PreviewCache::default(),
+            metadata_preview: PreviewCache::default(),
         }
     }
 }

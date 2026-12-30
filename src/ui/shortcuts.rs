@@ -1,332 +1,266 @@
-use eframe::egui;
+use eframe::egui::{self, Key};
 
 use crate::ui::{ActiveDialog, KrateApp};
+
+#[derive(Debug, Clone, Copy)]
+enum ShortcutScope {
+    Always,
+    NotTyping,
+    ListFocused,
+    NoDialogInlineFree,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ModMask {
+    cmd: bool,
+    shift: bool,
+    alt: bool,
+}
+
+impl ModMask {
+    const NONE: Self = Self { cmd: false, shift: false, alt: false };
+    const CMD: Self = Self { cmd: true, shift: false, alt: false };
+    const CMD_SHIFT: Self = Self { cmd: true, shift: true, alt: false };
+    const CMD_ALT: Self = Self { cmd: true, shift: false, alt: true };
+    const ALT: Self = Self { cmd: false, shift: false, alt: true };
+    const ALT_SHIFT: Self = Self { cmd: false, shift: true, alt: true };
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ShortcutAction {
+    SaveAll,
+    ForceRewriteSelected,
+    StripAllTags,
+    ReadSelectedTags,
+    PreviewInternal,
+    OpenFolder,
+    AddFolder,
+    OpenOptions,
+    OpenFavoriteDir,
+    AddCoverDialog,
+    OpenManageCovers,
+    ToggleTagPanel,
+    ShowFilterBar,
+    ToggleFilterBar,
+    OpenExport,
+    OpenTagSources,
+    OpenTrackNumbering,
+    SavePlaylistQuick,
+    BatchGeneratePlaylists,
+    CopyTags,
+    CutTags,
+    PasteTags,
+    CopyFilesTo,
+    MoveFilesTo,
+    SelectAll,
+    InvertSelection,
+    UnselectAll,
+    Undo,
+    Redo,
+    OpenDialog(ActiveDialog),
+    OpenActionGroups,
+    OpenQuickAction,
+    OpenExtendedTags,
+    MoveRowsUp,
+    MoveRowsDown,
+    MoveRowsTop,
+    MoveRowsBottom,
+    RefreshWorkspace,
+    DeleteFromDisk,
+    RemoveFromList,
+    StartInlineEdit,
+    LaunchExternalTool(usize),
+}
+
+struct ShortcutBinding {
+    scope: ShortcutScope,
+    mods: ModMask,
+    key: Key,
+    action: ShortcutAction,
+}
+
+const SHORTCUTS: &[ShortcutBinding] = &[
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::S, action: ShortcutAction::SaveAll },
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD_SHIFT, key: Key::S, action: ShortcutAction::ForceRewriteSelected },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::R, action: ShortcutAction::StripAllTags },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::T, action: ShortcutAction::ReadSelectedTags },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::T, action: ShortcutAction::PreviewInternal },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::D, action: ShortcutAction::OpenFolder },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::H, action: ShortcutAction::AddFolder },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::O, action: ShortcutAction::OpenOptions },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::M, action: ShortcutAction::OpenFavoriteDir },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD_ALT, key: Key::A, action: ShortcutAction::AddCoverDialog },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD_ALT, key: Key::M, action: ShortcutAction::OpenManageCovers },
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::Q, action: ShortcutAction::ToggleTagPanel },
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::F, action: ShortcutAction::ShowFilterBar },
+    ShortcutBinding { scope: ShortcutScope::NoDialogInlineFree, mods: ModMask::NONE, key: Key::F3, action: ShortcutAction::ToggleFilterBar },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::E, action: ShortcutAction::OpenExport },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::I, action: ShortcutAction::OpenTagSources },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::K, action: ShortcutAction::OpenTrackNumbering },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::P, action: ShortcutAction::SavePlaylistQuick },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD_SHIFT, key: Key::P, action: ShortcutAction::BatchGeneratePlaylists },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::C, action: ShortcutAction::CopyTags },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::X, action: ShortcutAction::CutTags },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::V, action: ShortcutAction::PasteTags },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::C, action: ShortcutAction::CopyFilesTo },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::V, action: ShortcutAction::MoveFilesTo },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::A, action: ShortcutAction::SelectAll },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::A, action: ShortcutAction::InvertSelection },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::U, action: ShortcutAction::UnselectAll },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::Z, action: ShortcutAction::Undo },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::Y, action: ShortcutAction::Redo },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::Z, action: ShortcutAction::Redo },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num1, action: ShortcutAction::OpenDialog(ActiveDialog::TagToFilename) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num2, action: ShortcutAction::OpenDialog(ActiveDialog::FilenameToTag) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num3, action: ShortcutAction::OpenDialog(ActiveDialog::FilenameToFilename) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num4, action: ShortcutAction::OpenDialog(ActiveDialog::TextToTag) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num5, action: ShortcutAction::OpenDialog(ActiveDialog::TagToTag) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::Num6, action: ShortcutAction::OpenActionGroups },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT_SHIFT, key: Key::Num6, action: ShortcutAction::OpenQuickAction },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::T, action: ShortcutAction::OpenExtendedTags },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::ArrowUp, action: ShortcutAction::MoveRowsUp },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::ArrowDown, action: ShortcutAction::MoveRowsDown },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::PageUp, action: ShortcutAction::MoveRowsTop },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::ALT, key: Key::PageDown, action: ShortcutAction::MoveRowsBottom },
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::NONE, key: Key::F5, action: ShortcutAction::RefreshWorkspace },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::Delete, action: ShortcutAction::DeleteFromDisk },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::NONE, key: Key::Delete, action: ShortcutAction::RemoveFromList },
+    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::NONE, key: Key::F2, action: ShortcutAction::StartInlineEdit },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num1, action: ShortcutAction::LaunchExternalTool(0) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num2, action: ShortcutAction::LaunchExternalTool(1) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num3, action: ShortcutAction::LaunchExternalTool(2) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num4, action: ShortcutAction::LaunchExternalTool(3) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num5, action: ShortcutAction::LaunchExternalTool(4) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num6, action: ShortcutAction::LaunchExternalTool(5) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num7, action: ShortcutAction::LaunchExternalTool(6) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num8, action: ShortcutAction::LaunchExternalTool(7) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num9, action: ShortcutAction::LaunchExternalTool(8) },
+    ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::Num0, action: ShortcutAction::LaunchExternalTool(9) },
+];
 
 impl KrateApp {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let wants_kb = ctx.egui_wants_keyboard_input();
         let no_dialog = self.dialogs.active == ActiveDialog::None;
-        let list_focused = !wants_kb && no_dialog && self.table.inline_edit.is_none();
+        let inline_free = self.table.inline_edit.is_none();
+        let list_focused = !wants_kb && no_dialog && inline_free;
 
-        let (
-            ctrl_s,
-            ctrl_shift_s,
-            ctrl_r,
-            ctrl_t,
-            ctrl_shift_t,
-            ctrl_d,
-            ctrl_h,
-            ctrl_o,
-            ctrl_m,
-            ctrl_alt_a,
-            ctrl_alt_m,
-            ctrl_q,
-            ctrl_f,
-            ctrl_a,
-            ctrl_shift_a,
-            ctrl_u,
-            ctrl_z,
-            ctrl_y,
-            ctrl_e,
-            ctrl_i,
-            ctrl_k,
-            ctrl_p,
-            ctrl_shift_p,
-            ctrl_c,
-            ctrl_x,
-            ctrl_v,
-            ctrl_shift_c,
-            ctrl_shift_v,
-            alt_1,
-            alt_2,
-            alt_3,
-            alt_4,
-            alt_5,
-            alt_6,
-            alt_shift_6,
-            alt_t,
-            alt_up,
-            alt_down,
-            alt_pgup,
-            alt_pgdn,
-            f2_key,
-            f3_key,
-            f5_key,
-            del_key,
-            ctrl_del_key,
-            ctrl_num,
-        ) = ctx.input(|i| {
+        let triggered: Vec<ShortcutAction> = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let shift = i.modifiers.shift;
             let alt = i.modifiers.alt;
 
-            let ctrl_s = cmd && !shift && !alt && i.key_pressed(egui::Key::S);
-            let ctrl_shift_s = cmd && shift && !alt && i.key_pressed(egui::Key::S);
-            let ctrl_r = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::R);
-            let ctrl_t = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::T);
-            let ctrl_shift_t =
-                list_focused && cmd && shift && !alt && i.key_pressed(egui::Key::T);
-            let ctrl_d = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::D);
-            let ctrl_h = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::H);
-            let ctrl_o = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::O);
-            let ctrl_m = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::M);
-            let ctrl_alt_a = !wants_kb && cmd && alt && !shift && i.key_pressed(egui::Key::A);
-            let ctrl_alt_m = !wants_kb && cmd && alt && !shift && i.key_pressed(egui::Key::M);
-            let ctrl_q = cmd && !shift && !alt && i.key_pressed(egui::Key::Q);
-            let ctrl_f = cmd && !shift && !alt && i.key_pressed(egui::Key::F);
-            let ctrl_e = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::E);
-            let ctrl_i = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::I);
-            let ctrl_k = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::K);
-            let ctrl_p = !wants_kb && cmd && !shift && !alt && i.key_pressed(egui::Key::P);
-            let ctrl_shift_p = !wants_kb && cmd && shift && !alt && i.key_pressed(egui::Key::P);
-            let ctrl_c = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::C);
-            let ctrl_x = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::X);
-            let ctrl_v = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::V);
-            let ctrl_shift_c = list_focused && cmd && shift && !alt && i.key_pressed(egui::Key::C);
-            let ctrl_shift_v = list_focused && cmd && shift && !alt && i.key_pressed(egui::Key::V);
-            let ctrl_a = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::A);
-            let ctrl_shift_a = list_focused && cmd && shift && !alt && i.key_pressed(egui::Key::A);
-            let ctrl_u = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::U);
-            let ctrl_z = list_focused && cmd && !shift && !alt && i.key_pressed(egui::Key::Z);
-            let ctrl_y = list_focused
-                && cmd
-                && !alt
-                && (i.key_pressed(egui::Key::Y) || (shift && i.key_pressed(egui::Key::Z)));
-            let alt_1 = !wants_kb && alt && i.key_pressed(egui::Key::Num1);
-            let alt_2 = !wants_kb && alt && i.key_pressed(egui::Key::Num2);
-            let alt_3 = !wants_kb && alt && i.key_pressed(egui::Key::Num3);
-            let alt_4 = !wants_kb && alt && i.key_pressed(egui::Key::Num4);
-            let alt_5 = !wants_kb && alt && i.key_pressed(egui::Key::Num5);
-            let alt_6 = !wants_kb && alt && !shift && i.key_pressed(egui::Key::Num6);
-            let alt_shift_6 = !wants_kb && alt && shift && i.key_pressed(egui::Key::Num6);
-            let alt_t = !wants_kb && alt && !cmd && i.key_pressed(egui::Key::T);
-            let alt_up = !wants_kb && alt && i.key_pressed(egui::Key::ArrowUp);
-            let alt_down = !wants_kb && alt && i.key_pressed(egui::Key::ArrowDown);
-            let alt_pgup = !wants_kb && alt && i.key_pressed(egui::Key::PageUp);
-            let alt_pgdn = !wants_kb && alt && i.key_pressed(egui::Key::PageDown);
-            let f2_key = list_focused && i.key_pressed(egui::Key::F2);
-            let f3_key = no_dialog && self.table.inline_edit.is_none() && i.key_pressed(egui::Key::F3);
-            let f5_key = i.key_pressed(egui::Key::F5);
-            let del_key = list_focused && !cmd && i.key_pressed(egui::Key::Delete);
-            let ctrl_del_key = list_focused && cmd && i.key_pressed(egui::Key::Delete);
-            let ctrl_num = if !wants_kb && cmd && !shift && !alt {
-                if i.key_pressed(egui::Key::Num1) { Some(0usize) }
-                else if i.key_pressed(egui::Key::Num2) { Some(1) }
-                else if i.key_pressed(egui::Key::Num3) { Some(2) }
-                else if i.key_pressed(egui::Key::Num4) { Some(3) }
-                else if i.key_pressed(egui::Key::Num5) { Some(4) }
-                else if i.key_pressed(egui::Key::Num6) { Some(5) }
-                else if i.key_pressed(egui::Key::Num7) { Some(6) }
-                else if i.key_pressed(egui::Key::Num8) { Some(7) }
-                else if i.key_pressed(egui::Key::Num9) { Some(8) }
-                else if i.key_pressed(egui::Key::Num0) { Some(9) }
-                else { None }
-            } else {
-                None
-            };
-            (
-                ctrl_s,
-                ctrl_shift_s,
-                ctrl_r,
-                ctrl_t,
-                ctrl_shift_t,
-                ctrl_d,
-                ctrl_h,
-                ctrl_o,
-                ctrl_m,
-                ctrl_alt_a,
-                ctrl_alt_m,
-                ctrl_q,
-                ctrl_f,
-                ctrl_a,
-                ctrl_shift_a,
-                ctrl_u,
-                ctrl_z,
-                ctrl_y,
-                ctrl_e,
-                ctrl_i,
-                ctrl_k,
-                ctrl_p,
-                ctrl_shift_p,
-                ctrl_c,
-                ctrl_x,
-                ctrl_v,
-                ctrl_shift_c,
-                ctrl_shift_v,
-                alt_1,
-                alt_2,
-                alt_3,
-                alt_4,
-                alt_5,
-                alt_6,
-                alt_shift_6,
-                alt_t,
-                alt_up,
-                alt_down,
-                alt_pgup,
-                alt_pgdn,
-                f2_key,
-                f3_key,
-                f5_key,
-                del_key,
-                ctrl_del_key,
-                ctrl_num,
-            )
+            SHORTCUTS
+                .iter()
+                .filter(|b| {
+                    let scope_ok = match b.scope {
+                        ShortcutScope::Always => true,
+                        ShortcutScope::NotTyping => !wants_kb,
+                        ShortcutScope::ListFocused => list_focused,
+                        ShortcutScope::NoDialogInlineFree => no_dialog && inline_free,
+                    };
+                    scope_ok
+                        && b.mods.cmd == cmd
+                        && b.mods.shift == shift
+                        && b.mods.alt == alt
+                        && i.key_pressed(b.key)
+                })
+                .map(|b| b.action)
+                .collect()
         });
 
-        if ctrl_s {
-            self.save_dirty_tracks(false);
+        for act in triggered {
+            self.dispatch_shortcut_action(act);
         }
-        if ctrl_shift_s {
-            self.force_rewrite_selected_tracks();
-        }
-        if ctrl_r {
-            self.strip_all_tags_selected();
-        }
-        if ctrl_t {
-            self.read_selected_tags();
-        }
-        if ctrl_shift_t {
-            self.preview_selected_internally();
-        }
-        if ctrl_d {
-            self.open_folder_dialog(false);
-        }
-        if ctrl_h {
-            self.open_folder_dialog(true);
-        }
-        if ctrl_o {
-            self.dialogs.active = ActiveDialog::Options;
-        }
-        if ctrl_m {
-            self.open_favorite_directory();
-        }
-        if ctrl_alt_a {
-            self.replace_selected_cover_from_dialog(true);
-        }
-        if ctrl_alt_m {
-            self.open_manage_covers_dialog();
-        }
-        if ctrl_q {
-            self.settings.show_tag_panel = !self.settings.show_tag_panel;
-        }
-        if ctrl_f {
-            self.settings.show_filter_bar = true;
-            self.filter_focus_requested = true;
-        }
-        if f3_key {
-            self.settings.show_filter_bar = !self.settings.show_filter_bar;
-            if self.settings.show_filter_bar {
+    }
+
+    fn dispatch_shortcut_action(&mut self, action: ShortcutAction) {
+        match action {
+            ShortcutAction::SaveAll => self.save_dirty_tracks(false),
+            ShortcutAction::ForceRewriteSelected => self.force_rewrite_selected_tracks(),
+            ShortcutAction::StripAllTags => self.strip_all_tags_selected(),
+            ShortcutAction::ReadSelectedTags => self.read_selected_tags(),
+            ShortcutAction::PreviewInternal => self.preview_selected_internally(),
+            ShortcutAction::OpenFolder => self.open_folder_dialog(false),
+            ShortcutAction::AddFolder => self.open_folder_dialog(true),
+            ShortcutAction::OpenOptions => self.dialogs.active = ActiveDialog::Options,
+            ShortcutAction::OpenFavoriteDir => self.open_favorite_directory(),
+            ShortcutAction::AddCoverDialog => self.replace_selected_cover_from_dialog(true),
+            ShortcutAction::OpenManageCovers => self.open_manage_covers_dialog(),
+            ShortcutAction::ToggleTagPanel => {
+                self.settings.ui.show_tag_panel = !self.settings.ui.show_tag_panel;
+            }
+            ShortcutAction::ShowFilterBar => {
+                self.settings.ui.show_filter_bar = true;
                 self.filter_focus_requested = true;
             }
-            self.ws.view_dirty = true;
-        }
-        if ctrl_e {
-            self.dialogs.export.tab = 1;
-            self.dialogs.active = ActiveDialog::Export;
-        }
-        if ctrl_i {
-            self.open_musicbrainz_dialog();
-        }
-        if ctrl_k {
-            self.dialogs.active = ActiveDialog::TrackNumbering;
-        }
-        if ctrl_p {
-            self.save_playlist_quick(false);
-        }
-        if ctrl_shift_p {
-            self.batch_generate_playlists_selected();
-        }
-        if let Some(tool_idx) = ctrl_num {
-            self.launch_external_tool(tool_idx);
-        }
-        if ctrl_c {
-            self.copy_tags_selected();
-        }
-        if ctrl_x {
-            self.cut_tags_selected();
-        }
-        if ctrl_v {
-            self.paste_tags_selected();
-        }
-        if ctrl_shift_c {
-            self.copy_or_move_selected(true);
-        }
-        if ctrl_shift_v {
-            self.copy_or_move_selected(false);
-        }
-        if alt_1 {
-            self.dialogs.active = ActiveDialog::TagToFilename;
-        }
-        if alt_2 {
-            self.dialogs.active = ActiveDialog::FilenameToTag;
-        }
-        if alt_3 {
-            self.dialogs.active = ActiveDialog::FilenameToFilename;
-        }
-        if alt_4 {
-            self.dialogs.active = ActiveDialog::TextToTag;
-        }
-        if alt_5 {
-            self.dialogs.active = ActiveDialog::TagToTag;
-        }
-        if alt_6 {
-            self.open_action_groups_dialog();
-        }
-        if alt_shift_6 {
-            self.open_quick_action_dialog();
-        }
-        if alt_t {
-            self.open_extended_tags_dialog();
-        }
-        if alt_up {
-            self.ws.move_selected_rows(-1);
-            self.ui_rev = self.ui_rev.wrapping_add(1);
-        }
-        if alt_down {
-            self.ws.move_selected_rows(1);
-            self.ui_rev = self.ui_rev.wrapping_add(1);
-        }
-        if alt_pgup {
-            self.ws.move_selected_to_top();
-            self.ui_rev = self.ui_rev.wrapping_add(1);
-        }
-        if alt_pgdn {
-            self.ws.move_selected_to_bottom();
-            self.ui_rev = self.ui_rev.wrapping_add(1);
-        }
-        if f5_key {
-            self.refresh_workspace();
-        }
-        if ctrl_z {
-            self.undo();
-        }
-        if ctrl_y {
-            self.redo();
-        }
-        if ctrl_del_key {
-            self.request_delete_selected();
-        } else if del_key {
-            self.remove_selected_from_list();
-        }
-        if f2_key
-            && let Some(first) = self.ws.selected_tracks_in_display_order().first()
-        {
-            let id = first.id;
-            let field = self.table.last_clicked_edit_field.clone();
-            self.start_inline_edit(id, &field);
-        }
-        if ctrl_a {
-            self.ws.select_all_visible();
-            self.invalidate_selection_caches();
-        }
-        if ctrl_shift_a {
-            self.ws.invert_selection();
-            self.invalidate_selection_caches();
-        }
-        if ctrl_u {
-            self.ws.unselect_all();
-            self.invalidate_selection_caches();
+            ShortcutAction::ToggleFilterBar => {
+                self.settings.ui.show_filter_bar = !self.settings.ui.show_filter_bar;
+                if self.settings.ui.show_filter_bar {
+                    self.filter_focus_requested = true;
+                }
+                self.ws.view_dirty = true;
+            }
+            ShortcutAction::OpenExport => {
+                self.dialogs.export.tab = 1;
+                self.dialogs.active = ActiveDialog::Export;
+            }
+            ShortcutAction::OpenTagSources => self.open_musicbrainz_dialog(),
+            ShortcutAction::OpenTrackNumbering => {
+                self.dialogs.active = ActiveDialog::TrackNumbering;
+            }
+            ShortcutAction::SavePlaylistQuick => self.save_playlist_quick(false),
+            ShortcutAction::BatchGeneratePlaylists => self.batch_generate_playlists_selected(),
+            ShortcutAction::CopyTags => self.copy_tags_selected(),
+            ShortcutAction::CutTags => self.cut_tags_selected(),
+            ShortcutAction::PasteTags => self.paste_tags_selected(),
+            ShortcutAction::CopyFilesTo => self.copy_or_move_selected(true),
+            ShortcutAction::MoveFilesTo => self.copy_or_move_selected(false),
+            ShortcutAction::SelectAll => {
+                self.ws.select_all_visible();
+                self.invalidate_selection_caches();
+            }
+            ShortcutAction::InvertSelection => {
+                self.ws.invert_selection();
+                self.invalidate_selection_caches();
+            }
+            ShortcutAction::UnselectAll => {
+                self.ws.unselect_all();
+                self.invalidate_selection_caches();
+            }
+            ShortcutAction::Undo => self.undo(),
+            ShortcutAction::Redo => self.redo(),
+            ShortcutAction::OpenDialog(dlg) => self.dialogs.active = dlg,
+            ShortcutAction::OpenActionGroups => self.open_action_groups_dialog(),
+            ShortcutAction::OpenQuickAction => self.open_quick_action_dialog(),
+            ShortcutAction::OpenExtendedTags => self.open_extended_tags_dialog(),
+            ShortcutAction::MoveRowsUp => {
+                self.ws.move_selected_rows(-1);
+                self.ui_rev = self.ui_rev.wrapping_add(1);
+            }
+            ShortcutAction::MoveRowsDown => {
+                self.ws.move_selected_rows(1);
+                self.ui_rev = self.ui_rev.wrapping_add(1);
+            }
+            ShortcutAction::MoveRowsTop => {
+                self.ws.move_selected_to_top();
+                self.ui_rev = self.ui_rev.wrapping_add(1);
+            }
+            ShortcutAction::MoveRowsBottom => {
+                self.ws.move_selected_to_bottom();
+                self.ui_rev = self.ui_rev.wrapping_add(1);
+            }
+            ShortcutAction::RefreshWorkspace => self.refresh_workspace(),
+            ShortcutAction::DeleteFromDisk => self.request_delete_selected(),
+            ShortcutAction::RemoveFromList => self.remove_selected_from_list(),
+            ShortcutAction::StartInlineEdit => {
+                if let Some(first) = self.ws.selected_tracks_in_display_order().first() {
+                    let id = first.id;
+                    let field = self.table.last_clicked_edit_field.clone();
+                    self.start_inline_edit(id, &field);
+                }
+            }
+            ShortcutAction::LaunchExternalTool(idx) => self.launch_external_tool(idx),
         }
     }
 }

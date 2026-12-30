@@ -39,17 +39,18 @@ impl KrateApp {
         self.worker.send(WorkerCommand::ScanPaths {
             paths,
             append,
-            recursive: self.settings.scan_subdirectories,
+            recursive: self.settings.io.scan_subdirectories,
             options: ReadOptions {
-                tag_config: self.settings.tag_config.clone(),
-                field_mappings: self.settings.field_mappings.clone(),
-                list_chapters_as_files: self.settings.list_chapters_as_files,
+                tag_config: self.settings.io.tag_config.clone(),
+                field_mappings: self.settings.io.field_mappings.clone(),
+                list_chapters_as_files: self.settings.io.list_chapters_as_files,
             },
             library: LibraryScanOptions {
-                enabled: self.settings.library_enabled,
-                include_dirs: self.settings.library_include_dirs.clone(),
+                enabled: self.settings.io.library_enabled,
+                include_dirs: self.settings.io.library_include_dirs.clone(),
                 db_path: self
                     .settings
+                    .io
                     .library_enabled
                     .then(crate::core::platform::default_library_db_path),
             },
@@ -60,7 +61,7 @@ impl KrateApp {
         if !self.last_scan_paths.is_empty() {
             let paths = self.last_scan_paths.clone();
             self.scan_paths(paths, false);
-        } else if let Some(last) = &self.settings.last_folder {
+        } else if let Some(last) = &self.settings.history.last_folder {
             let p = PathBuf::from(last);
             if p.exists() {
                 self.scan_paths(vec![p], false);
@@ -100,7 +101,7 @@ impl KrateApp {
     }
 
     pub fn maybe_auto_save(&mut self) {
-        if self.settings.auto_save_on_batch
+        if self.settings.io.auto_save_on_batch
             && !self.worker_status.saving
             && self.ws.dirty_count() > 0
         {
@@ -110,7 +111,7 @@ impl KrateApp {
 
     pub(in crate::ui) fn dispatch_save_tracks(&mut self, to_save: Vec<Track>) {
         let s = self.strings();
-        let id3v1_trunc_count = if self.settings.tag_config.write.id3v1 {
+        let id3v1_trunc_count = if self.settings.io.tag_config.write.id3v1 {
             to_save
                 .iter()
                 .filter(|t| !crate::core::io::id3v1_truncation_warnings(t).is_empty())
@@ -133,14 +134,15 @@ impl KrateApp {
         self.worker.send(WorkerCommand::SaveTracks {
             tracks: to_save,
             options: SaveOptions {
-                remove_others: self.settings.tag_config.remove.id3v1
-                    && self.settings.tag_config.remove.ape,
-                tag_config: self.settings.tag_config.clone(),
-                preserve_mtime: self.settings.preserve_mtime,
-                field_mappings: self.settings.field_mappings.clone(),
+                remove_others: self.settings.io.tag_config.remove.id3v1
+                    && self.settings.io.tag_config.remove.ape,
+                tag_config: self.settings.io.tag_config.clone(),
+                preserve_mtime: self.settings.io.preserve_mtime,
+                field_mappings: self.settings.io.field_mappings.clone(),
             },
             library_db_path: self
                 .settings
+                .io
                 .library_enabled
                 .then(crate::core::platform::default_library_db_path),
         });
@@ -161,15 +163,16 @@ impl KrateApp {
         self.worker.send(WorkerCommand::ReloadSelectedTracks {
             jobs,
             options: ReadOptions {
-                tag_config: self.settings.tag_config.clone(),
-                field_mappings: self.settings.field_mappings.clone(),
-                list_chapters_as_files: self.settings.list_chapters_as_files,
+                tag_config: self.settings.io.tag_config.clone(),
+                field_mappings: self.settings.io.field_mappings.clone(),
+                list_chapters_as_files: self.settings.io.list_chapters_as_files,
             },
             library: LibraryScanOptions {
-                enabled: self.settings.library_enabled,
-                include_dirs: self.settings.library_include_dirs.clone(),
+                enabled: self.settings.io.library_enabled,
+                include_dirs: self.settings.io.library_include_dirs.clone(),
                 db_path: self
                     .settings
+                    .io
                     .library_enabled
                     .then(crate::core::platform::default_library_db_path),
             },

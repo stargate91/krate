@@ -26,7 +26,7 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         [640.0, 340.0],
     )
     .show(ctx, |ui| {
-        let len = app.settings.column_defs.len();
+        let len = app.settings.ui.column_defs.len();
         let mut swap_action: Option<(usize, usize)> = None;
         let mut delete_idx: Option<usize> = None;
 
@@ -61,11 +61,11 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     let value_pattern = app.dialogs.columns.new_value.trim().to_string();
                     let ef = app.dialogs.columns.new_edit.trim().to_ascii_uppercase();
                     let sort_pat = app.dialogs.columns.new_sort.trim().to_string();
-                    app.settings.column_defs.push(ColumnDef {
+                    app.settings.ui.column_defs.push(ColumnDef {
                         id: format!(
                             "custom:{}:{}",
                             name.to_ascii_lowercase(),
-                            app.settings.column_defs.len()
+                            app.settings.ui.column_defs.len()
                         ),
                         name,
                         value_pattern,
@@ -118,7 +118,7 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                     ui.end_row();
 
                     for idx in 0..len {
-                        let col = &mut app.settings.column_defs[idx];
+                        let col = &mut app.settings.ui.column_defs[idx];
                         let is_dirty_col =
                             col.builtin_id == Some(crate::core::settings::ColumnId::Dirty);
 
@@ -196,10 +196,10 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
         if let Some((a, b)) = swap_action {
-            app.settings.column_defs.swap(a, b);
+            app.settings.ui.column_defs.swap(a, b);
         }
         if let Some(idx) = delete_idx {
-            app.settings.column_defs.remove(idx);
+            app.settings.ui.column_defs.remove(idx);
         }
     });
 

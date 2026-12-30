@@ -1,7 +1,6 @@
 use eframe::egui;
 
 use crate::core::pattern::{preview_filename_to_tag_any, preview_text_file_to_tag};
-use crate::core::text_util::decode_text_bytes_lossy;
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window, format_string_field};
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -27,10 +26,10 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
             format_string_field(
                 ui,
                 "f2t_fmt",
-                &mut app.settings.filename_to_tag_pattern,
+                &mut app.settings.patterns.filename_to_tag_pattern,
                 420.0,
-                &app.settings.pattern_history,
-                &mut app.settings.favorite_patterns,
+                &app.settings.history.pattern_history,
+                &mut app.settings.presets.favorite_patterns,
             );
 
             ui.horizontal_wrapped(|ui| {
@@ -43,17 +42,17 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
                     "%artist%/%album%/%track% - %title%",
                 ] {
                     if ui.small_button(preset).clicked() {
-                        app.settings.filename_to_tag_pattern = preset.to_string();
+                        app.settings.patterns.filename_to_tag_pattern = preset.to_string();
                     }
                 }
             });
 
             ui.separator();
-            let cache_key = (app.ui_rev, app.settings.filename_to_tag_pattern.clone());
+            let cache_key = (app.ui_rev, app.settings.patterns.filename_to_tag_pattern.clone());
             let preview_res = {
                 let ws = &app.ws;
-                let pat = &app.settings.filename_to_tag_pattern;
-                app.dialogs.f2t_preview.get_or_compute(cache_key, || {
+                let pat = &app.settings.patterns.filename_to_tag_pattern;
+                app.dialogs.patterns.f2t_preview.get_or_compute(cache_key, || {
                     let targets = ws.target_tracks_for_tool();
                     preview_filename_to_tag_any(&targets, pat)
                 })
@@ -113,10 +112,10 @@ pub fn show_filename_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_apply {
-        let pat = app.settings.filename_to_tag_pattern.clone();
+        let pat = app.settings.patterns.filename_to_tag_pattern.clone();
         app.settings.record_pattern_history(&pat);
         let targets = app.ws.target_tracks_for_tool();
-        match preview_filename_to_tag_any(&targets, &app.settings.filename_to_tag_pattern) {
+        match preview_filename_to_tag_any(&targets, &app.settings.patterns.filename_to_tag_pattern) {
             Ok(previews) => {
                 let rows: Vec<ExtractedTrackUpdates> = previews
                     .into_iter()
@@ -151,34 +150,22 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
     )
     .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button(s.dlg_text2tag_load_btn).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Text / CSV", &["txt", "csv", "tsv", "log"])
-                        .pick_file()
-                {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => {
-                            app.dialogs.text_to_tag_content = decode_text_bytes_lossy(&bytes);
-                        }
-                        Err(e) => {
-                            tracing::warn!(path = %path.display(), error = %e, "Failed reading Text-to-Tag file");
-                            app.status_message = format!("Failed to read text file: {e}");
-                        }
-                    }
+                if ui.button(s.dlg_text2tag_load_btn).clicked() {
+                    app.pick_text_to_tag_file_dialog();
                 }
                 ui.label(s.dlg_text2tag_pattern_lbl);
                 format_string_field(
                     ui,
                     "text2tag_fmt",
-                    &mut app.settings.text_to_tag_pattern,
+                    &mut app.settings.patterns.text_to_tag_pattern,
                     280.0,
-                    &app.settings.pattern_history,
-                    &mut app.settings.favorite_patterns,
+                    &app.settings.history.pattern_history,
+                    &mut app.settings.presets.favorite_patterns,
                 );
             });
 
             ui.add(
-                egui::TextEdit::multiline(&mut app.dialogs.text_to_tag_content)
+                egui::TextEdit::multiline(&mut app.dialogs.patterns.text_to_tag_content)
                     .desired_width(f32::INFINITY)
                     .desired_rows(5)
                     .hint_text(s.dlg_text2tag_paste_hint),
@@ -187,14 +174,14 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
 
             let cache_key = (
                 app.ui_rev,
-                app.dialogs.text_to_tag_content.clone(),
-                app.settings.text_to_tag_pattern.clone(),
+                app.dialogs.patterns.text_to_tag_content.clone(),
+                app.settings.patterns.text_to_tag_pattern.clone(),
             );
             let preview_res = {
                 let ws = &app.ws;
-                let content = &app.dialogs.text_to_tag_content;
-                let pat = &app.settings.text_to_tag_pattern;
-                app.dialogs.text2tag_preview.get_or_compute(cache_key, || {
+                let content = &app.dialogs.patterns.text_to_tag_content;
+                let pat = &app.settings.patterns.text_to_tag_pattern;
+                app.dialogs.patterns.text2tag_preview.get_or_compute(cache_key, || {
                     let targets = ws.target_tracks_for_tool();
                     preview_text_file_to_tag(&targets, content, pat)
                 })
@@ -246,13 +233,13 @@ pub fn show_text_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
     if should_apply {
-        let pat = app.settings.text_to_tag_pattern.clone();
+        let pat = app.settings.patterns.text_to_tag_pattern.clone();
         app.settings.record_pattern_history(&pat);
         let targets = app.ws.target_tracks_for_tool();
         match preview_text_file_to_tag(
             &targets,
-            &app.dialogs.text_to_tag_content,
-            &app.settings.text_to_tag_pattern,
+            &app.dialogs.patterns.text_to_tag_content,
+            &app.settings.patterns.text_to_tag_pattern,
         ) {
             Ok(previews) => {
                 let rows: Vec<ExtractedTrackUpdates> = previews

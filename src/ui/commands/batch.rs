@@ -32,7 +32,7 @@ impl KrateApp {
         if targets.is_empty() {
             return;
         }
-        let pat = self.settings.playlist_batch_pattern.clone();
+        let pat = self.settings.patterns.playlist_batch_pattern.clone();
         let opts = self.dialogs.export.playlist_opts.clone();
         if let Err(e) = generate_playlists_per_folder(&targets, &pat, &opts) {
             self.status_message = e;
@@ -43,7 +43,7 @@ impl KrateApp {
 
     pub fn import_cue_tags_dialog(&mut self) {
         let mut dlg = rfd::FileDialog::new().add_filter("CUE Sheet", &["cue"]);
-        if let Some(last) = &self.settings.last_folder {
+        if let Some(last) = &self.settings.history.last_folder {
             let p = PathBuf::from(last);
             if p.exists() {
                 dlg = dlg.set_directory(p);
@@ -115,8 +115,8 @@ impl KrateApp {
                     self.worker_status.renaming = true;
                     self.worker.send(WorkerCommand::RenameTracks {
                         jobs: rename_jobs,
-                        prune_empty_dirs: self.settings.prune_empty_dirs_on_move,
-                        move_companion_files: self.settings.move_companion_files_on_rename,
+                        prune_empty_dirs: self.settings.io.prune_empty_dirs_on_move,
+                        move_companion_files: self.settings.io.move_companion_files_on_rename,
                     });
                 }
                 if !dir_jobs.is_empty() {

@@ -1,9 +1,7 @@
 use eframe::egui;
 
 use crate::core::i18n::Locale;
-use crate::core::platform::{
-    default_logs_dir, detect_portable_dir, register_windows_explorer_menu,
-};
+use crate::core::platform::detect_portable_dir;
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
@@ -15,7 +13,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.strong("External Tools (Ctrl+1 .. Ctrl+0):");
     let mut del_tool: Option<usize> = None;
     krate_scroll_vertical(ui, "ext_tools_scroll", Some(110.0), |ui| {
-            for (idx, tool) in app.settings.external_tools.iter().enumerate() {
+            for (idx, tool) in app.settings.presets.external_tools.iter().enumerate() {
                 let shortcut = if idx < 9 {
                     format!("Ctrl+{}", idx + 1)
                 } else if idx == 9 {
@@ -37,7 +35,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
         });
     if let Some(idx) = del_tool {
-        app.settings.external_tools.remove(idx);
+        app.settings.presets.external_tools.remove(idx);
     }
 
     ui.horizontal_wrapped(|ui| {
@@ -60,7 +58,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         let can_add = !app.dialogs.options.tool_new_name.trim().is_empty()
             && !app.dialogs.options.tool_new_exe.trim().is_empty();
         if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-            app.settings.external_tools.push(ExternalToolDef {
+            app.settings.presets.external_tools.push(ExternalToolDef {
                 name: app.dialogs.options.tool_new_name.trim().to_string(),
                 executable: app.dialogs.options.tool_new_exe.trim().to_string(),
                 args_template: app.dialogs.options.tool_new_args.trim().to_string(),
@@ -76,10 +74,10 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.strong("Interface Language:");
         egui::ComboBox::from_id_salt("locale_combo")
-            .selected_text(app.settings.locale.label())
+            .selected_text(app.settings.ui.locale.label())
             .show_ui(ui, |ui| {
                 for loc in Locale::ALL {
-                    ui.selectable_value(&mut app.settings.locale, loc, loc.label());
+                    ui.selectable_value(&mut app.settings.ui.locale, loc, loc.label());
                 }
             });
     });
@@ -99,22 +97,10 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.strong("Windows Explorer:");
         if ui.button("Register Context Menu").clicked() {
-            match register_windows_explorer_menu(true) {
-                Ok(()) => app.status_message = "Explorer context menu registered.".to_string(),
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed registering Explorer context menu");
-                    app.status_message = e;
-                }
-            }
+            app.toggle_windows_explorer_menu(true);
         }
         if ui.button("Unregister").clicked() {
-            match register_windows_explorer_menu(false) {
-                Ok(()) => app.status_message = "Explorer context menu removed.".to_string(),
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed unregistering Explorer context menu");
-                    app.status_message = e;
-                }
-            }
+            app.toggle_windows_explorer_menu(false);
         }
     });
     ui.add_space(6.0);
@@ -122,6 +108,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         let fav_label = app
             .settings
+            .presets
             .favorite_directory
             .as_deref()
             .unwrap_or("(Not set)");
@@ -130,13 +117,11 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .small()
                 .color(ui.visuals().weak_text_color()),
         );
-        if ui.small_button("Browse...").clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-        {
-            app.settings.favorite_directory = Some(dir.display().to_string());
+        if ui.small_button("Browse...").clicked() {
+            app.pick_favorite_directory_dialog();
         }
-        if app.settings.favorite_directory.is_some() && ui.small_button("Clear").clicked() {
-            app.settings.favorite_directory = None;
+        if app.settings.presets.favorite_directory.is_some() && ui.small_button("Clear").clicked() {
+            app.settings.presets.favorite_directory = None;
         }
     });
     ui.add_space(6.0);
@@ -158,14 +143,7 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.open_config_folder();
         }
         if ui.button("Open Logs Folder").clicked() {
-            let log_dir = default_logs_dir();
-            if let Err(e) = std::fs::create_dir_all(&log_dir) {
-                tracing::warn!(path = %log_dir.display(), error = %e, "Failed to create log dir");
-                app.status_message = format!("Failed to open logs folder: {e}");
-            } else if let Err(e) = open::that(&log_dir) {
-                tracing::warn!(path = %log_dir.display(), error = %e, "Failed to open log dir");
-                app.status_message = format!("Failed to open logs folder: {e}");
-            }
+            app.open_logs_folder();
         }
     });
     });

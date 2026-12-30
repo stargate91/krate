@@ -18,21 +18,21 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
             ui.end_row();
 
             ui.label("Read");
-            ui.checkbox(&mut app.settings.tag_config.read.id3v2, "");
-            ui.checkbox(&mut app.settings.tag_config.read.ape, "");
-            ui.checkbox(&mut app.settings.tag_config.read.id3v1, "");
+            ui.checkbox(&mut app.settings.io.tag_config.read.id3v2, "");
+            ui.checkbox(&mut app.settings.io.tag_config.read.ape, "");
+            ui.checkbox(&mut app.settings.io.tag_config.read.id3v1, "");
             ui.end_row();
 
             ui.label("Write");
-            ui.checkbox(&mut app.settings.tag_config.write.id3v2, "");
-            ui.checkbox(&mut app.settings.tag_config.write.ape, "");
-            ui.checkbox(&mut app.settings.tag_config.write.id3v1, "");
+            ui.checkbox(&mut app.settings.io.tag_config.write.id3v2, "");
+            ui.checkbox(&mut app.settings.io.tag_config.write.ape, "");
+            ui.checkbox(&mut app.settings.io.tag_config.write.id3v1, "");
             ui.end_row();
 
             ui.label("Remove on save");
-            ui.checkbox(&mut app.settings.tag_config.remove.id3v2, "");
-            ui.checkbox(&mut app.settings.tag_config.remove.ape, "");
-            ui.checkbox(&mut app.settings.tag_config.remove.id3v1, "");
+            ui.checkbox(&mut app.settings.io.tag_config.remove.id3v2, "");
+            ui.checkbox(&mut app.settings.io.tag_config.remove.ape, "");
+            ui.checkbox(&mut app.settings.io.tag_config.remove.id3v1, "");
             ui.end_row();
         });
 
@@ -44,7 +44,7 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         Id3v2Encoding::V23Iso8859_1,
     ] {
         ui.radio_value(
-            &mut app.settings.tag_config.id3v2_encoding,
+            &mut app.settings.io.tag_config.id3v2_encoding,
             enc,
             enc.label(),
         );
@@ -52,7 +52,7 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label("Default ID3v2 language (COMM/USLT/SYLT):");
         ui.add(
-            egui::TextEdit::singleline(&mut app.settings.tag_config.default_id3v2_lang)
+            egui::TextEdit::singleline(&mut app.settings.io.tag_config.default_id3v2_lang)
                 .desired_width(60.0)
                 .hint_text("eng"),
         );
@@ -61,39 +61,39 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.add_space(10.0);
     ui.separator();
     ui.checkbox(
-        &mut app.settings.preserve_mtime,
+        &mut app.settings.io.preserve_mtime,
         "Preserve file modification time (mtime) when saving tags",
     );
     ui.checkbox(
-        &mut app.settings.auto_save_on_batch,
+        &mut app.settings.io.auto_save_on_batch,
         "Auto-save tags immediately after edits, actions, and converters",
     );
     ui.checkbox(
-        &mut app.settings.auto_save_on_selection_change,
+        &mut app.settings.io.auto_save_on_selection_change,
         "Auto-save modified tracks when changing file selection",
     );
     ui.checkbox(
-        &mut app.settings.scan_subdirectories,
+        &mut app.settings.io.scan_subdirectories,
         "Scan subdirectories when opening folders",
     );
     ui.checkbox(
-        &mut app.settings.reload_last_folder_on_startup,
+        &mut app.settings.io.reload_last_folder_on_startup,
         "Reload last opened folder on startup",
     );
     ui.checkbox(
-        &mut app.settings.list_chapters_as_files,
+        &mut app.settings.io.list_chapters_as_files,
         "List chapters as separate files (MP4 / Matroska)",
     );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.strong("Filename Illegal Character Replacements:");
         if ui.small_button("Reset").clicked() {
-            app.settings.filename_char_replacements =
+            app.settings.io.filename_char_replacements =
                 crate::core::settings::default_filename_char_replacements();
         }
     });
     ui.horizontal_wrapped(|ui| {
-        for (src, repl) in &mut app.settings.filename_char_replacements {
+        for (src, repl) in &mut app.settings.io.filename_char_replacements {
             ui.label(egui::RichText::new(src.as_str()).monospace());
             ui.add(egui::TextEdit::singleline(repl).desired_width(28.0));
         }

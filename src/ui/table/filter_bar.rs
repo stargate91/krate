@@ -8,7 +8,7 @@ use crate::ui::table::filter_menu::{FilterMenuAction, render_filter_helper_menu_
 use crate::ui::{ActiveDialog, KrateApp};
 
 pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
-    if !app.settings.show_filter_bar {
+    if !app.settings.ui.show_filter_bar {
         return;
     }
 
@@ -26,7 +26,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .on_hover_text(s.filter_hide_bar)
                     .clicked()
                 {
-                    app.settings.show_filter_bar = false;
+                    app.settings.ui.show_filter_bar = false;
                     app.ws.view_dirty = true;
                 }
 
@@ -73,6 +73,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                         let row_w = (popup_w - 16.0).max(200.0);
                         let entries: Vec<_> = app
                             .settings
+                            .history
                             .filter_entries
                             .iter()
                             .filter(|e| !e.filter.trim().is_empty())
@@ -163,7 +164,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 }
                 if resp.changed() {
                     app.filter_dirty_for_history = true;
-                    if app.settings.filter_auto_apply {
+                    if app.settings.ui.filter_auto_apply {
                         app.ws.view_dirty = true;
                     }
                 }
@@ -196,7 +197,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     s,
                     "main_filter_helper",
                     true,
-                    app.settings.filter_auto_apply,
+                    app.settings.ui.filter_auto_apply,
                 ) {
                     match action {
                         FilterMenuAction::Insert { text, cursor_back } => {
@@ -208,7 +209,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                                 cursor_back,
                             );
                             app.filter_dirty_for_history = true;
-                            if app.settings.filter_auto_apply {
+                            if app.settings.ui.filter_auto_apply {
                                 app.ws.view_dirty = true;
                             }
                         }
@@ -216,8 +217,8 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                             open_manage_from_hist = true;
                         }
                         FilterMenuAction::ToggleAutoApply => {
-                            app.settings.filter_auto_apply = !app.settings.filter_auto_apply;
-                            if app.settings.filter_auto_apply {
+                            app.settings.ui.filter_auto_apply = !app.settings.ui.filter_auto_apply;
+                            if app.settings.ui.filter_auto_apply {
                                 app.ws.view_dirty = true;
                             }
                             app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -228,7 +229,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if open_manage_from_hist {
                     app.dialogs
                         .filter_history
-                        .open_with(&app.settings.filter_entries);
+                        .open_with(&app.settings.history.filter_entries);
                     app.dialogs.active = ActiveDialog::FilterHistory;
                 }
 
@@ -244,7 +245,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                 ui.separator();
                 if ui
-                    .checkbox(&mut app.settings.show_only_dirty, s.table_modified_only)
+                    .checkbox(&mut app.settings.ui.show_only_dirty, s.table_modified_only)
                     .changed()
                 {
                     app.ws.view_dirty = true;

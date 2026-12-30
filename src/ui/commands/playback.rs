@@ -3,7 +3,7 @@ use crate::ui::{KrateApp, split_command_args};
 
 impl KrateApp {
     pub fn launch_external_tool(&mut self, idx: usize) {
-        let Some(tool) = self.settings.external_tools.get(idx).cloned() else {
+        let Some(tool) = self.settings.presets.external_tools.get(idx).cloned() else {
             return;
         };
         let targets: Vec<&Track> = if tool.for_all_selected {

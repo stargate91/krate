@@ -1,4 +1,5 @@
 use crate::core::config_backup::{export_full_config_zip, import_full_config_zip};
+use crate::core::platform::{default_logs_dir, register_windows_explorer_menu};
 use crate::core::settings::AppSettings;
 use crate::ui::KrateApp;
 
@@ -116,6 +117,47 @@ impl KrateApp {
                 tracing::warn!(path = %path.display(), error = %e, "Failed importing config backup ZIP");
                 self.status_message = e;
             }
+        }
+    }
+
+    pub fn open_logs_folder(&mut self) {
+        let log_dir = default_logs_dir();
+        if let Err(e) = std::fs::create_dir_all(&log_dir) {
+            tracing::warn!(path = %log_dir.display(), error = %e, "Failed to create log dir");
+            self.status_message = format!("Failed to open logs folder: {e}");
+        } else if let Err(e) = open::that(&log_dir) {
+            tracing::warn!(path = %log_dir.display(), error = %e, "Failed to open log dir");
+            self.status_message = format!("Failed to open logs folder: {e}");
+        }
+    }
+
+    pub fn toggle_windows_explorer_menu(&mut self, enable: bool) {
+        match register_windows_explorer_menu(enable) {
+            Ok(()) => {
+                self.status_message = if enable {
+                    "Explorer context menu registered.".to_string()
+                } else {
+                    "Explorer context menu removed.".to_string()
+                };
+            }
+            Err(e) => {
+                tracing::warn!(enable, error = %e, "Failed updating Explorer context menu");
+                self.status_message = e;
+            }
+        }
+    }
+
+    pub fn pick_favorite_directory_dialog(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            self.settings.presets.favorite_directory = Some(dir.display().to_string());
+        }
+    }
+
+    pub fn add_library_include_dir_dialog(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder()
+            && !self.settings.io.library_include_dirs.contains(&dir)
+        {
+            self.settings.io.library_include_dirs.push(dir);
         }
     }
 }

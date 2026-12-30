@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::core::i18n::Locale;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColumnId {
     Dirty,
@@ -294,5 +296,87 @@ pub struct ViewRefreshOpts<'a> {
     pub show_only_dirty: bool,
     pub column_defs: &'a [ColumnDef],
     pub natural_sorting: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_editor_panel_width() -> f32 {
+    310.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    pub theme: ThemeMode,
+    pub locale: Locale,
+    pub column_defs: Vec<ColumnDef>,
+    pub tag_panel_fields: Vec<TagPanelFieldDef>,
+    pub show_filter_bar: bool,
+    pub filter_auto_apply: bool,
+    pub show_tag_panel: bool,
+    pub natural_sorting: bool,
+    pub show_grid_lines: bool,
+    #[serde(default = "default_editor_panel_width")]
+    pub editor_panel_width: f32,
+    pub show_only_dirty: bool,
+    #[serde(default = "default_true")]
+    pub cover_keep_aspect_ratio: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Dark,
+            locale: Locale::En,
+            column_defs: default_column_defs(),
+            tag_panel_fields: default_tag_panel_fields(),
+            show_filter_bar: true,
+            filter_auto_apply: true,
+            show_tag_panel: true,
+            natural_sorting: false,
+            show_grid_lines: true,
+            editor_panel_width: 310.0,
+            show_only_dirty: false,
+            cover_keep_aspect_ratio: true,
+        }
+    }
+}
+
+impl UiSettings {
+    pub fn normalize(&mut self) {
+        if self.editor_panel_width < 220.0 {
+            tracing::warn!(
+                width = self.editor_panel_width,
+                "Invalid editor_panel_width; resetting to 310.0"
+            );
+            self.editor_panel_width = 310.0;
+        }
+        if self.column_defs.is_empty() {
+            tracing::warn!("Settings column_defs was empty; restoring defaults");
+            self.column_defs = default_column_defs();
+        }
+        if self.tag_panel_fields.is_empty()
+            || self.tag_panel_fields == legacy_default_tag_panel_fields()
+        {
+            self.tag_panel_fields = default_tag_panel_fields();
+        }
+    }
+
+    pub fn reset_columns(&mut self) {
+        self.column_defs = default_column_defs();
+    }
+}
+
+impl<'a> From<&'a UiSettings> for ViewRefreshOpts<'a> {
+    fn from(ui: &'a UiSettings) -> Self {
+        Self {
+            show_filter_bar: ui.show_filter_bar,
+            show_only_dirty: ui.show_only_dirty,
+            column_defs: &ui.column_defs,
+            natural_sorting: ui.natural_sorting,
+        }
+    }
 }
 

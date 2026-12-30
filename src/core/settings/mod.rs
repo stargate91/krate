@@ -6,18 +6,17 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::core::actions::{ActionGroup, default_action_groups};
-use crate::core::i18n::Locale;
 use crate::core::numbering::NumberingOptions;
 
-pub use tag_config::{FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags};
+pub use tag_config::{
+    FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags, TagIoSettings,
+    default_filename_char_replacements,
+};
 pub use ui_prefs::{
     ColumnDef, ColumnId, FieldSize, GENRE_PRESETS, TagInputKind, TagPanelFieldDef, ThemeMode,
-    ViewRefreshOpts, default_column_defs, default_tag_panel_fields, legacy_default_tag_panel_fields,
+    UiSettings, ViewRefreshOpts, default_column_defs, default_tag_panel_fields,
+    legacy_default_tag_panel_fields,
 };
-
-fn default_true() -> bool {
-    true
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct FilterHistoryEntry {
@@ -34,25 +33,9 @@ pub struct ExternalToolDef {
     pub for_all_selected: bool,
 }
 
-pub fn default_filename_char_replacements() -> Vec<(String, String)> {
-    ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
-        .into_iter()
-        .map(|c| (c.to_string(), "_".to_string()))
-        .collect()
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppSettings {
-    pub theme: ThemeMode,
-    pub column_defs: Vec<ColumnDef>,
-    pub tag_panel_fields: Vec<TagPanelFieldDef>,
-    pub custom_genres: Vec<String>,
-    pub use_only_custom_genres: bool,
-    pub show_filter_bar: bool,
-    pub filter_auto_apply: bool,
-    pub filter_history: Vec<String>,
-    #[serde(default)]
-    pub filter_entries: Vec<FilterHistoryEntry>,
+#[serde(default)]
+pub struct PatternToolSettings {
     pub tag_to_filename_pattern: String,
     pub filename_to_tag_pattern: String,
     pub f2f_from_pattern: String,
@@ -61,50 +44,13 @@ pub struct AppSettings {
     pub t2t_pattern: String,
     pub text_to_tag_pattern: String,
     pub pad_track_in_pattern: bool,
-    pub prune_empty_dirs_on_move: bool,
-    pub move_companion_files_on_rename: bool,
-    pub filename_char_replacements: Vec<(String, String)>,
-    pub last_folder: Option<String>,
-    pub reload_last_folder_on_startup: bool,
-    pub scan_subdirectories: bool,
-    pub auto_save_on_batch: bool,
-    pub auto_save_on_selection_change: bool,
-    pub show_tag_panel: bool,
-    pub natural_sorting: bool,
-    pub show_grid_lines: bool,
-    pub recent_folders: Vec<String>,
-    pub favorite_directory: Option<String>,
-    pub list_chapters_as_files: bool,
-    pub library_enabled: bool,
-    pub library_include_dirs: Vec<std::path::PathBuf>,
-    pub editor_panel_width: f32,
-    pub show_only_dirty: bool,
-    #[serde(default = "default_true")]
-    pub cover_keep_aspect_ratio: bool,
-    pub tag_config: TagConfig,
-    pub preserve_mtime: bool,
-    pub field_mappings: Vec<FieldMappingRule>,
-    pub pattern_history: Vec<String>,
-    pub favorite_patterns: Vec<String>,
-    pub external_tools: Vec<ExternalToolDef>,
     pub playlist_batch_pattern: String,
-    pub locale: Locale,
-    pub action_groups: Vec<ActionGroup>,
     pub numbering_options: NumberingOptions,
 }
 
-impl Default for AppSettings {
+impl Default for PatternToolSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Dark,
-            column_defs: default_column_defs(),
-            tag_panel_fields: default_tag_panel_fields(),
-            custom_genres: Vec::new(),
-            use_only_custom_genres: false,
-            show_filter_bar: true,
-            filter_auto_apply: true,
-            filter_history: Vec::new(),
-            filter_entries: Vec::new(),
             tag_to_filename_pattern: "%track% - %artist% - %title%".to_string(),
             filename_to_tag_pattern: "%track% - %artist% - %title%".to_string(),
             f2f_from_pattern: "%track% - %artist% - %title%".to_string(),
@@ -113,58 +59,51 @@ impl Default for AppSettings {
             t2t_pattern: "%artist%".to_string(),
             text_to_tag_pattern: "%artist%;%album%;%track%;%title%".to_string(),
             pad_track_in_pattern: true,
-            prune_empty_dirs_on_move: false,
-            move_companion_files_on_rename: false,
-            filename_char_replacements: default_filename_char_replacements(),
-            last_folder: None,
-            reload_last_folder_on_startup: false,
-            scan_subdirectories: true,
-            auto_save_on_batch: false,
-            auto_save_on_selection_change: false,
-            show_tag_panel: true,
-            natural_sorting: false,
-            show_grid_lines: true,
-            recent_folders: Vec::new(),
-            favorite_directory: None,
-            list_chapters_as_files: false,
-            library_enabled: true,
-            library_include_dirs: Vec::new(),
-            editor_panel_width: 310.0,
-            show_only_dirty: false,
-            cover_keep_aspect_ratio: true,
-            tag_config: TagConfig::default(),
-            preserve_mtime: false,
-            field_mappings: Vec::new(),
-            pattern_history: Vec::new(),
-            favorite_patterns: vec![
-                "%track% - %artist% - %title%".to_string(),
-                "%artist%/[%year% - ]%album%/$num(%track%,2) - %title%".to_string(),
-            ],
-            external_tools: Vec::new(),
             playlist_batch_pattern: "%album%.m3u8".to_string(),
-            locale: Locale::En,
-            action_groups: default_action_groups(),
             numbering_options: NumberingOptions::default(),
         }
     }
 }
 
-impl AppSettings {
-    /// Pure in-memory normalization (performs no filesystem I/O).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserPresetSettings {
+    pub custom_genres: Vec<String>,
+    pub use_only_custom_genres: bool,
+    pub action_groups: Vec<ActionGroup>,
+    pub external_tools: Vec<ExternalToolDef>,
+    pub favorite_directory: Option<String>,
+    pub favorite_patterns: Vec<String>,
+}
+
+impl Default for UserPresetSettings {
+    fn default() -> Self {
+        Self {
+            custom_genres: Vec::new(),
+            use_only_custom_genres: false,
+            action_groups: default_action_groups(),
+            external_tools: Vec::new(),
+            favorite_directory: None,
+            favorite_patterns: vec![
+                "%track% - %artist% - %title%".to_string(),
+                "%artist%/[%year% - ]%album%/$num(%track%,2) - %title%".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MruHistorySettings {
+    pub last_folder: Option<String>,
+    pub recent_folders: Vec<String>,
+    pub filter_history: Vec<String>,
+    pub filter_entries: Vec<FilterHistoryEntry>,
+    pub pattern_history: Vec<String>,
+}
+
+impl MruHistorySettings {
     pub fn normalize(&mut self) {
-        if self.editor_panel_width < 220.0 {
-            tracing::warn!(width = self.editor_panel_width, "Invalid editor_panel_width; resetting to 310.0");
-            self.editor_panel_width = 310.0;
-        }
-        if self.column_defs.is_empty() {
-            tracing::warn!("Settings column_defs was empty; restoring defaults");
-            self.column_defs = default_column_defs();
-        }
-        if self.tag_panel_fields.is_empty()
-            || self.tag_panel_fields == legacy_default_tag_panel_fields()
-        {
-            self.tag_panel_fields = default_tag_panel_fields();
-        }
         if self.filter_entries.is_empty() && !self.filter_history.is_empty() {
             self.filter_entries = self
                 .filter_history
@@ -245,9 +184,48 @@ impl AppSettings {
         self.recent_folders.insert(0, s);
         self.recent_folders.truncate(10);
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    #[serde(flatten)]
+    pub ui: UiSettings,
+    #[serde(flatten)]
+    pub io: TagIoSettings,
+    #[serde(flatten)]
+    pub patterns: PatternToolSettings,
+    #[serde(flatten)]
+    pub presets: UserPresetSettings,
+    #[serde(flatten)]
+    pub history: MruHistorySettings,
+}
+
+impl AppSettings {
+    /// Pure in-memory normalization (performs no filesystem I/O).
+    pub fn normalize(&mut self) {
+        self.ui.normalize();
+        self.history.normalize();
+    }
+
+    pub fn sync_filter_history_strings(&mut self) {
+        self.history.sync_filter_history_strings();
+    }
+
+    pub fn record_pattern_history(&mut self, pattern: &str) {
+        self.history.record_pattern_history(pattern);
+    }
+
+    pub fn record_filter_history(&mut self, query: &str) {
+        self.history.record_filter_history(query);
+    }
+
+    pub fn record_recent_folder(&mut self, folder: &Path) {
+        self.history.record_recent_folder(folder);
+    }
 
     pub fn reset_columns(&mut self) {
-        self.column_defs = default_column_defs();
+        self.ui.reset_columns();
     }
 
     pub fn export_settings_json(&self) -> Result<String, String> {
@@ -264,12 +242,6 @@ impl AppSettings {
 
 impl<'a> From<&'a AppSettings> for ViewRefreshOpts<'a> {
     fn from(s: &'a AppSettings) -> Self {
-        Self {
-            show_filter_bar: s.show_filter_bar,
-            show_only_dirty: s.show_only_dirty,
-            column_defs: &s.column_defs,
-            natural_sorting: s.natural_sorting,
-        }
+        ViewRefreshOpts::from(&s.ui)
     }
 }
-

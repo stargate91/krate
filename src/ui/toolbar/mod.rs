@@ -148,7 +148,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui,
                 IconKind::Star,
                 true,
-                app.settings.favorite_directory.is_some(),
+                app.settings.presets.favorite_directory.is_some(),
                 None,
             )
             .on_hover_text("Favorite Directory (Ctrl+M)")
@@ -159,7 +159,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             if compact_icon_button(
                 ui,
                 IconKind::Explorer,
-                has_selection || app.settings.last_folder.is_some(),
+                has_selection || app.settings.history.last_folder.is_some(),
                 false,
                 None,
             )
@@ -188,26 +188,26 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui,
                 IconKind::TagPanel,
                 true,
-                app.settings.show_tag_panel,
+                app.settings.ui.show_tag_panel,
                 None,
             )
             .on_hover_text("Tag Panel (Ctrl+Q)")
             .clicked()
             {
-                app.settings.show_tag_panel = !app.settings.show_tag_panel;
+                app.settings.ui.show_tag_panel = !app.settings.ui.show_tag_panel;
             }
             if compact_icon_button(
                 ui,
                 IconKind::Filter,
                 true,
-                app.settings.show_filter_bar,
+                app.settings.ui.show_filter_bar,
                 None,
             )
             .on_hover_text("Filter (F3)")
             .clicked()
             {
-                app.settings.show_filter_bar = !app.settings.show_filter_bar;
-                if app.settings.show_filter_bar {
+                app.settings.ui.show_filter_bar = !app.settings.ui.show_filter_bar;
+                if app.settings.ui.show_filter_bar {
                     app.filter_focus_requested = true;
                 }
                 app.ws.view_dirty = true;
@@ -221,7 +221,7 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             if compact_icon_button(
                 ui,
                 IconKind::Refresh,
-                !app.last_scan_paths.is_empty() || app.settings.last_folder.is_some(),
+                !app.last_scan_paths.is_empty() || app.settings.history.last_folder.is_some(),
                 false,
                 None,
             )
@@ -298,16 +298,16 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (theme_icon, next_theme) = match app.settings.theme {
+                let (theme_icon, next_theme) = match app.settings.ui.theme {
                     ThemeMode::Dark => (IconKind::ThemeDark, ThemeMode::Light),
                     ThemeMode::Light => (IconKind::ThemeLight, ThemeMode::System),
                     ThemeMode::System => (IconKind::ThemeSystem, ThemeMode::Dark),
                 };
                 if compact_icon_button(ui, theme_icon, true, false, None)
-                    .on_hover_text(format!("{} ({})", s.tip_theme, s.theme_label(app.settings.theme)))
+                    .on_hover_text(format!("{} ({})", s.tip_theme, s.theme_label(app.settings.ui.theme)))
                     .clicked()
                 {
-                    app.settings.theme = next_theme;
+                    app.settings.ui.theme = next_theme;
                     apply_theme(&ctx, next_theme);
                 }
                 if compact_icon_button(ui, IconKind::Options, true, false, None)

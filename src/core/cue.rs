@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-fn resolve_cue_entry(base_dir: Option<&Path>, raw: &str) -> PathBuf {
+pub(crate) fn resolve_cue_entry(base_dir: Option<&Path>, raw: &str) -> PathBuf {
     let cleaned = raw.trim();
     let p = Path::new(cleaned);
     if p.is_absolute() {

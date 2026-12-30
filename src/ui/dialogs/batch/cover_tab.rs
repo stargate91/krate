@@ -62,8 +62,8 @@ pub(super) fn show_cover_actions_tab(app: &mut KrateApp, s: &Strings, ui: &mut e
         "single_cov",
         &mut app.dialogs.batch.cover,
         Some(PatternFieldCtx {
-            history: &app.settings.pattern_history,
-            favorites: &mut app.settings.favorite_patterns,
+            history: &app.settings.history.pattern_history,
+            favorites: &mut app.settings.presets.favorite_patterns,
         }),
     );
 

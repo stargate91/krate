@@ -19,14 +19,20 @@ pub(super) fn show_action_groups_window(
     open: &mut bool,
     should_apply_groups: &mut Vec<ActionGroup>,
 ) {
-    let groups_len = app.settings.action_groups.len();
+    let groups_len = app.settings.presets.action_groups.len();
     if app.dialogs.batch.selected_group_idx >= groups_len && groups_len > 0 {
         app.dialogs.batch.selected_group_idx = groups_len - 1;
     }
 
     let mut close_clicked = false;
     let mut edit_idx: Option<usize> = None;
-    let checked_count = app.settings.action_groups.iter().filter(|g| g.enabled).count();
+    let checked_count = app
+        .settings
+        .presets
+        .action_groups
+        .iter()
+        .filter(|g| g.enabled)
+        .count();
 
     dialog_shell(
         ctx,
@@ -43,21 +49,21 @@ pub(super) fn show_action_groups_window(
             ui.horizontal(|ui| {
                 ui.menu_button("Utils", |ui| {
                     if ui.button("Check all").clicked() {
-                        for g in &mut app.settings.action_groups {
+                        for g in &mut app.settings.presets.action_groups {
                             g.enabled = true;
                         }
                         app.ui_rev = app.ui_rev.wrapping_add(1);
                         ui.close();
                     }
                     if ui.button("Uncheck all").clicked() {
-                        for g in &mut app.settings.action_groups {
+                        for g in &mut app.settings.presets.action_groups {
                             g.enabled = false;
                         }
                         app.ui_rev = app.ui_rev.wrapping_add(1);
                         ui.close();
                     }
                     if ui.button("Invert selection").clicked() {
-                        for g in &mut app.settings.action_groups {
+                        for g in &mut app.settings.presets.action_groups {
                             g.enabled = !g.enabled;
                         }
                         app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -85,7 +91,7 @@ pub(super) fn show_action_groups_window(
                     }
                     ui.separator();
                     if ui.button(s.grp_defaults).clicked() {
-                        app.settings.action_groups = default_action_groups();
+                        app.settings.presets.action_groups = default_action_groups();
                         app.dialogs.batch.selected_group_idx = 0;
                         app.dialogs.batch.draft.cancel_group_draft();
                         app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -102,7 +108,7 @@ pub(super) fn show_action_groups_window(
                         .on_disabled_hover_text("Check one or more action groups to apply")
                         .clicked()
                     {
-                        for g in &app.settings.action_groups {
+                        for g in &app.settings.presets.action_groups {
                             if g.enabled {
                                 should_apply_groups.push(g.clone());
                             }
@@ -150,7 +156,7 @@ pub(super) fn show_action_groups_window(
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.set_min_size(egui::vec2(iw, ih));
                                 krate_scroll_vertical_fill(ui, "action_groups_list", ih, |ui| {
-                                    for (idx, grp) in app.settings.action_groups.iter_mut().enumerate() {
+                                    for (idx, grp) in app.settings.presets.action_groups.iter_mut().enumerate() {
                                         let selected = app.dialogs.batch.selected_group_idx == idx;
                                         ui.horizontal(|ui| {
                                             if ui.checkbox(&mut grp.enabled, "").changed() {
@@ -205,7 +211,7 @@ pub(super) fn show_action_groups_window(
                         .on_hover_text("Move up")
                         .clicked()
                     {
-                        app.settings.action_groups.swap(sel, sel - 1);
+                        app.settings.presets.action_groups.swap(sel, sel - 1);
                         app.dialogs.batch.selected_group_idx = sel - 1;
                         app.ui_rev = app.ui_rev.wrapping_add(1);
                     }
@@ -217,7 +223,7 @@ pub(super) fn show_action_groups_window(
                     .on_hover_text("Move down")
                     .clicked()
                     {
-                        app.settings.action_groups.swap(sel, sel + 1);
+                        app.settings.presets.action_groups.swap(sel, sel + 1);
                         app.dialogs.batch.selected_group_idx = sel + 1;
                         app.ui_rev = app.ui_rev.wrapping_add(1);
                     }
@@ -227,7 +233,7 @@ pub(super) fn show_action_groups_window(
     );
 
     if let Some(idx) = edit_idx
-        && let Some(grp) = app.settings.action_groups.get(idx).cloned()
+        && let Some(grp) = app.settings.presets.action_groups.get(idx).cloned()
     {
         app.dialogs.batch.error = None;
         app.dialogs.batch.draft.start_edit_group_draft(idx, &grp);

@@ -183,7 +183,7 @@ pub(super) fn dispatch_cover_ctx_action(
             app.dialogs.cover_desc_dialog = Some((idx, cur));
         }
         CoverCtxAction::ToggleAspectRatio => {
-            app.settings.cover_keep_aspect_ratio = !app.settings.cover_keep_aspect_ratio;
+            app.settings.ui.cover_keep_aspect_ratio = !app.settings.ui.cover_keep_aspect_ratio;
             app.ui_rev = app.ui_rev.wrapping_add(1);
         }
     }

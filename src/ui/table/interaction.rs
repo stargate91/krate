@@ -101,7 +101,7 @@ pub(super) fn handle_row_selection(
     ctrl: bool,
     shift: bool,
 ) {
-    let prev_sel = (app.settings.auto_save_on_selection_change && !app.worker_status.saving)
+    let prev_sel = (app.settings.io.auto_save_on_selection_change && !app.worker_status.saving)
         .then(|| app.ws.selected_ids.clone());
     app.ws
         .select_row_with_modifiers(vis_idx, track_id, ctrl, shift);

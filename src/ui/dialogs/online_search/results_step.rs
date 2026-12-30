@@ -26,6 +26,7 @@ pub(super) fn dispatch_fetch_release(
         web_sources: app.definitions.web_sources.clone(),
         cache_db_path: app
             .settings
+            .io
             .library_enabled
             .then(crate::core::platform::default_library_db_path),
     });
@@ -82,10 +83,8 @@ pub(super) fn render_step_results_list(
                 .on_hover_text("Open selected release page in browser")
                 .clicked()
                 && let Some(url) = preview_url_opt
-                && let Err(e) = open::that(&url)
             {
-                tracing::warn!(url = %url, error = %e, "Failed opening preview URL");
-                app.dialogs.online.error = Some(format!("Failed opening preview URL: {e}"));
+                app.open_online_preview_url(&url);
             }
 
             dialog_footer(ui, |ui| {

@@ -14,6 +14,7 @@ mod id3v2;
 mod inspect;
 mod mapping;
 pub mod matroska;
+mod md5;
 mod mp4;
 mod read;
 mod vorbis;

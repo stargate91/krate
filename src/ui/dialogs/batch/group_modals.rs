@@ -270,8 +270,8 @@ pub(super) fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui
                     &mut app.dialogs.batch.draft.editing_step_custom_target,
                     &app.definitions.export_templates,
                     Some(PatternFieldCtx {
-                        history: &app.settings.pattern_history,
-                        favorites: &mut app.settings.favorite_patterns,
+                        history: &app.settings.history.pattern_history,
+                        favorites: &mut app.settings.presets.favorite_patterns,
                     }),
                 );
             }
@@ -288,6 +288,7 @@ pub(super) fn show_step_editor_modal(app: &mut KrateApp, s: &Strings, ctx: &egui
 pub(super) fn render_group_preview_panel(app: &mut KrateApp, s: &Strings, ui: &mut egui::Ui) {
     let Some(grp) = app
         .settings
+        .presets
         .action_groups
         .get(app.dialogs.batch.selected_group_idx)
         .cloned()
@@ -300,7 +301,7 @@ pub(super) fn render_group_preview_panel(app: &mut KrateApp, s: &Strings, ui: &m
     let preview_res = {
         let ws = &app.ws;
         let grp_ref = &cache_key.1;
-        app.dialogs.batch_group_preview.get_or_compute(cache_key.clone(), || {
+        app.dialogs.batch.group_preview.get_or_compute(cache_key.clone(), || {
             let targets = ws.target_tracks_for_tool();
             preview_action_group(&targets, grp_ref)
         })

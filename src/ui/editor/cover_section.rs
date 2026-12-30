@@ -77,7 +77,7 @@ pub(super) fn render_cover_section(
 
     let summary = app.summarize_selected_cover();
     let ctx = ui.ctx().clone();
-    let keep_aspect = app.settings.cover_keep_aspect_ratio;
+    let keep_aspect = app.settings.ui.cover_keep_aspect_ratio;
     let box_max = 118.0;
     let placeholder_size = 104.0;
 

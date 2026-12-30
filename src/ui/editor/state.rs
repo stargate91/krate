@@ -61,7 +61,7 @@ pub(super) fn sync_editor_buffers(
 
     editor.extra_dirty = selected.iter().any(|t| !t.extra_diffs().is_empty());
 
-    for def in &settings.tag_panel_fields {
+    for def in &settings.ui.tag_panel_fields {
         let key = def.field_name.trim().to_ascii_uppercase();
         if key.is_empty() {
             continue;
@@ -213,8 +213,8 @@ pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, la
 }
 
 pub(super) fn collect_genre_options(app: &KrateApp) -> Vec<String> {
-    let mut out: Vec<String> = app.settings.custom_genres.clone();
-    if !app.settings.use_only_custom_genres {
+    let mut out: Vec<String> = app.settings.presets.custom_genres.clone();
+    if !app.settings.presets.use_only_custom_genres {
         for &g in GENRE_PRESETS {
             if !out.iter().any(|existing| existing.eq_ignore_ascii_case(g)) {
                 out.push(g.to_string());

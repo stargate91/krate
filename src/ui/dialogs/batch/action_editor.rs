@@ -330,9 +330,7 @@ pub(super) fn render_batch_action_editor(
                             &mut pat_ctx,
                         );
                         if ui.small_button("Browse...").clicked()
-                            && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Text / Lyrics", &["txt", "lrc", "nfo", "csv"])
-                                .pick_file()
+                            && let Some(path) = crate::ui::commands::pick_text_or_lyrics_file_dialog()
                         {
                             *file_pattern = path.display().to_string();
                         }

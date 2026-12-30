@@ -22,7 +22,7 @@ use state::{
 };
 
 pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
-    if !app.settings.show_tag_panel {
+    if !app.settings.ui.show_tag_panel {
         return;
     }
     if app.editor.sync_needed {
@@ -34,7 +34,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     let panel_resp = egui::Panel::left("left_tag_editor")
         .resizable(true)
-        .default_size(app.settings.editor_panel_width)
+        .default_size(app.settings.ui.editor_panel_width)
         .min_size(240.0)
         .max_size(480.0)
         .show(ui, |ui| {
@@ -84,6 +84,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
                 let visible_indices: Vec<usize> = app
                     .settings
+                    .ui
                     .tag_panel_fields
                     .iter()
                     .enumerate()
@@ -97,7 +98,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         let row_start = i;
                         let mut row_weight_sum = 0.0f32;
                         while i < visible_indices.len() {
-                            let sz = app.settings.tag_panel_fields[visible_indices[i]].size;
+                            let sz = app.settings.ui.tag_panel_fields[visible_indices[i]].size;
                             if sz == FieldSize::Full {
                                 if i == row_start {
                                     i += 1;
@@ -115,7 +116,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                         let row_len = i - row_start;
                         if row_len == 1 {
                             let idx = visible_indices[row_start];
-                            let sz = app.settings.tag_panel_fields[idx].size;
+                            let sz = app.settings.ui.tag_panel_fields[idx].size;
                             if sz == FieldSize::Full {
                                 if render_panel_field(app, ui, idx, dirty_color) {
                                     any_field_changed = true;
@@ -144,7 +145,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                                 for pos in row_start..i {
                                     let idx = visible_indices[pos];
                                     let w = (usable_w
-                                        * (app.settings.tag_panel_fields[idx].size.row_weight()
+                                        * (app.settings.ui.tag_panel_fields[idx].size.row_weight()
                                             / norm))
                                         .max(40.0);
                                     ui.vertical(|ui| {
@@ -172,7 +173,7 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             });
         });
 
-    app.settings.editor_panel_width = panel_resp.response.rect.width();
+    app.settings.ui.editor_panel_width = panel_resp.response.rect.width();
 }
 
 fn render_panel_field(
@@ -182,17 +183,17 @@ fn render_panel_field(
     dirty_color: egui::Color32,
 ) -> bool {
     let s = app.strings();
-    let kind = app.settings.tag_panel_fields[field_idx].kind;
-    let desired_rows = app.settings.tag_panel_fields[field_idx].desired_rows;
+    let kind = app.settings.ui.tag_panel_fields[field_idx].kind;
+    let desired_rows = app.settings.ui.tag_panel_fields[field_idx].desired_rows;
     if kind == TagInputKind::Heading {
         ui.add_space(4.0);
-        ui.strong(&app.settings.tag_panel_fields[field_idx].label);
+        ui.strong(&app.settings.ui.tag_panel_fields[field_idx].label);
         ui.separator();
         return false;
     }
 
     if kind == TagInputKind::ReadOnlyInfo {
-        let def = &app.settings.tag_panel_fields[field_idx];
+        let def = &app.settings.ui.tag_panel_fields[field_idx];
         let expr = if !def.default_value.trim().is_empty() {
             def.default_value.as_str()
         } else {
@@ -228,11 +229,11 @@ fn render_panel_field(
         return false;
     }
 
-    let key = app.settings.tag_panel_fields[field_idx]
+    let key = app.settings.ui.tag_panel_fields[field_idx]
         .field_name
         .trim()
         .to_ascii_uppercase();
-    let label = field_display_label(app, &app.settings.tag_panel_fields[field_idx]);
+    let label = field_display_label(app, &app.settings.ui.tag_panel_fields[field_idx]);
     let dirty = is_field_dirty_in_selection(&app.editor, &key);
     let is_keep = app.editor.keep.get(&key).copied().unwrap_or(false);
 

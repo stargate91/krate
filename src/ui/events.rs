@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use eframe::egui;
 
 use crate::core::model::{CoverEdit, HistoryEntry, HistoryPayload};
-use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::KrateApp;
 use crate::worker::WorkerEvent;
 
 impl KrateApp {
@@ -54,8 +54,8 @@ impl KrateApp {
                     self.persistence.restored_drafts_count += self.apply_matching_drafts(&mut tracks);
                     self.ws.append_scanned_batch(
                         tracks,
-                        self.settings.show_filter_bar,
-                        self.settings.show_only_dirty,
+                        self.settings.ui.show_filter_bar,
+                        self.settings.ui.show_only_dirty,
                     );
                     self.worker_status.scan_done = scanned;
                     self.worker_status.scan_total = total;
@@ -368,14 +368,6 @@ impl KrateApp {
                     }
                 }
             }
-        }
-    }
-
-    pub(super) fn handle_close_guard(&mut self, ctx: &egui::Context) {
-        let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.dialogs.active = ActiveDialog::ConfirmClose;
         }
     }
 }

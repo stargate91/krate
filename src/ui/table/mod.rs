@@ -50,6 +50,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         let visible_cols: Vec<VisibleCol> = app
             .settings
+            .ui
             .column_defs
             .iter()
             .enumerate()
@@ -86,7 +87,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         let input = read_table_input(ui.ctx(), app.table.inline_edit.is_some());
         if let Some((delta, shift_arrow)) = input.arrow_move {
-            let prev_sel = (app.settings.auto_save_on_selection_change && !app.worker_status.saving)
+            let prev_sel = (app.settings.io.auto_save_on_selection_change && !app.worker_status.saving)
                 .then(|| app.ws.selected_ids.clone());
             if app.ws.step_selection_by(delta, shift_arrow).is_some() {
                 app.table.clear_cell_arm();
@@ -104,9 +105,9 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         let error_color = tokens.danger;
 
         let mut inline_edit = app.table.inline_edit.take();
-        let column_defs = &app.settings.column_defs;
-        let external_tools = &app.settings.external_tools;
-        let action_groups = &app.settings.action_groups;
+        let column_defs = &app.settings.ui.column_defs;
+        let external_tools = &app.settings.presets.external_tools;
+        let action_groups = &app.settings.presets.action_groups;
         let web_sources = &app.definitions.web_sources;
         let last_online_provider = &app.dialogs.online.last_provider;
         let any_dirty_in_selection = app
@@ -131,7 +132,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         let mut table = TableBuilder::new(ui)
             .id_salt("tracks_table")
-            .striped(app.settings.show_grid_lines)
+            .striped(app.settings.ui.show_grid_lines)
             .resizable(false)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
@@ -270,7 +271,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             table_bounds,
             &header_rects,
             &visible_cols,
-            &mut app.settings.column_defs,
+            &mut app.settings.ui.column_defs,
             &mut app.table.dragging_col_id,
         );
 
@@ -294,7 +295,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
         }
 
         if let Some(col_i) = header_out.sort_col_idx {
-            let col_def = app.settings.column_defs[col_i].clone();
+            let col_def = app.settings.ui.column_defs[col_i].clone();
             app.ws.push_sort_column(&col_def, input.shift_held);
         }
 

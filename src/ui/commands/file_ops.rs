@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use crate::core::export::render_playlist_bytes;
 use crate::core::model::Track;
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
+use super::export::write_playlist_with_dialog;
 use super::open_dialogs::file_dialog_in_last_dir;
 
 impl KrateApp {
@@ -39,28 +39,12 @@ impl KrateApp {
                 .map(|&i| &self.ws.tracks[i])
                 .collect()
         };
-        if tracks.is_empty() {
-            return;
-        }
-        let opts = &self.dialogs.export.playlist_opts;
-        let ext = opts.format.ext();
-        let dlg = file_dialog_in_last_dir(self.settings.last_folder.as_deref())
-            .set_file_name(format!("playlist.{ext}"))
-            .add_filter("Playlist", &[ext, "m3u8", "m3u", "pls"]);
-        let Some(dest) = dlg.save_file() else {
-            return;
-        };
-        let bytes = render_playlist_bytes(&tracks, &dest, opts);
-        match std::fs::write(&dest, bytes) {
-            Ok(()) => {
-                self.status_message =
-                    format!("Playlist saved ({} track(s)): {}", tracks.len(), dest.display());
-            }
-            Err(e) => {
-                tracing::warn!(path = %dest.display(), error = %e, "Failed writing playlist file");
-                self.status_message = format!("Playlist save failed: {e}");
-            }
-        }
+        write_playlist_with_dialog(
+            &tracks,
+            &self.dialogs.export.playlist_opts,
+            self.settings.history.last_folder.as_deref(),
+            &mut self.status_message,
+        );
     }
 
     pub fn strip_all_tags_selected(&mut self) {
@@ -97,7 +81,7 @@ impl KrateApp {
         if jobs.is_empty() {
             return;
         }
-        let dlg = file_dialog_in_last_dir(self.settings.last_folder.as_deref());
+        let dlg = file_dialog_in_last_dir(self.settings.history.last_folder.as_deref());
         if let Some(dest_dir) = dlg.pick_folder() {
             self.worker.send(WorkerCommand::CopyOrMoveTracks {
                 jobs,
