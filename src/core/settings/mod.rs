@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::core::actions::{ActionGroup, default_action_groups};
+use crate::core::export::PlaylistFormat;
 use crate::core::numbering::NumberingOptions;
 
 pub use tag_config::{
@@ -186,6 +187,114 @@ impl MruHistorySettings {
     }
 }
 
+fn default_true_settings() -> bool {
+    true
+}
+
+fn default_timeout_secs() -> u64 {
+    15
+}
+
+fn default_playlist_filename() -> String {
+    "%album%.m3u8".to_string()
+}
+
+fn default_playlist_title() -> String {
+    "%artist% - %title%".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralSettings {
+    pub window_title_pattern: String,
+    #[serde(default = "default_true_settings")]
+    pub autocomplete_in_tag_panel: bool,
+    pub auto_select_files: bool,
+    pub show_in_system_tray: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            window_title_pattern: String::new(),
+            autocomplete_in_tag_panel: true,
+            auto_select_files: false,
+            show_in_system_tray: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageSettings {
+    #[serde(default = "default_true_settings")]
+    pub confirm_delete_files: bool,
+    #[serde(default = "default_true_settings")]
+    pub confirm_remove_tags: bool,
+    pub notify_after_saving_tags: bool,
+    pub notify_after_removing_tags: bool,
+    pub notify_after_actions: bool,
+}
+
+impl Default for MessageSettings {
+    fn default() -> Self {
+        Self {
+            confirm_delete_files: true,
+            confirm_remove_tags: true,
+            notify_after_saving_tags: false,
+            notify_after_removing_tags: false,
+            notify_after_actions: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSettings {
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+    pub proxy_enabled: bool,
+    pub proxy_url: String,
+    pub user_agent: String,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            timeout_secs: 15,
+            proxy_enabled: false,
+            proxy_url: String::new(),
+            user_agent: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaylistSettings {
+    #[serde(default = "default_playlist_filename")]
+    pub default_filename_pattern: String,
+    pub format: PlaylistFormat,
+    #[serde(default = "default_true_settings")]
+    pub relative_paths: bool,
+    #[serde(default = "default_true_settings")]
+    pub write_extended_info: bool,
+    #[serde(default = "default_playlist_title")]
+    pub title_template: String,
+}
+
+impl Default for PlaylistSettings {
+    fn default() -> Self {
+        Self {
+            default_filename_pattern: default_playlist_filename(),
+            format: PlaylistFormat::M3u8,
+            relative_paths: true,
+            write_extended_info: true,
+            title_template: default_playlist_title(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -199,6 +308,14 @@ pub struct AppSettings {
     pub presets: UserPresetSettings,
     #[serde(flatten)]
     pub history: MruHistorySettings,
+    #[serde(flatten)]
+    pub general: GeneralSettings,
+    #[serde(flatten)]
+    pub messages: MessageSettings,
+    #[serde(flatten)]
+    pub network: NetworkSettings,
+    #[serde(flatten)]
+    pub playlist: PlaylistSettings,
 }
 
 impl AppSettings {

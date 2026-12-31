@@ -35,7 +35,6 @@ pub(super) fn dispatch_search(app: &mut KrateApp) {
         album: app.dialogs.online.album_query.clone(),
         discogs_mode: app.dialogs.online.discogs_mode,
         itunes_opts: app.dialogs.online.itunes_opts.clone(),
-        bandcamp_opts: app.dialogs.online.bandcamp_opts.clone(),
         sample_path,
         track_durations_secs,
         web_sources: app.definitions.web_sources.clone(),
@@ -77,7 +76,6 @@ pub(super) fn render_step_search_by(app: &mut KrateApp, s: &Strings, ui: &mut eg
                 app.dialogs.online.discogs_mode.secondary_hint(),
             ),
             OnlineProvider::MusicBrainz => (s.lbl_album_barcode, s.hint_album_barcode),
-            OnlineProvider::Bandcamp => ("Album / Track:", "album or track title"),
             _ => ("Album:", "album title"),
         };
         ui.horizontal(|ui| {

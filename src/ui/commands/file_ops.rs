@@ -8,30 +8,6 @@ use super::export::write_playlist_with_dialog;
 use super::open_dialogs::file_dialog_in_last_dir;
 
 impl KrateApp {
-    pub fn optimize_flac_selected(&mut self) {
-        let paths: Vec<PathBuf> = self
-            .ws
-            .target_tracks_for_tool()
-            .into_iter()
-            .filter(|t| {
-                t.path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
-            })
-            .map(|t| t.path.clone())
-            .collect();
-        if paths.is_empty() {
-            self.status_message = "No FLAC files selected to optimize.".to_string();
-            return;
-        }
-        let total = paths.len();
-        self.worker_status
-            .begin_io("Optimizing FLAC files...", total, true);
-        self.status_message = format!("Optimizing {total} FLAC file(s)...");
-        self.worker.send(WorkerCommand::OptimizeFlac { paths });
-    }
-
     pub fn save_playlist_quick(&mut self, selected_only: bool) {
         let tracks: Vec<&Track> = if selected_only {
             self.ws.selected_tracks_in_display_order()
@@ -61,7 +37,11 @@ impl KrateApp {
             return;
         }
         self.pending_strip_ids = ids;
-        self.dialogs.active = ActiveDialog::ConfirmStripTags;
+        if self.settings.messages.confirm_remove_tags {
+            self.dialogs.active = ActiveDialog::ConfirmStripTags;
+        } else {
+            self.confirm_strip_all_tags();
+        }
     }
 
     pub fn confirm_strip_all_tags(&mut self) {
@@ -124,7 +104,11 @@ impl KrateApp {
             return;
         }
         self.pending_delete_ids = ids;
-        self.dialogs.active = ActiveDialog::ConfirmDelete;
+        if self.settings.messages.confirm_delete_files {
+            self.dialogs.active = ActiveDialog::ConfirmDelete;
+        } else {
+            self.confirm_delete_tracks();
+        }
     }
 
     pub fn confirm_delete_tracks(&mut self) {

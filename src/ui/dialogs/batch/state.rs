@@ -10,7 +10,7 @@ type BatchSinglePreviewVal = (bool, Result<Vec<BatchPreviewChange>, String>);
 pub struct BatchDialogState {
     pub(in crate::ui) active_choice: QuickActionChoice,
     pub custom_target: String,
-    actions: [BatchAction; 19],
+    actions: [BatchAction; 18],
     last_cleanup_choice: QuickActionChoice,
     last_cover_choice: QuickActionChoice,
     last_export_is_playlist: bool,
@@ -100,7 +100,6 @@ impl BatchDialogState {
     pub fn apply_prefs(&mut self, p: BatchDialogPrefs) {
         self.custom_target = p.custom_target;
         self.actions[QuickActionChoice::CaseConversion.index()] = p.case;
-        self.actions[QuickActionChoice::TrimWhitespace.index()] = p.trim;
         self.actions[QuickActionChoice::Replace.index()] = p.replace;
         self.actions[QuickActionChoice::ReplaceWithRegex.index()] = p.regex;
         self.actions[QuickActionChoice::FormatValue.index()] = p.format;
@@ -122,8 +121,7 @@ impl BatchDialogState {
         self.selected_group_idx = p.selected_group_idx;
 
         self.active_choice = match p.tab_index {
-            0 | 11 => QuickActionChoice::CaseConversion,
-            1 => QuickActionChoice::TrimWhitespace,
+            0 | 1 | 11 => QuickActionChoice::CaseConversion,
             2 => QuickActionChoice::Replace,
             3 => QuickActionChoice::ReplaceWithRegex,
             4 => QuickActionChoice::FormatValue,
@@ -146,7 +144,6 @@ impl BatchDialogState {
     pub fn to_prefs(&self) -> BatchDialogPrefs {
         let tab_index = match self.active_choice {
             QuickActionChoice::CaseConversion => 0,
-            QuickActionChoice::TrimWhitespace => 1,
             QuickActionChoice::Replace => 2,
             QuickActionChoice::ReplaceWithRegex => 3,
             QuickActionChoice::FormatValue => 4,
@@ -185,7 +182,6 @@ impl BatchDialogState {
             tab_index,
             custom_target: self.custom_target.clone(),
             case: self.actions[QuickActionChoice::CaseConversion.index()].clone(),
-            trim: self.actions[QuickActionChoice::TrimWhitespace.index()].clone(),
             replace: self.actions[QuickActionChoice::Replace.index()].clone(),
             regex: self.actions[QuickActionChoice::ReplaceWithRegex.index()].clone(),
             format: self.actions[QuickActionChoice::FormatValue.index()].clone(),
@@ -218,6 +214,7 @@ mod tests {
         st.select_choice(QuickActionChoice::AdjustCover);
         st.set_active_action(BatchAction::Cover(CoverBatchAction::AdjustCover {
             max_dim: Some(800),
+            resize_mode: crate::core::cover_ops::CoverResizeMode::CropToSquare,
             target_format: CoverTargetFormat::Png,
             quality: 85,
             max_size_kb: Some(250),

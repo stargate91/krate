@@ -2,9 +2,8 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::core::actions::{BatchAction, CoverBatchAction};
-use crate::core::bandcamp::BandcampSearchOptions;
 use crate::core::discogs::DiscogsSearchMode;
-use crate::core::export::{ExportFormat, PlaylistOptions};
+use crate::core::export::PlaylistOptions;
 use crate::core::itunes::ItunesSearchOptions;
 use crate::core::online_types::{CoverResolution, OnlineImportFields, OnlineProvider};
 
@@ -13,7 +12,6 @@ use super::{LibraryDb, unix_now_secs};
 pub const UI_PREF_ONLINE_DIALOG: &str = "online_dialog";
 pub const UI_PREF_EXPORT_DIALOG: &str = "export_dialog";
 pub const UI_PREF_BATCH_DIALOG: &str = "batch_dialog";
-pub const UI_PREF_PLAYER: &str = "player";
 pub const UI_PREF_LAST_EDIT_FIELD: &str = "last_clicked_edit_field";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,7 +23,6 @@ pub struct OnlineDialogPrefs {
     pub apply_cover: bool,
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
-    pub bandcamp_opts: BandcampSearchOptions,
     pub import_fields: OnlineImportFields,
     #[serde(default)]
     pub cover_max_v1: bool,
@@ -35,10 +32,7 @@ pub struct OnlineDialogPrefs {
 pub struct ExportDialogPrefs {
     pub tab: usize,
     pub playlist_opts: PlaylistOptions,
-    pub format: ExportFormat,
-    pub custom_header: String,
     pub custom_row: String,
-    pub custom_footer: String,
     pub per_file: bool,
     pub per_file_expr: String,
     pub append: bool,
@@ -49,7 +43,6 @@ pub struct BatchDialogPrefs {
     pub tab_index: usize,
     pub custom_target: String,
     pub case: BatchAction,
-    pub trim: BatchAction,
     pub replace: BatchAction,
     pub regex: BatchAction,
     pub format: BatchAction,
@@ -62,11 +55,6 @@ pub struct BatchDialogPrefs {
     pub export_step: BatchAction,
     pub cover: CoverBatchAction,
     pub selected_group_idx: usize,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct PlayerPrefs {
-    pub volume: f32,
 }
 
 impl LibraryDb {

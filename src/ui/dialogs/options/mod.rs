@@ -1,6 +1,10 @@
+mod general_tab;
 mod genres_tab;
 mod library_tab;
 mod mappings_tab;
+mod messages_tab;
+mod networking_tab;
+mod playlist_tab;
 mod tag_panel_tab;
 mod tag_sources_tab;
 mod tags_tab;
@@ -14,9 +18,13 @@ use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
+use general_tab::show_general_tab;
 use genres_tab::show_genres_tab;
 use library_tab::show_library_tab;
 use mappings_tab::show_mappings_tab;
+use messages_tab::show_messages_tab;
+use networking_tab::show_networking_tab;
+use playlist_tab::show_playlist_tab;
 use tag_panel_tab::show_tag_panel_tab;
 use tag_sources_tab::show_tag_sources_tab;
 use tags_tab::show_tags_tab;
@@ -25,10 +33,14 @@ use tools_backup_tab::show_tools_backup_tab;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OptionsTab {
     #[default]
+    General,
     Tags,
     Mappings,
     TagPanel,
     Genres,
+    Messages,
+    Networking,
+    Playlist,
     TagSources,
     ToolsBackup,
     Library,
@@ -113,6 +125,11 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                             ui.selectable_value(
                                 &mut app.dialogs.options.tab,
+                                OptionsTab::General,
+                                "General",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
                                 OptionsTab::Tags,
                                 "Tags (MPEG / Encoding)",
                             );
@@ -133,13 +150,28 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                             );
                             ui.selectable_value(
                                 &mut app.dialogs.options.tab,
+                                OptionsTab::Messages,
+                                "Messages",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::Networking,
+                                "Networking",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
+                                OptionsTab::Playlist,
+                                "Playlist",
+                            );
+                            ui.selectable_value(
+                                &mut app.dialogs.options.tab,
                                 OptionsTab::TagSources,
                                 "Tag Sources",
                             );
                             ui.selectable_value(
                                 &mut app.dialogs.options.tab,
                                 OptionsTab::ToolsBackup,
-                                "Tools / Backup",
+                                "Tools",
                             );
                             if ui
                                 .selectable_value(
@@ -167,10 +199,14 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         let inner_h = ui.available_height().max(180.0);
                         ui.set_min_size(egui::vec2(inner_w, inner_h));
                         match app.dialogs.options.tab {
+                            OptionsTab::General => show_general_tab(app, ui),
                             OptionsTab::Tags => show_tags_tab(app, ui),
                             OptionsTab::Mappings => show_mappings_tab(app, ui),
                             OptionsTab::TagPanel => show_tag_panel_tab(app, ui),
                             OptionsTab::Genres => show_genres_tab(app, ui),
+                            OptionsTab::Messages => show_messages_tab(app, ui),
+                            OptionsTab::Networking => show_networking_tab(app, ui),
+                            OptionsTab::Playlist => show_playlist_tab(app, ui),
                             OptionsTab::TagSources => show_tag_sources_tab(app, ui),
                             OptionsTab::ToolsBackup => show_tools_backup_tab(app, ui),
                             OptionsTab::Library => show_library_tab(app, ui),

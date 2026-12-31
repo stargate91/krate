@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::core::library_db::{
-    BatchDialogPrefs, ExportDialogPrefs, LibraryDb, OnlineDialogPrefs, PlayerPrefs, TagDraftRecord,
+    BatchDialogPrefs, ExportDialogPrefs, LibraryDb, OnlineDialogPrefs, TagDraftRecord,
     UI_PREF_BATCH_DIALOG, UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG,
-    UI_PREF_PLAYER, WorkspaceSessionRecord, normalize_path_key,
+    WorkspaceSessionRecord, normalize_path_key,
 };
 use crate::core::settings::AppSettings;
 use crate::core::sort::SortColumnSpec;
@@ -83,7 +83,6 @@ fn load_legacy_ron_settings(storage: Option<&dyn eframe::Storage>) -> (AppSettin
 pub(super) fn bootstrap_app_state(
     storage: Option<&dyn eframe::Storage>,
     dialogs: &mut DialogState,
-    player: &mut crate::core::player::AudioPreviewPlayer,
     last_clicked_edit_field: &mut String,
 ) -> BootstrappedState {
     let mut state_db = match LibraryDb::open(&crate::core::platform::default_library_db_path()) {
@@ -123,9 +122,16 @@ pub(super) fn bootstrap_app_state(
     }
 
     dialogs.numbering.options = settings.patterns.numbering_options.clone();
+    dialogs.export.playlist_opts = crate::core::export::PlaylistOptions {
+        format: settings.playlist.format,
+        relative_paths: settings.playlist.relative_paths,
+        write_extended_info: settings.playlist.write_extended_info,
+        title_template: settings.playlist.title_template.clone(),
+    };
+    crate::core::online_http::configure_http_client(&settings.network);
     let mut initial_sort_stack = None;
     if let Some(ref db) = state_db {
-        apply_loaded_ui_prefs(db, dialogs, player, last_clicked_edit_field);
+        apply_loaded_ui_prefs(db, dialogs, last_clicked_edit_field);
         if let Ok(Some(sess)) = db.load_workspace_session()
             && !sess.sort_stack.is_empty()
         {
@@ -144,7 +150,6 @@ pub(super) fn bootstrap_app_state(
 pub(super) fn apply_loaded_ui_prefs(
     db: &LibraryDb,
     dialogs: &mut DialogState,
-    player: &mut crate::core::player::AudioPreviewPlayer,
     last_clicked_edit_field: &mut String,
 ) {
     if let Some(p) = db.get_ui_pref::<OnlineDialogPrefs>(UI_PREF_ONLINE_DIALOG) {
@@ -155,9 +160,6 @@ pub(super) fn apply_loaded_ui_prefs(
     }
     if let Some(p) = db.get_ui_pref::<BatchDialogPrefs>(UI_PREF_BATCH_DIALOG) {
         dialogs.batch.apply_prefs(p);
-    }
-    if let Some(p) = db.get_ui_pref::<PlayerPrefs>(UI_PREF_PLAYER) {
-        player.set_volume(p.volume);
     }
     if let Some(f) = db.get_ui_pref::<String>(UI_PREF_LAST_EDIT_FIELD)
         && !f.trim().is_empty()
@@ -246,9 +248,6 @@ impl KrateApp {
         let online_prefs = self.dialogs.online.to_prefs();
         let export_prefs = self.dialogs.export.to_prefs();
         let batch_prefs = self.dialogs.batch.to_prefs();
-        let player_prefs = PlayerPrefs {
-            volume: self.player.volume(),
-        };
         let last_edit = self.table.last_clicked_edit_field.clone();
 
         let Some(ref mut db) = self.persistence.db else {
@@ -268,9 +267,6 @@ impl KrateApp {
         }
         if let Err(e) = db.set_ui_pref(UI_PREF_BATCH_DIALOG, &batch_prefs) {
             tracing::warn!(error = %e, "Failed saving batch dialog prefs");
-        }
-        if let Err(e) = db.set_ui_pref(UI_PREF_PLAYER, &player_prefs) {
-            tracing::warn!(error = %e, "Failed saving player prefs");
         }
         if let Err(e) = db.set_ui_pref(UI_PREF_LAST_EDIT_FIELD, &last_edit) {
             tracing::warn!(error = %e, "Failed saving last_clicked_edit_field");

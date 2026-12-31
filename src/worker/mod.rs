@@ -10,7 +10,6 @@ use std::thread;
 use crate::core::actions::CoverBatchAction;
 pub use crate::core::actions::CoverModifyOp;
 use crate::core::actions::{run_cover_batch, run_cover_modify};
-use crate::core::bandcamp::BandcampSearchOptions;
 use crate::core::discogs::DiscogsSearchMode;
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::itunes::ItunesSearchOptions;
@@ -26,8 +25,8 @@ use crate::core::online_types::{
 use crate::core::websources::WebSourceDef;
 
 use fs_tasks::{
-    handle_copy_or_move, handle_delete_tracks, handle_move_exact, handle_optimize_flac,
-    handle_rename, handle_rename_directories, handle_strip_tags,
+    handle_copy_or_move, handle_delete_tracks, handle_move_exact, handle_rename,
+    handle_rename_directories, handle_strip_tags,
 };
 use library::WorkerLibraryState;
 use scan::{handle_reload_tracks, handle_save, handle_scan};
@@ -128,9 +127,6 @@ pub enum WorkerCommand {
         jobs: Vec<StripUndoJob>,
         undo_db_path: Option<PathBuf>,
     },
-    OptimizeFlac {
-        paths: Vec<PathBuf>,
-    },
     DeleteTracks {
         jobs: Vec<(u64, PathBuf)>,
     },
@@ -145,7 +141,6 @@ pub enum WorkerCommand {
         album: String,
         discogs_mode: DiscogsSearchMode,
         itunes_opts: ItunesSearchOptions,
-        bandcamp_opts: BandcampSearchOptions,
         sample_path: Option<PathBuf>,
         track_durations_secs: Vec<u64>,
         web_sources: Vec<WebSourceDef>,
@@ -159,7 +154,6 @@ pub enum WorkerCommand {
         mb_fetch_all_covers: bool,
         discogs_multi_cover: bool,
         itunes_opts: ItunesSearchOptions,
-        bandcamp_opts: BandcampSearchOptions,
         web_sources: Vec<WebSourceDef>,
         cache_db_path: Option<PathBuf>,
     },
@@ -270,11 +264,6 @@ pub enum WorkerEvent {
         failed: usize,
         cancelled: bool,
         undo_labels: Option<(Option<String>, Option<String>)>,
-    },
-    FlacOptimized {
-        optimized: usize,
-        skipped: usize,
-        failed: usize,
     },
     TracksDeleted {
         deleted_ids: Vec<u64>,
@@ -402,7 +391,6 @@ impl WorkerHandle {
                 | WorkerCommand::RenameDirectories { .. }
                 | WorkerCommand::MoveTracksExact { .. }
                 | WorkerCommand::StripAllTags { .. }
-                | WorkerCommand::OptimizeFlac { .. }
                 | WorkerCommand::DeleteTracks { .. }
                 | WorkerCommand::CopyOrMoveTracks { .. }
         ) {
@@ -575,9 +563,6 @@ fn dispatch_command(
             let removed = handle_strip_tags(jobs, undo_db_path, lib_state, cancel_io, emit);
             lib_state.sync_removals(&removed);
         }
-        WorkerCommand::OptimizeFlac { paths } => {
-            handle_optimize_flac(paths, cancel_io, emit);
-        }
         WorkerCommand::DeleteTracks { jobs } => {
             let removed = handle_delete_tracks(jobs, cancel_io, emit);
             lib_state.sync_removals(&removed);
@@ -596,7 +581,6 @@ fn dispatch_command(
             album,
             discogs_mode,
             itunes_opts,
-            bandcamp_opts,
             sample_path,
             track_durations_secs,
             web_sources,
@@ -608,7 +592,6 @@ fn dispatch_command(
                 album,
                 discogs_mode,
                 itunes_opts,
-                bandcamp_opts,
                 sample_path,
                 track_durations_secs,
                 web_sources,
@@ -631,7 +614,6 @@ fn dispatch_command(
             mb_fetch_all_covers,
             discogs_multi_cover,
             itunes_opts,
-            bandcamp_opts,
             web_sources,
             cache_db_path,
         } => {
@@ -643,7 +625,6 @@ fn dispatch_command(
                 mb_fetch_all_covers,
                 discogs_multi_cover,
                 itunes_opts,
-                bandcamp_opts,
                 web_sources,
             };
             lib_state.set_if_present(&cache_db_path);

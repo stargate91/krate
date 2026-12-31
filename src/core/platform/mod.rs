@@ -9,7 +9,7 @@ pub use clipboard::{
     decode_tags_clipboard_payload, encode_tags_clipboard_payload, paste_cover_from_clipboard,
     paste_tags_from_system_clipboard,
 };
-pub use os::{get_volume_label, register_windows_explorer_menu, system_ansi_code_page};
+pub use os::{get_volume_label, system_ansi_code_page};
 pub use paths::{
     app_config_dir, default_library_db_path, default_logs_dir, detect_portable_dir,
     instance_lock_path,

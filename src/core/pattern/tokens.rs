@@ -5,7 +5,8 @@ use super::eval::{EvalState, TemplateContext};
 use crate::core::date::format_unix_date;
 use crate::core::fs_ops::relative_path_from;
 use crate::core::io::{
-    compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes, read_cover_from_disk,
+    compute_file_md5, compute_tag_size_breakdown, compute_tag_size_bytes, inspect_id3v2_info,
+    read_cover_from_disk,
 };
 use crate::core::model::{CoverArt, CoverEdit, Track};
 use crate::core::platform::get_volume_label;
@@ -267,11 +268,30 @@ pub(super) fn resolve_token<'a>(
                     .unwrap_or_default(),
             )
         }),
-        "%_id3v2_character_encoding%"
-        | "%_id3v2_unknown_frames%"
-        | "%_video_height%"
-        | "%_video_width%"
-        | "%_video_bitrate%" => Some(Cow::Borrowed("")),
+        "%_id3v2_character_encoding%" => ctx
+            .track
+            .map(|tr| Cow::Owned(inspect_id3v2_info(&tr.path).char_encoding)),
+        "%_id3v2_unknown_frames%" => ctx
+            .track
+            .map(|tr| Cow::Owned(inspect_id3v2_info(&tr.path).unknown_frames)),
+        "%_video_height%" => ctx.track.map(|tr| {
+            tr.properties
+                .video_height
+                .map(|h| Cow::Owned(h.to_string()))
+                .unwrap_or(Cow::Borrowed(""))
+        }),
+        "%_video_width%" => ctx.track.map(|tr| {
+            tr.properties
+                .video_width
+                .map(|w| Cow::Owned(w.to_string()))
+                .unwrap_or(Cow::Borrowed(""))
+        }),
+        "%_video_bitrate%" => ctx.track.map(|tr| {
+            tr.properties
+                .video_bitrate_kbps
+                .map(|b| Cow::Owned(b.to_string()))
+                .unwrap_or(Cow::Borrowed(""))
+        }),
         "%_volume%" => ctx.track.map(|tr| Cow::Owned(get_volume_label(&tr.path))),
         "%_codec%" => ctx
             .track

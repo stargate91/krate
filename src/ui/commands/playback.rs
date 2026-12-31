@@ -53,40 +53,6 @@ impl KrateApp {
         };
     }
 
-    pub fn preview_selected_internally(&mut self) {
-        let s = self.strings();
-        let target = self
-            .ws
-            .visible_indices
-            .iter()
-            .map(|&i| &self.ws.tracks[i])
-            .find(|t| self.ws.selected_ids.contains(&t.id))
-            .cloned();
-
-        if let Some(track) = target {
-            let label = if track.current_tags.title.is_empty() {
-                track.file_name.clone()
-            } else if track.current_tags.artist.is_empty() {
-                track.current_tags.title.clone()
-            } else {
-                format!("{} - {}", track.current_tags.artist, track.current_tags.title)
-            };
-            match self
-                .player
-                .play(&track.path, label.clone(), track.properties.duration_secs)
-            {
-                Ok(()) => {
-                    self.player_scrub_secs = None;
-                    self.status_message = format!("{} {label}", s.previewing_prefix);
-                }
-                Err(err) => {
-                    tracing::warn!(path = %track.path.display(), error = %err, "Internal audio playback failed");
-                    self.status_message = err;
-                }
-            }
-        }
-    }
-
     pub fn open_selected_in_player(&mut self) {
         let s = self.strings();
         let target = self

@@ -1,7 +1,7 @@
 use crate::core::actions::{
     BatchAction, CaseMode, CoverBatchAction, CoverExportOverwrite, FieldTarget,
 };
-use crate::core::cover_ops::CoverTargetFormat;
+use crate::core::cover_ops::{CoverResizeMode, CoverTargetFormat};
 use crate::core::export::PlaylistFormat;
 use crate::core::model::CoverKind;
 
@@ -26,11 +26,10 @@ pub(in crate::ui) enum QuickActionChoice {
     ReplaceWithRegex,
     SetCoverProperties,
     SplitFieldBySeparator,
-    TrimWhitespace,
 }
 
 impl QuickActionChoice {
-    pub(super) const ALL: [Self; 19] = [
+    pub(super) const ALL: [Self; 18] = [
         Self::AdjustCover,
         Self::CaseConversion,
         Self::ConvertCodepage,
@@ -49,7 +48,6 @@ impl QuickActionChoice {
         Self::ReplaceWithRegex,
         Self::SetCoverProperties,
         Self::SplitFieldBySeparator,
-        Self::TrimWhitespace,
     ];
 
     pub(super) const fn index(self) -> usize {
@@ -76,7 +74,6 @@ impl QuickActionChoice {
             Self::ReplaceWithRegex => "Replace with regular expression",
             Self::SetCoverProperties => "Set cover properties",
             Self::SplitFieldBySeparator => "Split field by separator",
-            Self::TrimWhitespace => "Trim whitespace",
         }
     }
 
@@ -129,6 +126,7 @@ pub(super) fn default_action_for_choice(choice: QuickActionChoice) -> BatchActio
     match choice {
         QuickActionChoice::AdjustCover => BatchAction::Cover(CoverBatchAction::AdjustCover {
             max_dim: Some(1000),
+            resize_mode: CoverResizeMode::Proportional,
             target_format: CoverTargetFormat::Jpeg,
             quality: 90,
             max_size_kb: None,
@@ -139,7 +137,7 @@ pub(super) fn default_action_for_choice(choice: QuickActionChoice) -> BatchActio
             mode: CaseMode::TitleCase,
             word_delimiters: String::new(),
             preserve_uppercase: false,
-            sentence_first_only: false,
+            sentence_first_only: true,
         },
         QuickActionChoice::ConvertCodepage => BatchAction::ConvertCodepage {
             target: FieldTarget::AllTextFields,
@@ -216,7 +214,7 @@ pub(super) fn default_action_for_choice(choice: QuickActionChoice) -> BatchActio
             target: FieldTarget::AllTextFields,
             pattern: String::new(),
             replacement: String::new(),
-            case_insensitive: true,
+            case_insensitive: false,
             whole_words: false,
         },
         QuickActionChoice::SetCoverProperties => {
@@ -230,10 +228,6 @@ pub(super) fn default_action_for_choice(choice: QuickActionChoice) -> BatchActio
         QuickActionChoice::SplitFieldBySeparator => BatchAction::SplitFieldBySeparator {
             field_name: "GENRE".to_string(),
             separator: ";".to_string(),
-        },
-        QuickActionChoice::TrimWhitespace => BatchAction::TrimWhitespace {
-            target: FieldTarget::AllTextFields,
-            collapse_inner: true,
         },
     }
 }

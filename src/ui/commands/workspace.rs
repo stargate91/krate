@@ -95,19 +95,6 @@ impl KrateApp {
         );
     }
 
-    pub fn force_rewrite_selected_tracks(&mut self) {
-        let to_save: Vec<Track> = self
-            .ws
-            .target_tracks_for_tool()
-            .into_iter()
-            .cloned()
-            .collect();
-        if to_save.is_empty() {
-            return;
-        }
-        self.dispatch_save_tracks_with_undo(to_save, SaveUndoMode::None, "Rewriting tags...");
-    }
-
     /// Captures the on-disk (`original_tags`) state and cached covers before writing immediate changes.
     pub(in crate::ui) fn capture_disk_before_for_ids(
         &self,

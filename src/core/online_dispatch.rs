@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use crate::core::acoustid::lookup_acoustid;
-use crate::core::bandcamp::{BandcampSearchOptions, fetch_bandcamp_release, search_bandcamp};
 use crate::core::cover_art_archive::fetch_cover_art_with_options;
 use crate::core::deezer::{fetch_deezer_release, search_deezer};
 use crate::core::discogs::{
@@ -24,7 +23,6 @@ pub struct OnlineSearchRequest {
     pub album: String,
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
-    pub bandcamp_opts: BandcampSearchOptions,
     pub sample_path: Option<PathBuf>,
     pub track_durations_secs: Vec<u64>,
     pub web_sources: Vec<WebSourceDef>,
@@ -38,7 +36,6 @@ pub struct OnlineReleaseFetchRequest {
     pub mb_fetch_all_covers: bool,
     pub discogs_multi_cover: bool,
     pub itunes_opts: ItunesSearchOptions,
-    pub bandcamp_opts: BandcampSearchOptions,
     pub web_sources: Vec<WebSourceDef>,
 }
 
@@ -66,7 +63,6 @@ pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseS
             search_itunes_with_options(&req.artist, &req.album, &req.itunes_opts)
         }
         OnlineProvider::Deezer => search_deezer(&req.artist, &req.album),
-        OnlineProvider::Bandcamp => search_bandcamp(&req.artist, &req.album, &req.bandcamp_opts),
         OnlineProvider::AcoustId => match &req.sample_path {
             Some(p) => lookup_acoustid(p),
             None => Err("No local track selected for AcoustID fingerprint.".to_string()),
@@ -124,10 +120,6 @@ pub fn execute_online_release_fetch(req: &OnlineReleaseFetchRequest) -> OnlineRe
         }
         OnlineProvider::Deezer => {
             let (d, c_opt) = fetch_deezer_release(&req.id, req.fetch_cover);
-            (d, c_opt.map(|r| r.map(|art| vec![art])))
-        }
-        OnlineProvider::Bandcamp => {
-            let (d, c_opt) = fetch_bandcamp_release(&req.id, req.fetch_cover, &req.bandcamp_opts);
             (d, c_opt.map(|r| r.map(|art| vec![art])))
         }
         OnlineProvider::GnuDb => (fetch_gnudb_release(&req.id), None),

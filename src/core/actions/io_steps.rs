@@ -51,6 +51,7 @@ pub(super) fn execute_io_step(tracks: &[&Track], action: &BatchAction) -> Result
                 format: *format,
                 relative_paths: *relative_paths,
                 title_template: title_template.clone(),
+                ..Default::default()
             };
             let written = generate_playlists_with_options(
                 tracks,

@@ -34,7 +34,6 @@ fn build_search_cache_key(
             "search|{prov}|{}:{}|{artist}|{album}",
             req.itunes_opts.country, req.itunes_opts.cover_size
         )),
-        OnlineProvider::Bandcamp => Some(format!("search|Bandcamp|{artist}|{album}")),
         _ => Some(format!("search|{prov}|{artist}|{album}")),
     }
 }
@@ -54,13 +53,6 @@ fn build_release_cache_key(req: &OnlineReleaseFetchRequest) -> String {
         OnlineProvider::AppleMusic | OnlineProvider::Itunes => format!(
             "release_v2|{prov}|{id}|cov={}|c={}|sz={}",
             req.fetch_cover, req.itunes_opts.country, req.itunes_opts.cover_size
-        ),
-        OnlineProvider::Bandcamp => format!(
-            "release_v2|Bandcamp|{id}|cov={}|df={:?}|hq={}|tr={}",
-            req.fetch_cover,
-            req.bandcamp_opts.date_format,
-            req.bandcamp_opts.highest_quality_cover,
-            req.bandcamp_opts.include_tracks
         ),
         _ => format!("release_v2|{prov}|{id}|cov={}", req.fetch_cover),
     }

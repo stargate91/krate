@@ -49,17 +49,6 @@ pub(super) fn show_menu_bar(
             if menu_item(ui, dirty_total > 0 && not_saving, &save_all_lbl, "Ctrl+S") {
                 app.save_dirty_tracks(false);
             }
-            if menu_item(ui, has_selection && not_saving, s.menu_save_selected, "") {
-                app.save_dirty_tracks(true);
-            }
-            if menu_item(
-                ui,
-                has_tracks && not_saving,
-                "Force Rewrite Selected Tags",
-                "Ctrl+Shift+S",
-            ) {
-                app.force_rewrite_selected_tracks();
-            }
             if menu_item(ui, has_selection && not_saving, s.menu_remove_tag, "Ctrl+R") {
                 app.strip_all_tags_selected();
             }
@@ -96,14 +85,9 @@ pub(super) fn show_menu_bar(
             if menu_item(ui, true, s.menu_add_folder, "Ctrl+H") {
                 app.open_folder_dialog(true);
             }
-            ui.menu_button("Open / Add Files...", |ui| {
-                if menu_item(ui, true, s.menu_open_files, "") {
-                    app.open_files_dialog(false);
-                }
-                if menu_item(ui, true, s.menu_add_files, "") {
-                    app.open_files_dialog(true);
-                }
-            });
+            if menu_item(ui, true, s.menu_add_files, "") {
+                app.open_files_dialog(true);
+            }
             if !app.settings.history.recent_folders.is_empty() {
                 ui.menu_button("Recent Folders", |ui| {
                     let recents = app.settings.history.recent_folders.clone();
@@ -133,14 +117,6 @@ pub(super) fn show_menu_bar(
             if menu_item(
                 ui,
                 has_selection || app.settings.history.last_folder.is_some(),
-                "Set Current Folder as Favorite",
-                "",
-            ) {
-                app.set_current_folder_as_favorite();
-            }
-            if menu_item(
-                ui,
-                has_selection || app.settings.history.last_folder.is_some(),
                 s.menu_open_explorer,
                 "",
             ) {
@@ -151,9 +127,6 @@ pub(super) fn show_menu_bar(
 
             if menu_item(ui, true, s.menu_options, "Ctrl+O") {
                 app.dialogs.active = ActiveDialog::Options;
-            }
-            if menu_item(ui, true, s.menu_save_config, "") {
-                app.export_full_config_zip_dialog();
             }
             if menu_item(ui, true, s.menu_open_config_folder, "") {
                 app.open_config_folder();
@@ -191,8 +164,19 @@ pub(super) fn show_menu_bar(
             if menu_item(ui, has_selection, s.menu_copy_tags, "Ctrl+C") {
                 app.copy_tags_selected();
             }
+            if menu_item(ui, has_selection, "Copy as Text...", "") {
+                app.copy_tags_as_text_selected();
+            }
             if menu_item(ui, has_selection, s.menu_paste_tags, "Ctrl+V") {
                 app.paste_tags_selected();
+            }
+
+            ui.separator();
+
+            if menu_item(ui, has_tracks, "Find...", "Ctrl+F") {
+                app.dialogs.find.focus_requested = true;
+                app.dialogs.find.status_note = None;
+                app.dialogs.active = ActiveDialog::Find;
             }
 
             ui.separator();
@@ -223,14 +207,6 @@ pub(super) fn show_menu_bar(
 
             if menu_item(ui, has_selection, "Remove from List", "Del") {
                 app.remove_selected_from_list();
-            }
-            if menu_item(
-                ui,
-                !app.ws.removed_undo_stack.is_empty(),
-                "Undo Remove from List",
-                "",
-            ) {
-                app.undo_remove_from_list();
             }
             if menu_item(ui, has_selection, "Delete Files from Disk...", "Ctrl+Del") {
                 app.request_delete_selected();
@@ -341,10 +317,6 @@ pub(super) fn show_menu_bar(
                     app.status_message = e;
                 }
             });
-            ui.separator();
-            if menu_item(ui, has_tracks, "Optimize FLAC (4 KB padding)", "") {
-                app.optimize_flac_selected();
-            }
         });
 
         ui.menu_button(s.menu_tag_sources, |ui| {

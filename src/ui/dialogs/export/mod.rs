@@ -3,7 +3,7 @@ mod playlist_tab;
 
 use eframe::egui;
 
-use crate::core::export::{ExportFormat, ExportOutput, PlaylistFormat, PlaylistOptions};
+use crate::core::export::{ExportOutput, PlaylistFormat, PlaylistOptions};
 use crate::core::library_db::ExportDialogPrefs;
 use crate::ui::dialogs::{PreviewCache, dialog_window};
 use crate::ui::{ActiveDialog, KrateApp};
@@ -13,9 +13,6 @@ use playlist_tab::show_playlist_tab;
 
 type MetadataExportPreviewKey = (
     u64,
-    ExportFormat,
-    String,
-    String,
     String,
     Option<String>,
     Vec<(String, String)>,
@@ -24,10 +21,7 @@ type MetadataExportPreviewKey = (
 pub struct ExportDialogState {
     pub tab: usize,
     pub playlist_opts: PlaylistOptions,
-    pub format: ExportFormat,
-    pub custom_header: String,
     pub custom_row: String,
-    pub custom_footer: String,
     pub per_file: bool,
     pub per_file_expr: String,
     pub append: bool,
@@ -40,10 +34,7 @@ impl Default for ExportDialogState {
         Self {
             tab: 0,
             playlist_opts: PlaylistOptions::default(),
-            format: ExportFormat::Csv,
-            custom_header: "Artist\tAlbum\tTrack\tTitle\n".to_string(),
-            custom_row: "%artist%\t%album%\t%track%\t%title%\n".to_string(),
-            custom_footer: String::new(),
+            custom_row: "$filename(export.txt,utf-8)\n$loop(%track%)%track%\t%artist%\t%album%\t%title%\t%_length%\n$loopend()".to_string(),
             per_file: false,
             per_file_expr: "%_folderpath%export.txt".to_string(),
             append: false,
@@ -57,10 +48,9 @@ impl ExportDialogState {
     pub fn apply_prefs(&mut self, p: ExportDialogPrefs) {
         self.tab = p.tab.min(1);
         self.playlist_opts = p.playlist_opts;
-        self.format = p.format;
-        self.custom_header = p.custom_header;
-        self.custom_row = p.custom_row;
-        self.custom_footer = p.custom_footer;
+        if !p.custom_row.trim().is_empty() {
+            self.custom_row = p.custom_row;
+        }
         self.per_file = p.per_file;
         self.per_file_expr = p.per_file_expr;
         self.append = p.append;
@@ -70,10 +60,7 @@ impl ExportDialogState {
         ExportDialogPrefs {
             tab: self.tab,
             playlist_opts: self.playlist_opts.clone(),
-            format: self.format,
-            custom_header: self.custom_header.clone(),
             custom_row: self.custom_row.clone(),
-            custom_footer: self.custom_footer.clone(),
             per_file: self.per_file,
             per_file_expr: self.per_file_expr.clone(),
             append: self.append,

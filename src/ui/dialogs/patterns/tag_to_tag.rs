@@ -1,13 +1,10 @@
 use eframe::egui;
 
-use crate::core::model::FieldKey;
 use crate::core::pattern::{preview_tag_to_filename_with_rules, preview_tag_to_tag};
-use crate::ui::combo_input::combo_text_input;
 use crate::ui::dialogs::{
-    PatternHelperKind, common_extended_field_suggestions, dialog_scroll_box,
-    format_pattern_field_with_kind,
+    PatternHelperKind, dialog_scroll_box, format_pattern_field_with_kind,
+    render_mp3tag_field_combo,
 };
-use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use super::{
@@ -60,74 +57,14 @@ pub fn show_tag_to_tag(app: &mut KrateApp, ctx: &egui::Context) {
         |ui| {
             let edit_w = ui.available_width();
             ui.label("Field:");
-            let field_edit_id = ui.make_persistent_id("t2t_field_combo");
-            let current_field = app.settings.patterns.t2t_target_field.clone();
-            let mut picked_field: Option<String> = None;
-            combo_text_input(
+            render_mp3tag_field_combo(
                 ui,
-                field_edit_id,
+                "t2t_field_combo",
+                edit_w,
                 &mut app.settings.patterns.t2t_target_field,
-                Some(edit_w),
-                Some("TITLE, ARTIST, _FILENAME, ..."),
-                "Select target field",
-                220.0,
-                |ui, popup_w| {
-                    let row_w = (popup_w - 16.0).max(160.0);
-                    krate_scroll_vertical(ui, "t2t_field_combo_scroll", Some(260.0), |ui| {
-                        for tok in ["_FILENAME", "_DIRECTORY"] {
-                            if ui
-                                .add(
-                                    egui::Button::selectable(
-                                        current_field.eq_ignore_ascii_case(tok),
-                                        tok,
-                                    )
-                                    .min_size(egui::vec2(row_w, 20.0)),
-                                )
-                                .clicked()
-                            {
-                                picked_field = Some(tok.to_string());
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        for fk in FieldKey::ALL {
-                            let name = fk.canonical_name();
-                            if ui
-                                .add(
-                                    egui::Button::selectable(
-                                        current_field.eq_ignore_ascii_case(name),
-                                        name,
-                                    )
-                                    .min_size(egui::vec2(row_w, 20.0)),
-                                )
-                                .clicked()
-                            {
-                                picked_field = Some(name.to_string());
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        for &ext in common_extended_field_suggestions() {
-                            if ui
-                                .add(
-                                    egui::Button::selectable(
-                                        current_field.eq_ignore_ascii_case(ext),
-                                        ext,
-                                    )
-                                    .min_size(egui::vec2(row_w, 20.0)),
-                                )
-                                .clicked()
-                            {
-                                picked_field = Some(ext.to_string());
-                                ui.close();
-                            }
-                        }
-                    });
-                },
+                &["_FILENAME", "_DIRECTORY"],
+                "TITLE, ARTIST, _FILENAME, ...",
             );
-            if let Some(pf) = picked_field {
-                app.settings.patterns.t2t_target_field = pf;
-            }
 
             ui.add_space(4.0);
             ui.label("Format string:");

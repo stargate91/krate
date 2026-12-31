@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::cover_ops::CoverTargetFormat;
+use crate::core::cover_ops::{CoverResizeMode, CoverTargetFormat};
 use crate::core::export::PlaylistFormat;
 use crate::core::model::{CoverKind, FieldKey, Track};
 
@@ -17,6 +17,7 @@ pub enum FieldTarget {
     AllTextFields,
     AllWithFilename,
     Filename,
+    Directory,
     Single(FieldKey),
     Custom(String),
 }
@@ -34,7 +35,7 @@ impl FieldTarget {
                 FieldKey::Comment,
             ],
             FieldTarget::Single(k) => vec![*k],
-            FieldTarget::Filename | FieldTarget::Custom(_) => Vec::new(),
+            FieldTarget::Filename | FieldTarget::Directory | FieldTarget::Custom(_) => Vec::new(),
         }
     }
 
@@ -55,12 +56,16 @@ impl FieldTarget {
             }
             FieldTarget::Single(k) => vec![k.canonical_name().to_string()],
             FieldTarget::Custom(name) => vec![name.trim().to_ascii_uppercase()],
-            FieldTarget::Filename => Vec::new(),
+            FieldTarget::Filename | FieldTarget::Directory => Vec::new(),
         }
     }
 
     pub fn includes_filename(&self) -> bool {
         matches!(self, FieldTarget::Filename | FieldTarget::AllWithFilename)
+    }
+
+    pub fn includes_directory(&self) -> bool {
+        matches!(self, FieldTarget::Directory)
     }
 }
 
@@ -72,10 +77,6 @@ pub enum BatchAction {
         word_delimiters: String,
         preserve_uppercase: bool,
         sentence_first_only: bool,
-    },
-    TrimWhitespace {
-        target: FieldTarget,
-        collapse_inner: bool,
     },
     RegexReplace {
         target: FieldTarget,
@@ -177,6 +178,8 @@ pub enum CoverBatchAction {
     },
     AdjustCover {
         max_dim: Option<u32>,
+        #[serde(default)]
+        resize_mode: CoverResizeMode,
         target_format: CoverTargetFormat,
         quality: u8,
         max_size_kb: Option<u32>,
@@ -210,14 +213,10 @@ pub struct ActionGroup {
 pub fn default_action_groups() -> Vec<ActionGroup> {
     vec![
         ActionGroup {
-            name: "Standard Cleanup (Trim + Title Case + Album Artist)".to_string(),
+            name: "Standard (Title Case + Album Artist)".to_string(),
             enabled: true,
             disabled_steps: Vec::new(),
             actions: vec![
-                BatchAction::TrimWhitespace {
-                    target: FieldTarget::AllTextFields,
-                    collapse_inner: true,
-                },
                 BatchAction::ChangeCaseCustom {
                     target: FieldTarget::Single(FieldKey::Title),
                     mode: CaseMode::TitleCase,

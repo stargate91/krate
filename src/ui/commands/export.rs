@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use crate::core::export::{
-    ExportFormat, ExportOutput, default_export_configs_dir, export_metadata_partitioned,
-    render_playlist_bytes, write_export_output_to_path,
+    ExportOutput, default_export_configs_dir, export_metadata_partitioned, render_playlist_bytes,
+    write_export_output_to_path,
 };
 use crate::core::model::Track;
 use crate::ui::KrateApp;
@@ -57,8 +57,8 @@ impl KrateApp {
         }
         let Some(p) = rfd::FileDialog::new()
             .set_directory(&dir)
-            .set_file_name("custom.txt")
-            .add_filter("Export Template", &["txt"])
+            .set_file_name("custom.mte")
+            .add_filter("Export Template", &["mte", "txt"])
             .save_file()
         else {
             return;
@@ -76,13 +76,11 @@ impl KrateApp {
     }
 
     pub fn save_metadata_export_dialog(&mut self, output: &ExportOutput) {
-        if self.dialogs.export.format == ExportFormat::CustomTemplate
-            && self.dialogs.export.per_file
-        {
+        if self.dialogs.export.per_file {
             let targets = self.ws.target_tracks_for_tool();
             match export_metadata_partitioned(
                 &targets,
-                &output.content,
+                &self.dialogs.export.custom_row,
                 &self.dialogs.export.per_file_expr,
                 self.dialogs.export.append,
             ) {
@@ -101,11 +99,11 @@ impl KrateApp {
         let default_name = output
             .suggested_filename
             .clone()
-            .unwrap_or_else(|| format!("export.{}", self.dialogs.export.format.ext()));
+            .unwrap_or_else(|| "export.txt".to_string());
         let ext = Path::new(&default_name)
             .extension()
             .and_then(|e| e.to_str())
-            .unwrap_or_else(|| self.dialogs.export.format.ext());
+            .unwrap_or("txt");
         let dlg = file_dialog_in_last_dir(self.settings.history.last_folder.as_deref())
             .set_file_name(&default_name)
             .add_filter("Export", &[ext]);

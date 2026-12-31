@@ -98,6 +98,8 @@ fn read_matroska_tags_internal(
     let mut chapters = Vec::new();
     let mut timecode_scale_ns = 1_000_000u64;
     let mut raw_duration = 0.0f64;
+    let mut video_width: Option<u32> = None;
+    let mut video_height: Option<u32> = None;
 
     // Walk top-level EBML elements to locate Segment (0x18538067), skipping EBML header payload.
     let mut seg_range: Option<(u64, u64)> = None;
@@ -210,6 +212,33 @@ fn read_matroska_tags_internal(
                         }
                     });
                 }
+                0x1654AE6B => {
+                    let mut sbody = vec![0u8; payload_len.min(1024 * 1024)];
+                    if f.read_exact(&mut sbody).is_ok() {
+                        iter_children(&sbody, |tid, tbody, _, _| {
+                            if tid == 0xAE && video_width.is_none() {
+                                let mut track_type = 0u64;
+                                let mut pw = 0u32;
+                                let mut ph = 0u32;
+                                iter_children(tbody, |kid, kbody, _, _| match kid {
+                                    0x83 => track_type = read_uint_be(kbody),
+                                    0xE0 => {
+                                        iter_children(kbody, |vid, vbody, _, _| match vid {
+                                            0xB0 => pw = read_uint_be(vbody) as u32,
+                                            0xBA => ph = read_uint_be(vbody) as u32,
+                                            _ => {}
+                                        });
+                                    }
+                                    _ => {}
+                                });
+                                if track_type == 1 && pw > 0 && ph > 0 {
+                                    video_width = Some(pw);
+                                    video_height = Some(ph);
+                                }
+                            }
+                        });
+                    }
+                }
                 0x1043A770 if parse_chapters => {
                     let mut sbody = vec![0u8; payload_len];
                     f.read_exact(&mut sbody)
@@ -262,15 +291,20 @@ fn read_matroska_tags_internal(
         .map(|s| s.to_ascii_uppercase())
         .unwrap_or_else(|| "MKA".to_string());
 
+    let overall_kbps =
+        (duration_secs > 0).then(|| ((file_len * 8) / (duration_secs * 1000)) as u32);
     let props = AudioProperties {
         duration_secs,
-        bitrate_kbps: (duration_secs > 0).then(|| ((file_len * 8) / (duration_secs * 1000)) as u32),
+        bitrate_kbps: overall_kbps,
         sample_rate_hz: None,
         channels: None,
         bit_depth: None,
         is_vbr: Some(true),
         channel_mode: None,
         format_name: ext,
+        video_width,
+        video_height,
+        video_bitrate_kbps: if video_width.is_some() { overall_kbps } else { None },
     };
 
     Ok((tags, cover_count, covers, props, chapters))

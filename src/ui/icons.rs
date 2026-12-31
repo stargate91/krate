@@ -51,8 +51,6 @@ pub enum IconKind {
     Export,
     Refresh,
     Play,
-    Pause,
-    Stop,
     TagToFile,
     FileToTag,
     FileToFile,
@@ -234,16 +232,6 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
         IconKind::Play => {
             let pts = vec![p(0.26, 0.20), p(0.80, 0.50), p(0.26, 0.80)];
             painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-        }
-        IconKind::Pause => {
-            let left = Rect::from_min_max(p(0.24, 0.20), p(0.42, 0.80));
-            let right = Rect::from_min_max(p(0.58, 0.20), p(0.76, 0.80));
-            painter.rect_filled(left, 1.0, color);
-            painter.rect_filled(right, 1.0, color);
-        }
-        IconKind::Stop => {
-            let sq = Rect::from_min_max(p(0.24, 0.24), p(0.76, 0.76));
-            painter.rect_filled(sq, 1.5, color);
         }
         IconKind::TagToFile => {
             let left = Rect::from_min_max(p(0.14, 0.26), p(0.42, 0.74));

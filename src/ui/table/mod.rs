@@ -309,6 +309,10 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             app.ws.push_sort_column(&col_def, input.shift_held);
         }
 
+        if pressed_row.is_some() || released_click_row.is_some() {
+            app.active_focus_zone = crate::ui::FocusZone::Table;
+        }
+
         apply_row_pointer_events(
             app,
             ui.ctx(),

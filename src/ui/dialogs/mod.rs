@@ -5,6 +5,7 @@ mod covers;
 mod export;
 mod extended;
 mod filter_history;
+mod find;
 mod help;
 mod numbering;
 mod online_search;
@@ -19,6 +20,7 @@ pub use covers::ManageCoversDialogState;
 pub use export::ExportDialogState;
 pub use extended::ExtendedTagsDialogState;
 pub use filter_history::FilterHistoryDialogState;
+pub use find::FindDialogState;
 pub use numbering::NumberingDialogState;
 pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
@@ -26,7 +28,7 @@ pub use patterns::PatternDialogsState;
 pub use widgets::{
     PatternHelperKind, PreviewCache, common_extended_field_suggestions, dialog_bottom_panel,
     dialog_footer, dialog_scroll_box, dialog_shell, dialog_window, format_pattern_field_with_kind,
-    format_string_field, insert_snippet_into_text_edit,
+    format_string_field, insert_snippet_into_text_edit, render_mp3tag_field_combo,
 };
 
 use eframe::egui;
@@ -47,6 +49,7 @@ pub enum ActiveDialog {
     BatchActions,
     ExtendedTags,
     FilterHistory,
+    Find,
     Export,
     MusicBrainz,
     Columns,
@@ -57,6 +60,7 @@ pub enum ActiveDialog {
     ConfirmDelete,
     ConfirmStripTags,
     PromptSaveTagPanel,
+    InfoNotice,
     HelpShortcuts,
 }
 
@@ -68,6 +72,7 @@ pub struct DialogState {
     pub batch: BatchDialogState,
     pub extended: ExtendedTagsDialogState,
     pub filter_history: FilterHistoryDialogState,
+    pub find: FindDialogState,
     pub export: ExportDialogState,
     pub online: OnlineSearchDialogState,
     pub options: OptionsDialogState,
@@ -75,6 +80,7 @@ pub struct DialogState {
     pub covers: ManageCoversDialogState,
     pub cover_zoom_open: bool,
     pub cover_desc_dialog: Option<(usize, String)>,
+    pub info_notice: Option<(String, String)>,
 }
 
 pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
@@ -90,6 +96,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::BatchActions => batch::show_batch_actions(app, ctx),
         ActiveDialog::ExtendedTags => extended::show_extended_tags(app, ctx),
         ActiveDialog::FilterHistory => filter_history::show_filter_history_dialog(app, ctx),
+        ActiveDialog::Find => find::show_find_dialog(app, ctx),
         ActiveDialog::Export => export::show_export_dialog(app, ctx),
         ActiveDialog::MusicBrainz => online_search::show_online_search_dialog(app, ctx),
         ActiveDialog::Columns => columns::show_columns_dialog(app, ctx),
@@ -100,6 +107,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::ConfirmDelete => confirm::show_confirm_delete_dialog(app, ctx),
         ActiveDialog::ConfirmStripTags => confirm::show_confirm_strip_dialog(app, ctx),
         ActiveDialog::PromptSaveTagPanel => confirm::show_prompt_save_tag_panel_dialog(app, ctx),
+        ActiveDialog::InfoNotice => confirm::show_info_notice_dialog(app, ctx),
         ActiveDialog::HelpShortcuts => help::show_help_dialog(app, ctx),
     }
 }

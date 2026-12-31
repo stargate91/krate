@@ -2,9 +2,8 @@ mod menus;
 
 use eframe::egui;
 
-use crate::core::settings::ThemeMode;
 use crate::ui::icons::{IconKind, compact_icon_button};
-use crate::ui::{ActiveDialog, KrateApp, apply_theme};
+use crate::ui::{ActiveDialog, KrateApp};
 
 use menus::{MenuBarState, show_menu_bar};
 
@@ -49,7 +48,37 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     rack_ui::draw_window_controls(ui, &rack_ui::WindowControlLabels::default());
-                    rack_ui::draw_titlebar_drag_strip(ui, "Krate");
+                    let title = if !app.settings.general.window_title_pattern.trim().is_empty() {
+                        if let Some(tr) = app
+                            .ws
+                            .selected_tracks_in_display_order()
+                            .first()
+                            .copied()
+                            .or_else(|| {
+                                app.ws
+                                    .visible_indices
+                                    .first()
+                                    .map(|&i| &app.ws.tracks[i])
+                            })
+                        {
+                            crate::core::pattern::format_track_template(
+                                tr,
+                                1,
+                                app.ws.visible_indices.len().max(1),
+                                &app.settings.general.window_title_pattern,
+                                false,
+                            )
+                        } else if let Some(dir) = app.settings.history.last_folder.as_deref() {
+                            format!("Krate - {dir}")
+                        } else {
+                            "Krate".to_string()
+                        }
+                    } else if let Some(dir) = app.settings.history.last_folder.as_deref() {
+                        format!("Krate - {dir}")
+                    } else {
+                        "Krate".to_string()
+                    };
+                    rack_ui::draw_titlebar_drag_strip(ui, &title);
                 });
             });
 
@@ -288,26 +317,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             {
                 app.open_musicbrainz_dialog();
             }
-            if compact_icon_button(ui, IconKind::Play, has_selection, false, None)
-                .on_hover_text("Preview in Internal Player (Ctrl+Shift+T)")
-                .clicked()
-            {
-                app.preview_selected_internally();
-            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (theme_icon, next_theme) = match app.settings.ui.theme {
-                    ThemeMode::Dark => (IconKind::ThemeDark, ThemeMode::Light),
-                    ThemeMode::Light => (IconKind::ThemeLight, ThemeMode::System),
-                    ThemeMode::System => (IconKind::ThemeSystem, ThemeMode::Dark),
-                };
-                if compact_icon_button(ui, theme_icon, true, false, None)
-                    .on_hover_text(format!("{} ({})", s.tip_theme, s.theme_label(app.settings.ui.theme)))
-                    .clicked()
-                {
-                    app.settings.ui.theme = next_theme;
-                    apply_theme(&ctx, next_theme);
-                }
                 if compact_icon_button(ui, IconKind::Options, true, false, None)
                     .on_hover_text("Options (Ctrl+O)")
                     .clicked()

@@ -22,8 +22,8 @@ pub use cache::CachedFileRow;
 pub use history::{HistoryItem, HistoryKind};
 pub use maintenance::LibraryStats;
 pub use prefs::{
-    BatchDialogPrefs, ExportDialogPrefs, OnlineDialogPrefs, PlayerPrefs, UI_PREF_BATCH_DIALOG,
-    UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG, UI_PREF_PLAYER,
+    BatchDialogPrefs, ExportDialogPrefs, OnlineDialogPrefs, UI_PREF_BATCH_DIALOG,
+    UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG,
 };
 pub use session::{TagDraftRecord, WorkspaceSessionRecord};
 pub use undo::{

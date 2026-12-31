@@ -22,9 +22,8 @@ pub use krate::core::actions::{
 };
 pub use krate::core::cue::parse_cue_sheet;
 pub use krate::core::export::{
-    ExportEncoding, ExportFormat, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
-    generate_playlists_per_folder, render_export_script, render_metadata_export, render_playlist,
-    render_playlist_bytes,
+    ExportEncoding, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
+    generate_playlists_per_folder, render_export_script, render_playlist, render_playlist_bytes,
 };
 pub use krate::core::playlist_import::parse_playlist_or_cue_paths;
 pub use krate::core::numbering::{
@@ -83,6 +82,7 @@ pub fn make_track(id: u64, file_name: &str, title: &str, artist: &str, album: &s
             is_vbr: None,
             channel_mode: None,
             format_name: "FLAC".to_string(),
+            ..Default::default()
         },
         file_size_bytes: 1024,
         file_mod_date: "2026-01-01 00:00:00".to_string(),

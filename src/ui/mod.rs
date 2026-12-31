@@ -24,7 +24,6 @@ use eframe::egui;
 
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, TagData};
-use crate::core::player::AudioPreviewPlayer;
 use crate::core::settings::{AppSettings, ThemeMode};
 use crate::core::workspace::WorkspaceState;
 use crate::worker::WorkerHandle;
@@ -113,6 +112,25 @@ impl WorkerStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusZone {
+    #[default]
+    Table,
+    TagPanel,
+    FilterBar,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StatusTotalsCache {
+    pub vis_count: usize,
+    pub total_count: usize,
+    pub vis_secs: u64,
+    pub vis_bytes: u64,
+    pub sel_count: usize,
+    pub sel_secs: u64,
+    pub sel_bytes: u64,
+}
+
 pub struct KrateApp {
     pub settings: AppSettings,
     pub ws: WorkspaceState,
@@ -121,6 +139,7 @@ pub struct KrateApp {
     pub covers: CoverUiState,
     pub persistence: AppPersistenceState,
 
+    pub active_focus_zone: FocusZone,
     pub filter_focus_requested: bool,
     pub filter_dirty_for_history: bool,
     pub tag_clipboard: Vec<(TagData, Option<Vec<CoverArt>>)>,
@@ -128,6 +147,7 @@ pub struct KrateApp {
     pub app_logo_texture: Option<egui::TextureHandle>,
     pub frame_dirty_count: usize,
     pub cached_dirty_count: (u64, usize),
+    pub status_totals_cache: ((u64, usize, usize), StatusTotalsCache),
     pub ui_rev: u64,
     pub undo_label: Option<String>,
     pub redo_label: Option<String>,
@@ -139,8 +159,6 @@ pub struct KrateApp {
     pub pending_after_save_action: Option<PendingSelectionAction>,
     pub pending_cover_save_label: Option<(String, Vec<(u64, TagData, Option<Vec<CoverArt>>)>)>,
 
-    pub player: AudioPreviewPlayer,
-    pub player_scrub_secs: Option<f32>,
     pub scan_error_log: Vec<(PathBuf, String)>,
 
     pub allow_close: bool,
@@ -157,12 +175,10 @@ pub struct KrateApp {
 impl KrateApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut dialogs = DialogState::default();
-        let mut player = AudioPreviewPlayer::default();
         let mut table = TableInteractionState::default();
         let boot = persistence::bootstrap_app_state(
             cc.storage,
             &mut dialogs,
-            &mut player,
             &mut table.last_clicked_edit_field,
         );
 
@@ -198,12 +214,14 @@ impl KrateApp {
             editor: EditorPanelState::default(),
             covers: CoverUiState::default(),
             persistence: AppPersistenceState::new(boot.db),
+            active_focus_zone: FocusZone::Table,
             filter_focus_requested: false,
             filter_dirty_for_history: false,
             tag_clipboard: Vec::new(),
             app_logo_texture: crate::ui::icons::load_app_logo_texture(&cc.egui_ctx),
             frame_dirty_count: 0,
             cached_dirty_count: (0, 0),
+            status_totals_cache: ((0, 0, 0), StatusTotalsCache::default()),
             ui_rev: 1,
             undo_label,
             redo_label,
@@ -213,8 +231,6 @@ impl KrateApp {
             pending_selection_action: None,
             pending_after_save_action: None,
             pending_cover_save_label: None,
-            player,
-            player_scrub_secs: None,
             scan_error_log: Vec::new(),
             allow_close: false,
             pending_close_after_save: false,

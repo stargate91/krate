@@ -276,7 +276,7 @@ impl LibraryDb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::library_db::{PlayerPrefs, UI_PREF_PLAYER, WorkspaceSessionRecord};
+    use crate::core::library_db::{UI_PREF_LAST_EDIT_FIELD, WorkspaceSessionRecord};
     use crate::core::model::{AudioProperties, CoverArt, CoverKind, SharedTagData, TagData, Track};
     use crate::core::settings::AppSettings;
     use crate::core::sort::SortColumnSpec;
@@ -303,7 +303,7 @@ mod tests {
         })
         .unwrap();
 
-        db.set_ui_pref(UI_PREF_PLAYER, &PlayerPrefs { volume: 0.42 })
+        db.set_ui_pref(UI_PREF_LAST_EDIT_FIELD, &"TITLE".to_string())
             .unwrap();
 
         let mut tr = Track {
@@ -350,7 +350,10 @@ mod tests {
         assert_eq!(loaded_settings.presets.custom_genres, vec!["Synthpop".to_string()]);
         let loaded_sess = db.load_workspace_session().unwrap().unwrap();
         assert_eq!(loaded_sess.filter_query, "artist:foo");
-        assert_eq!(db.get_ui_pref::<PlayerPrefs>(UI_PREF_PLAYER).unwrap().volume, 0.42);
+        assert_eq!(
+            db.get_ui_pref::<String>(UI_PREF_LAST_EDIT_FIELD).unwrap(),
+            "TITLE"
+        );
         let drafts = db.load_tag_drafts_map().unwrap();
         assert_eq!(drafts.len(), 1);
     }

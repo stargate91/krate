@@ -391,10 +391,10 @@
   "theme_light": "Light",
   "theme_system": "System",
 
-  "case_title": "Title Case (Every Word Capitalized)",
+  "case_title": "Mixed Case",
   "case_upper": "UPPERCASE",
   "case_lower": "lowercase",
-  "case_sentence": "Sentence case",
+  "case_sentence": "Sentence",
 
   "target_all_text_fields": "All Text Fields",
 

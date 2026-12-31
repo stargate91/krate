@@ -492,6 +492,12 @@ pub struct AudioProperties {
     pub is_vbr: Option<bool>,
     pub channel_mode: Option<String>,
     pub format_name: String,
+    #[serde(default)]
+    pub video_width: Option<u32>,
+    #[serde(default)]
+    pub video_height: Option<u32>,
+    #[serde(default)]
+    pub video_bitrate_kbps: Option<u32>,
 }
 
 impl AudioProperties {

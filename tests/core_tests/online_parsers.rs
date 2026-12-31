@@ -133,10 +133,6 @@ fn discogs_credits_parsing_works() {
 
 #[test]
 fn tag_sources_full_parity_tests() {
-    use krate::core::bandcamp::{
-        BandcampDateFormat, BandcampSearchOptions, build_bandcamp_search_url,
-        parse_bandcamp_release_html, parse_bandcamp_search_html,
-    };
     use krate::core::deezer::{
         build_deezer_search_url, parse_deezer_release_json, parse_deezer_search_json,
     };
@@ -238,59 +234,6 @@ fn tag_sources_full_parity_tests() {
         dz_cov.as_deref(),
         Some("https://e-cdns-images.dzcdn.net/images/cover/abc/1000x1000.jpg")
     );
-
-    // 4. Bandcamp search (albums vs albums+tracks) & release (YYYY vs YYYY-MM-DD, _0 vs _10)
-    let bc_opts_all = BandcampSearchOptions {
-        date_format: BandcampDateFormat::FullDate,
-        highest_quality_cover: true,
-        include_tracks: true,
-    };
-    assert!(!build_bandcamp_search_url("C418", "Alpha", &bc_opts_all)
-        .unwrap()
-        .contains("item_type=a"));
-    let bc_search_html = r#"
-    <ul>
-      <li class="searchresult">
-        <div class="itemtype">ALBUM</div>
-        <div class="heading"><a href="https://c418.bandcamp.com/album/alpha?from=search">Alpha</a></div>
-        <div class="subhead">by C418</div>
-        <div class="released">released 09 Nov 2013</div>
-        <div class="length">30 tracks</div>
-      </li>
-      <li class="searchresult">
-        <div class="itemtype">TRACK</div>
-        <div class="heading"><a href="https://c418.bandcamp.com/track/intro?from=search">Intro</a></div>
-        <div class="subhead">from Alpha by C418</div>
-        <div class="released">released 09 Nov 2013</div>
-      </li>
-    </ul>"#;
-    let both = parse_bandcamp_search_html(bc_search_html, true).unwrap();
-    assert_eq!(both.len(), 2);
-    assert!(both[1].title.starts_with("[Track] "));
-    let albums_only = parse_bandcamp_search_html(bc_search_html, false).unwrap();
-    assert_eq!(albums_only.len(), 1);
-
-    let bc_rel_html = r#"
-    <div data-tralbum="{&quot;artist&quot;:&quot;C418&quot;,&quot;album_title&quot;:&quot;Minecraft Vol Beta&quot;,&quot;item_type&quot;:&quot;album&quot;,&quot;art_id&quot;:42,&quot;current&quot;:{&quot;title&quot;:&quot;Minecraft Vol Beta&quot;,&quot;release_date&quot;:&quot;09 Nov 2013 00:00:00 GMT&quot;},&quot;trackinfo&quot;:[{&quot;track_num&quot;:1,&quot;title&quot;:&quot;Ki&quot;,&quot;duration&quot;:92.4}]}"></div>
-    <a class="tag">electronic</a>
-    "#;
-    let (bc_full, bc_cov_max) =
-        parse_bandcamp_release_html(bc_rel_html, "https://c418.bandcamp.com/album/beta", &bc_opts_all)
-            .unwrap();
-    assert_eq!(bc_full.year, "2013-11-09");
-    assert_eq!(bc_full.genre, "electronic");
-    assert!(bc_cov_max.unwrap().ends_with("_0.jpg"));
-
-    let bc_opts_year = BandcampSearchOptions {
-        date_format: BandcampDateFormat::YearOnly,
-        highest_quality_cover: false,
-        include_tracks: false,
-    };
-    let (bc_yr, bc_cov_std) =
-        parse_bandcamp_release_html(bc_rel_html, "https://c418.bandcamp.com/album/beta", &bc_opts_year)
-            .unwrap();
-    assert_eq!(bc_yr.year, "2013");
-    assert!(bc_cov_std.unwrap().ends_with("_10.jpg"));
 }
 
 #[test]

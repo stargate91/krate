@@ -6,7 +6,7 @@ use crate::core::fs_ops::{
     copy_track_to_dir, delete_track_file, move_companion_files_between_dirs, move_track_to_dir,
     prune_empty_parent_dirs, rename_track_file, rename_track_to_path,
 };
-use crate::core::io::{optimize_flac_file, read_covers_from_disk, strip_all_tags_from_path};
+use crate::core::io::{read_covers_from_disk, strip_all_tags_from_path};
 use crate::core::library_db::{
     LibraryDb, UndoRecordPayload, UndoRenameItemRecord, UndoTagItemRecord,
 };
@@ -413,59 +413,6 @@ pub(super) fn handle_strip_tags(
         undo_labels,
     });
     removed_paths
-}
-
-pub(super) fn handle_optimize_flac(
-    paths: Vec<PathBuf>,
-    cancel_io: &AtomicBool,
-    emit: &impl Fn(WorkerEvent),
-) {
-    use rayon::prelude::*;
-    let total = paths.len();
-    let mut optimized = 0usize;
-    let mut skipped = 0usize;
-    let mut failed = 0usize;
-    let mut done = 0usize;
-
-    for chunk in paths.chunks(4) {
-        if cancel_io.load(Ordering::Relaxed) {
-            break;
-        }
-        if let Some(first) = chunk.first() {
-            emit(WorkerEvent::IoProgress {
-                done,
-                total,
-                current_file: file_label(first),
-                errors: failed,
-            });
-        }
-        let results: Vec<(&PathBuf, Result<bool, String>)> = chunk
-            .par_iter()
-            .map(|p| (p, optimize_flac_file(p, 4096)))
-            .collect();
-        for (p, r) in results {
-            match r {
-                Ok(true) => optimized += 1,
-                Ok(false) => skipped += 1,
-                Err(err) => {
-                    tracing::warn!(path = %p.display(), error = %err, "FLAC optimization failed");
-                    failed += 1;
-                }
-            }
-        }
-        done = (done + chunk.len()).min(total);
-        emit(WorkerEvent::IoProgress {
-            done,
-            total,
-            current_file: chunk.last().map(|p| file_label(p)).unwrap_or_default(),
-            errors: failed,
-        });
-    }
-    emit(WorkerEvent::FlacOptimized {
-        optimized,
-        skipped,
-        failed,
-    });
 }
 
 pub(super) fn handle_delete_tracks(

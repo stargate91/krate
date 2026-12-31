@@ -62,6 +62,7 @@ impl Strings {
             FieldTarget::AllTextFields => format!("_TAG ({})", self.target_all_text_fields),
             FieldTarget::AllWithFilename => "_ALL (Tags + Filename)".to_string(),
             FieldTarget::Filename => "_FILENAME".to_string(),
+            FieldTarget::Directory => "_DIRECTORY".to_string(),
             FieldTarget::Single(k) => self.field_label(*k).to_string(),
             FieldTarget::Custom(name) => name.clone(),
         }
@@ -90,24 +91,6 @@ impl Strings {
                         self.action_case_prefix,
                         self.field_target_label(target),
                         self.case_mode_label(*mode)
-                    )
-                }
-            }
-            BatchAction::TrimWhitespace {
-                target,
-                collapse_inner,
-            } => {
-                if *collapse_inner {
-                    format!(
-                        "{} ({})",
-                        self.action_trim_collapse,
-                        self.field_target_label(target)
-                    )
-                } else {
-                    format!(
-                        "{} ({})",
-                        self.action_trim_edges,
-                        self.field_target_label(target)
                     )
                 }
             }

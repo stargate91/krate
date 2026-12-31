@@ -175,6 +175,73 @@ pub fn insert_snippet_into_text_edit(
     ctx.memory_mut(|mem| mem.request_focus(text_edit_id));
 }
 
+/// Renders an Mp3tag-style editable `Field:` combo box (`combo_text_input`) with optional
+/// special targets (`_ALL`, `_TAG`, `_FILENAME`, `_DIRECTORY`) at the top followed by the
+/// full alphabetical uppercase catalog of tag field names.
+pub fn render_mp3tag_field_combo(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    width: f32,
+    value: &mut String,
+    special_tokens: &[&str],
+    hint: &str,
+) -> egui::Response {
+    let current = value.clone();
+    let mut picked: Option<String> = None;
+    let resp = combo_text_input(
+        ui,
+        ui.make_persistent_id(id_salt),
+        value,
+        Some(width),
+        Some(hint),
+        "Select target field",
+        width.max(220.0),
+        |ui, popup_w| {
+            let row_w = (popup_w - 16.0).max(160.0);
+            krate_scroll_vertical(ui, (id_salt, "mp3tag_field_scroll"), Some(300.0), |ui| {
+                if !special_tokens.is_empty() {
+                    for &tok in special_tokens {
+                        if ui
+                            .add(
+                                egui::Button::selectable(
+                                    current.eq_ignore_ascii_case(tok),
+                                    tok,
+                                )
+                                .min_size(egui::vec2(row_w, 20.0)),
+                            )
+                            .clicked()
+                        {
+                            picked = Some(tok.to_string());
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                }
+                for &field in EXTENDED_TAG_FIELDS {
+                    let upper = field.to_ascii_uppercase();
+                    if ui
+                        .add(
+                            egui::Button::selectable(
+                                current.eq_ignore_ascii_case(&upper),
+                                &upper,
+                            )
+                            .min_size(egui::vec2(row_w, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        picked = Some(upper);
+                        ui.close();
+                    }
+                }
+            });
+        },
+    );
+    if let Some(p) = picked {
+        *value = p;
+    }
+    resp
+}
+
 pub fn format_string_field(
     ui: &mut egui::Ui,
     id_salt: &str,

@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use crate::core::actions::{CoverBatchAction, CoverExportOverwrite};
-use crate::core::cover_ops::CoverTargetFormat;
+use crate::core::cover_ops::{CoverResizeMode, CoverTargetFormat};
 use crate::core::i18n::Strings;
 use crate::core::model::CoverKind;
 
@@ -159,6 +159,7 @@ pub(super) fn render_cover_action_editor(
         }
         CoverBatchAction::AdjustCover {
             max_dim,
+            resize_mode,
             target_format,
             quality,
             max_size_kb,
@@ -186,6 +187,16 @@ pub(super) fn render_cover_action_editor(
                             *max_size_kb = (kb_val > 0).then_some(kb_val);
                         }
                     });
+                    ui.end_row();
+                    ui.label("Resize mode:");
+                    egui::ComboBox::from_id_salt(format!("{id_prefix}_cov_adj_resize_mode"))
+                        .width(ctrl_w)
+                        .selected_text(resize_mode.label())
+                        .show_ui(ui, |ui| {
+                            for rm in CoverResizeMode::ALL {
+                                ui.selectable_value(resize_mode, rm, rm.label());
+                            }
+                        });
                     ui.end_row();
                     ui.label("Target format:");
                     ui.horizontal(|ui| {

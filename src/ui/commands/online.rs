@@ -101,14 +101,6 @@ impl KrateApp {
                     };
                     (artist_fallback, secondary)
                 }
-                OnlineProvider::Bandcamp => {
-                    let secondary = if !first.current_tags.album.trim().is_empty() {
-                        first.current_tags.album.clone()
-                    } else {
-                        first.current_tags.title.clone()
-                    };
-                    (artist_fallback, secondary)
-                }
                 _ => (artist_fallback, first.current_tags.album.clone()),
             }
         });
@@ -151,7 +143,6 @@ impl KrateApp {
             mb_fetch_all_covers: force_all_covers || self.dialogs.online.fetch_all_covers,
             discogs_multi_cover: force_all_covers,
             itunes_opts: self.dialogs.online.itunes_opts.clone(),
-            bandcamp_opts: self.dialogs.online.bandcamp_opts.clone(),
             web_sources: self.definitions.web_sources.clone(),
             cache_db_path: self
                 .settings

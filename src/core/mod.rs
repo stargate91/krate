@@ -1,7 +1,5 @@
 pub mod acoustid;
 pub mod actions;
-pub mod bandcamp;
-pub mod config_backup;
 pub mod cover_art_archive;
 pub mod cover_cache;
 pub mod cover_files;
@@ -31,12 +29,10 @@ pub mod online_match;
 pub mod online_types;
 pub mod pattern;
 pub mod platform;
-pub mod player;
 pub mod playlist_import;
 pub mod settings;
 pub mod sort;
 pub mod text_util;
 pub mod websources;
 pub mod workspace;
-pub mod zip_io;
 

@@ -1,6 +1,5 @@
 use eframe::egui;
 
-use crate::core::bandcamp::BandcampSearchOptions;
 use crate::core::discogs::DiscogsSearchMode;
 use crate::core::itunes::ItunesSearchOptions;
 use crate::core::library_db::OnlineDialogPrefs;
@@ -41,7 +40,6 @@ pub struct OnlineSearchDialogState {
     pub cover_zoom_open: bool,
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
-    pub bandcamp_opts: BandcampSearchOptions,
     pub last_provider: OnlineProvider,
     pub import_fields: OnlineImportFields,
     pub error: Option<String>,
@@ -73,7 +71,6 @@ impl Default for OnlineSearchDialogState {
             cover_zoom_open: false,
             discogs_mode: DiscogsSearchMode::ArtistAlbum,
             itunes_opts: ItunesSearchOptions::default(),
-            bandcamp_opts: BandcampSearchOptions::default(),
             last_provider: OnlineProvider::MusicBrainz,
             import_fields: OnlineImportFields::default(),
             error: None,
@@ -194,10 +191,7 @@ impl OnlineSearchDialogState {
     }
 
     pub fn apply_prefs(&mut self, p: OnlineDialogPrefs) {
-        let provider = if matches!(
-            p.provider,
-            OnlineProvider::Bandcamp | OnlineProvider::GnuDb
-        ) {
+        let provider = if p.provider == OnlineProvider::GnuDb {
             OnlineProvider::MusicBrainz
         } else {
             p.provider
@@ -217,10 +211,6 @@ impl OnlineSearchDialogState {
         if !p.cover_max_v1 {
             self.itunes_opts.cover_size = 3000;
         }
-        self.bandcamp_opts = p.bandcamp_opts;
-        if !p.cover_max_v1 {
-            self.bandcamp_opts.highest_quality_cover = true;
-        }
         self.import_fields = p.import_fields;
     }
 
@@ -233,7 +223,6 @@ impl OnlineSearchDialogState {
             apply_cover: self.apply_cover,
             discogs_mode: self.discogs_mode,
             itunes_opts: self.itunes_opts.clone(),
-            bandcamp_opts: self.bandcamp_opts.clone(),
             import_fields: self.import_fields.clone(),
             cover_max_v1: true,
         }

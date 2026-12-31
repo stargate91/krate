@@ -1,65 +1,6 @@
 use std::path::Path;
 
 #[cfg(windows)]
-pub fn register_windows_explorer_menu(enable: bool) -> Result<(), String> {
-    use std::process::Command;
-    let exe = std::env::current_exe().map_err(|e| format!("Failed to locate exe: {e}"))?;
-    let cmd_val = format!("\"{}\" \"%1\"", exe.display());
-    let mut keys = vec![r"HKCU\Software\Classes\Directory\shell\Krate".to_string()];
-    for ext in [
-        "mp3", "flac", "ogg", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aiff", "wv", "ape", "mpc",
-    ] {
-        keys.push(format!(
-            r"HKCU\Software\Classes\SystemFileAssociations\.{ext}\shell\Krate"
-        ));
-    }
-    for key in keys {
-        if enable {
-            let st1 = Command::new("reg")
-                .args(["add", &key, "/ve", "/t", "REG_SZ", "/d", "Open in Krate", "/f"])
-                .status()
-                .map_err(|e| format!("reg.exe failed: {e}"))?;
-            if !st1.success() {
-                return Err("Registry write failed.".to_string());
-            }
-            let cmd_key = format!(r"{key}\command");
-            let st2 = Command::new("reg")
-                .args(["add", &cmd_key, "/ve", "/t", "REG_SZ", "/d", &cmd_val, "/f"])
-                .status()
-                .map_err(|e| format!("reg.exe command write failed: {e}"))?;
-            if !st2.success() {
-                return Err("Registry command write failed.".to_string());
-            }
-        } else {
-            match Command::new("reg").args(["query", &key]).output() {
-                Ok(q) if !q.status.success() => {
-                    tracing::debug!(key = %key, "Explorer context menu registry key already absent");
-                }
-                Ok(_) => {
-                    let st = Command::new("reg")
-                        .args(["delete", &key, "/f"])
-                        .status()
-                        .map_err(|e| format!("reg.exe delete failed: {e}"))?;
-                    if !st.success() {
-                        tracing::warn!(key = %key, code = ?st.code(), "Failed to delete Explorer context menu registry key");
-                        return Err("Registry key deletion failed (administrator permission may be required).".to_string());
-                    }
-                }
-                Err(e) => {
-                    return Err(format!("reg.exe query failed: {e}"));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn register_windows_explorer_menu(_enable: bool) -> Result<(), String> {
-    Err("Explorer context menu integration is Windows-only.".to_string())
-}
-
-#[cfg(windows)]
 pub fn get_volume_label(path: &Path) -> String {
     use std::os::windows::ffi::OsStrExt;
     let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {

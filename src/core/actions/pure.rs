@@ -7,7 +7,7 @@ use crate::core::pattern::{GenericPatternParser, format_track_template};
 
 use super::text::{
     convert_codepage_str, resolve_codepage_encoding, to_sentence_case_with_options,
-    to_title_case_with_options, trim_spaces,
+    to_title_case_with_options,
 };
 use super::types::{BatchAction, BatchPreviewChange, CaseMode, FieldTarget};
 
@@ -109,6 +109,26 @@ fn emit_target_transform(
                 }
             }
         }
+        if target.includes_directory()
+            && let Some(old_dir) = t.path.parent()
+            && let Some(old_name) = old_dir.file_name().and_then(|n| n.to_str())
+        {
+            let new_raw = transform(old_name);
+            let new_seg = crate::core::pattern::sanitize_segment_with_rules(&new_raw, &[]);
+            if !new_seg.trim().is_empty()
+                && new_seg != old_name
+                && let Some(parent) = old_dir.parent()
+            {
+                let new_dir = parent.join(&new_seg);
+                on_change(
+                    idx,
+                    t,
+                    "_DIRECTORY".to_string(),
+                    old_dir.display().to_string(),
+                    new_dir.display().to_string(),
+                );
+            }
+        }
     }
 }
 
@@ -158,18 +178,6 @@ pub(super) fn run_pure_batch_action(
                         to_sentence_case_with_options(old_val, *sentence_first_only)
                     }
                 },
-                on_change,
-            );
-        }
-        BatchAction::TrimWhitespace {
-            target,
-            collapse_inner,
-        } => {
-            emit_target_transform(
-                tracks,
-                target,
-                true,
-                |old_val| trim_spaces(old_val, *collapse_inner),
                 on_change,
             );
         }
@@ -308,17 +316,24 @@ pub(super) fn run_pure_batch_action(
         }
         BatchAction::ConvertCodepage { target, codepage } => {
             let _ = resolve_codepage_encoding(codepage)?;
-            for (idx, t) in tracks.iter().enumerate() {
-                for name in target.field_names_for_track(t) {
-                    let old_val = t.current_tags.get_any(&name);
-                    if old_val.is_empty() {
-                        continue;
+            let mut conv_err: Option<String> = None;
+            emit_target_transform(
+                tracks,
+                target,
+                false,
+                |old_val| match convert_codepage_str(old_val, codepage) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        if conv_err.is_none() {
+                            conv_err = Some(e);
+                        }
+                        old_val.to_string()
                     }
-                    let new_val = convert_codepage_str(&old_val, codepage)?;
-                    if old_val != new_val {
-                        on_change(idx, t, name, old_val, new_val);
-                    }
-                }
+                },
+                on_change,
+            );
+            if let Some(e) = conv_err {
+                return Err(e);
             }
         }
         BatchAction::SplitFieldBySeparator {
@@ -466,5 +481,49 @@ pub(super) fn run_pure_batch_action(
     }
 
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::model::{AudioProperties, CoverEdit, SharedTagData};
+    use std::path::PathBuf;
+
+    #[test]
+    fn directory_target_transforms_parent_folder_name() {
+        let tr = Track {
+            id: 1,
+            path: PathBuf::from("C:/Music/my album/01.flac"),
+            file_name: "01.flac".to_string(),
+            original_tags: SharedTagData::default(),
+            current_tags: SharedTagData::default(),
+            original_has_cover: false,
+            original_cover_count: 0,
+            cover_edit: CoverEdit::Unchanged { cover_count: 0 },
+            properties: AudioProperties::default(),
+            tag_summary: String::new(),
+            tag_read: String::new(),
+            file_size_bytes: 0,
+            file_mod_date: String::new(),
+            file_create_date: String::new(),
+            subsong_index: None,
+            subsong_count: None,
+            last_error: None,
+        };
+        let act = BatchAction::ChangeCaseCustom {
+            target: FieldTarget::Directory,
+            mode: CaseMode::TitleCase,
+            word_delimiters: String::new(),
+            preserve_uppercase: false,
+            sentence_first_only: true,
+        };
+        let changes = preview_pure_batch_action(&[&tr], &act).unwrap().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].field_name, "_DIRECTORY");
+        assert_eq!(
+            changes[0].new_value,
+            PathBuf::from("C:/Music").join("My Album").display().to_string()
+        );
+    }
 }
 

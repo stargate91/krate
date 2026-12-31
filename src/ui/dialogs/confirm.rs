@@ -190,3 +190,34 @@ pub(super) fn show_prompt_save_tag_panel_dialog(app: &mut KrateApp, ctx: &egui::
     }
 }
 
+pub(super) fn show_info_notice_dialog(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let Some((title, body)) = app.dialogs.info_notice.clone() else {
+        app.dialogs.active = ActiveDialog::None;
+        return;
+    };
+    let mut open = true;
+    let mut close = false;
+    egui::Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.label(body);
+            ui.add_space(8.0);
+            dialog_footer(ui, |ui| {
+                if ui.button(s.btn_ok).clicked() {
+                    close = true;
+                }
+            });
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
+        close = true;
+    }
+    if close || !open {
+        app.dialogs.info_notice = None;
+        app.dialogs.active = ActiveDialog::None;
+    }
+}
+

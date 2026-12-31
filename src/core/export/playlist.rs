@@ -32,10 +32,17 @@ impl PlaylistFormat {
     }
 }
 
+fn default_true_pl() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlaylistOptions {
     pub format: PlaylistFormat,
     pub relative_paths: bool,
+    #[serde(default = "default_true_pl")]
+    pub write_extended_info: bool,
     pub title_template: String,
 }
 
@@ -44,6 +51,7 @@ impl Default for PlaylistOptions {
         Self {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
+            write_extended_info: true,
             title_template: "%artist% - %title%".to_string(),
         }
     }
@@ -68,13 +76,18 @@ pub fn render_playlist(
 
     match opts.format {
         PlaylistFormat::M3u8 | PlaylistFormat::M3u => {
-            out.push_str("#EXTM3U\n");
+            if opts.write_extended_info {
+                out.push_str("#EXTM3U\n");
+            }
             for (idx, tr) in tracks.iter().enumerate() {
-                let mut disp = format_track_template(tr, idx + 1, total, &opts.title_template, false);
-                if disp.trim().is_empty() || disp.trim() == "-" {
-                    disp = tr.file_name.clone();
+                if opts.write_extended_info {
+                    let mut disp =
+                        format_track_template(tr, idx + 1, total, &opts.title_template, false);
+                    if disp.trim().is_empty() || disp.trim() == "-" {
+                        disp = tr.file_name.clone();
+                    }
+                    out.push_str(&format!("#EXTINF:{},{}\n", tr.properties.duration_secs, disp));
                 }
-                out.push_str(&format!("#EXTINF:{},{}\n", tr.properties.duration_secs, disp));
                 let entry_path = if opts.relative_paths
                     && let Some(dir) = base_dir
                 {

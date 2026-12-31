@@ -3,20 +3,28 @@ use std::path::{Path, PathBuf};
 pub fn export_script_presets() -> &'static [(&'static str, &'static str)] {
     &[
         (
+            "CSV",
+            "$filename(export.csv,utf-8)\nFilename,Title,Artist,Album,Year,Track,Length\n\
+            $loop(%_filename_ext%)\"%_filename_ext%\",\"%title%\",\"%artist%\",\"%album%\",\"%year%\",\"%track%\",\"%_length%\"\n$loopend()",
+        ),
+        (
+            "HTML Table",
+            "$filename(export.html,utf-8)\n<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Mp3tag/Krate Export</title></head><body>\n\
+            <table border=\"1\"><tr><th>Track</th><th>Title</th><th>Artist</th><th>Album</th><th>Length</th></tr>\n\
+            $loop(%track%)<tr><td>%track%</td><td>%title%</td><td>%artist%</td><td>%album%</td><td>%_length%</td></tr>\n$loopend()\n\
+            </table><p>Total: %_total_files% files | %_total_time% | %_total_size%</p></body></html>",
+        ),
+        (
+            "Tab-Separated",
+            "$filename(export.txt,utf-8)\n$loop(%track%)%track%\t%artist%\t%album%\t%title%\t%_length%\n$loopend()",
+        ),
+        (
             "Markdown Album Catalog",
             "$filename(catalog.md,utf-8)\n# Music Catalog (%_total_files% tracks)\n\n\
             $loop(%albumartist%)\n## $if2(%albumartist%,%artist%)\n\
             $loop(%album%)\n### %album%[ (%year%)]\n\
             $loop(%track%)- %track%. %title% (%_length%)\n$loopend()\n\
             $loopend()\n$loopend()",
-        ),
-        (
-            "Unique Artists Summary",
-            "$filename(artists.txt,utf-8)\n$loop(%artist%,1)%artist%\n$loopend()",
-        ),
-        (
-            "Simple Tab-Separated",
-            "%track%\t%artist%\t%album%\t%title%\t%_length%\n",
         ),
     ]
 }
@@ -50,7 +58,7 @@ pub fn load_export_templates(dir_override: Option<&Path>) -> Vec<(String, String
         let is_tpl = p
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+            .is_some_and(|e| e.eq_ignore_ascii_case("mte") || e.eq_ignore_ascii_case("txt"));
         if is_tpl && let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
             match std::fs::read_to_string(&p) {
                 Ok(text) => out.push((stem.to_string(), text)),

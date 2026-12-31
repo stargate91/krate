@@ -28,7 +28,10 @@ pub use formats::{SUPPORTED_EXTENSIONS, is_supported_audio};
 pub use hash::compute_file_md5;
 pub(crate) use id3v1::{build_id3v1_slice, read_id3v1_slice};
 pub use id3v1::{ID3V1_GENRES, id3v1_truncation_warnings};
-pub use inspect::{TagSizeBreakdown, compute_tag_size_breakdown, compute_tag_size_bytes};
+pub use inspect::{
+    Id3v2InspectInfo, TagSizeBreakdown, compute_tag_size_breakdown, compute_tag_size_bytes,
+    inspect_id3v2_info,
+};
 pub(crate) use inspect::id3v2_header_len;
 pub use mapping::{extra_name_to_item_key, item_key_to_extra_name};
 pub use mp4::extract_mp4_chapters;

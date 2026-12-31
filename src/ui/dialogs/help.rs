@@ -8,7 +8,6 @@ const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
         "File & Folders",
         &[
             ("Ctrl+S", "Save modified tags"),
-            ("Ctrl+Shift+S", "Force rewrite selected tags"),
             ("Ctrl+R", "Remove all tags from selected files"),
             ("Ctrl+T", "Read / reload tags from disk"),
             ("Ctrl+P", "Save playlist (all visible files)"),
@@ -28,7 +27,7 @@ const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste tags (when track list focused)"),
             ("Ctrl+Shift+C / Ctrl+Shift+V", "Copy / Move selected files to folder"),
             ("Ctrl+A / Ctrl+U / Ctrl+Shift+A", "Select all / Clear selection / Invert selection"),
-            ("Ctrl+F", "Focus Filter bar"),
+            ("Ctrl+F", "Find track in list"),
             ("F2", "Inline edit active column cell"),
             ("Del", "Remove selected rows from list"),
             ("Ctrl+Del / Ctrl+Shift+Del", "Delete selected files from disk"),
@@ -41,6 +40,7 @@ const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("F5", "Refresh / Rescan workspace"),
             ("F3", "Show / hide Filter bar"),
+            ("Ctrl+Tab / Ctrl+Shift+Tab", "Cycle focus (List / Tag Panel / Filter)"),
             ("Ctrl+Q", "Show / hide Tag Panel"),
             ("Alt+T", "Extended Tags dialog"),
             ("Ctrl+Alt+M", "Manage Embedded Covers"),
@@ -48,7 +48,6 @@ const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+K", "Auto-Numbering Wizard"),
             ("Alt+6 / Alt+Shift+6", "Action Groups / Quick Action"),
             ("Ctrl+I", "Online Tag Sources (repeat last)"),
-            ("Ctrl+Shift+T", "Preview selected track in built-in player"),
             ("Ctrl+1 .. Ctrl+0", "Launch configured external tools"),
         ],
     ),

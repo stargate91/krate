@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use super::metadata::{ExportFormat, render_metadata_export_output};
 use super::playlist::{PlaylistOptions, render_playlist_bytes};
-use super::script::{ExportOutput, ExportRenderContext};
+use super::script::{ExportOutput, ExportRenderContext, render_export_script_with_context};
 use crate::core::model::Track;
 use crate::core::pattern::format_track_template;
 use crate::core::text_util::cmp_natural_ci;
@@ -73,12 +72,9 @@ pub fn export_metadata_with_options(
                 format!("Failed to create export directory '{}': {e}", parent.display())
             })?;
         }
-        let output = render_metadata_export_output(
+        let output = render_export_script_with_context(
             &grp,
-            ExportFormat::CustomTemplate,
-            "",
             script,
-            "",
             &ExportRenderContext {
                 working_dir: None,
                 export_target_dir: out_path.parent(),

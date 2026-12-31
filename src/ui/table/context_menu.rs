@@ -25,7 +25,6 @@ pub(super) struct RowContextMenuData<'a> {
 }
 
 pub(crate) enum RowContextAction {
-    PreviewInternal(u64),
     PlayExternal(u64),
     OpenFolder(u64),
     LaunchTool(u64, usize),
@@ -53,7 +52,6 @@ pub(crate) enum RowContextAction {
     CopyTo(u64),
     MoveTo(u64),
     StripTags(u64),
-    OptimizeFlac(u64),
     DeleteFile(u64),
 }
 
@@ -82,7 +80,7 @@ pub(super) fn render_row_context_menu(
     };
 
     if ctx_menu_item(ui, true, Some(IconKind::Play), "Play") {
-        *context_action = Some(RowContextAction::PreviewInternal(track_id));
+        *context_action = Some(RowContextAction::PlayExternal(track_id));
     }
     if ctx_menu_item(ui, true, Some(IconKind::Explorer), s.table_ctx_open_folder) {
         *context_action = Some(RowContextAction::OpenFolder(track_id));
@@ -169,18 +167,11 @@ pub(super) fn render_row_context_menu(
 
     ui.menu_button("Utils", |ui| {
         ui.set_min_width(210.0);
-        if ctx_menu_item(ui, true, None, s.table_ctx_external) {
-            *context_action = Some(RowContextAction::PlayExternal(track_id));
-        }
         if ctx_menu_item(ui, can_save, Some(IconKind::Revert), "Revert Changes") {
             *context_action = Some(RowContextAction::RevertSelected(track_id));
         }
         if ctx_menu_item(ui, true, None, "Manage Covers...") {
             *context_action = Some(RowContextAction::ManageCovers(track_id));
-        }
-        ui.separator();
-        if ctx_menu_item(ui, true, None, "Optimize FLAC (4 KB padding)") {
-            *context_action = Some(RowContextAction::OptimizeFlac(track_id));
         }
         ui.separator();
         ui.menu_button(s.table_ctx_edit_inline, |ui| {

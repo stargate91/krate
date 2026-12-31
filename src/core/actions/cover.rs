@@ -105,6 +105,7 @@ pub fn run_cover_batch(
         ),
         CoverBatchAction::AdjustCover {
             max_dim,
+            resize_mode,
             target_format,
             quality,
             max_size_kb,
@@ -131,6 +132,7 @@ pub fn run_cover_batch(
                         match adjust_cover_image_with_budget(
                             c,
                             max_dim,
+                            resize_mode,
                             target_format,
                             quality,
                             max_size_kb,

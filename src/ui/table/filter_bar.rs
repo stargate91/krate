@@ -7,7 +7,7 @@ use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::ui::dialogs::insert_snippet_into_text_edit;
 use crate::ui::table::filter_menu::{FilterMenuAction, render_filter_helper_menu_button};
-use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::{ActiveDialog, FocusZone, KrateApp};
 
 fn schedule_or_apply_filter_refresh(app: &mut KrateApp, ctx: &egui::Context) {
     if app.ws.tracks.len() > 500 {
@@ -53,7 +53,7 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     s.table_matches_word,
                     if manual_mode { " [Manual]" } else { "" }
                 );
-                let (mod_w, match_w) = if let Some((cv, ct, cm, cl, mw, tw)) =
+                let (_mod_w, match_w) = if let Some((cv, ct, cm, cl, mw, tw)) =
                     app.table.filter_bar_width_cache
                     && cv == vis_len
                     && ct == tot_len
@@ -62,27 +62,20 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 {
                     (mw, tw)
                 } else {
-                    let body_font = egui::TextStyle::Body.resolve(ui.style());
                     let small_font = egui::TextStyle::Small.resolve(ui.style());
                     let text_col = ui.visuals().text_color();
-                    let mw = ui
-                        .painter()
-                        .layout_no_wrap(s.table_modified_only.to_string(), body_font, text_col)
-                        .size()
-                        .x;
                     let tw = ui
                         .painter()
                         .layout_no_wrap(match_text.clone(), small_font, text_col)
                         .size()
                         .x;
                     app.table.filter_bar_width_cache =
-                        Some((vis_len, tot_len, manual_mode, s.table_modified_only, mw, tw));
-                    (mw, tw)
+                        Some((vis_len, tot_len, manual_mode, s.table_modified_only, 0.0, tw));
+                    (0.0, tw)
                 };
 
                 let clear_btn_w = if app.ws.filter_query.is_empty() { 0.0 } else { 24.0 };
-                let right_cluster_w =
-                    30.0 + clear_btn_w + 12.0 + 26.0 + mod_w + match_w + 36.0;
+                let right_cluster_w = 30.0 + clear_btn_w + match_w + 20.0;
                 let combo_w = (ui.available_width() - right_cluster_w).max(160.0);
 
                 let filter_edit_id = ui.make_persistent_id("bottom_filter_text_edit");
@@ -189,6 +182,9 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                     resp.request_focus();
                     app.filter_focus_requested = false;
                 }
+                if resp.has_focus() {
+                    app.active_focus_zone = FocusZone::FilterBar;
+                }
                 if resp.changed() {
                     app.filter_dirty_for_history = true;
                     if app.settings.ui.filter_auto_apply {
@@ -272,15 +268,6 @@ pub fn show_filter_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 {
                     app.ws.filter_query.clear();
                     app.filter_dirty_for_history = false;
-                    app.table.pending_filter_refresh = None;
-                    app.ws.view_dirty = true;
-                }
-
-                ui.separator();
-                if ui
-                    .checkbox(&mut app.settings.ui.show_only_dirty, s.table_modified_only)
-                    .changed()
-                {
                     app.table.pending_filter_refresh = None;
                     app.ws.view_dirty = true;
                 }

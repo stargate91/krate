@@ -27,10 +27,10 @@ use super::containers::{
     TagReadAccum, read_ape_id3v1_container, read_id3v2_fallback_container, read_vorbis_container,
 };
 use super::covers::pictures_to_cover_arts_raw;
-use super::formats::{format_label, is_asf_path, is_matroska_path, tag_type_label};
+use super::formats::{format_label, is_asf_path, is_matroska_path, is_mp4_path, tag_type_label};
 use super::generic::read_generic_tag_into;
 use super::matroska::read_matroska_tags_scan;
-use super::mp4::read_ilst_into;
+use super::mp4::{inspect_mp4_video_dimensions, read_ilst_into};
 use super::vorbis::read_vorbis_into;
 use crate::core::date::format_system_time;
 use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, SharedTagData, TagData, Track};
@@ -404,6 +404,20 @@ pub fn read_track_and_covers_with_options(
         Some(v) => finish_mpeg_vbr_and_channel_mode(v, props.channels()),
         None => detect_vbr_and_channel_mode(path, tf.file_type(), props.channels()),
     };
+    let (video_width, video_height, video_bitrate_kbps) = if is_mp4_path(path) {
+        if let Some((w, h)) = inspect_mp4_video_dimensions(path) {
+            let vbr = match (props.overall_bitrate(), props.audio_bitrate()) {
+                (Some(ov), Some(au)) if ov > au => Some(ov - au),
+                (Some(ov), None) => Some(ov),
+                _ => None,
+            };
+            (Some(w), Some(h), vbr)
+        } else {
+            (None, None, None)
+        }
+    } else {
+        (None, None, None)
+    };
     let properties = AudioProperties {
         duration_secs: props.duration().as_secs(),
         bitrate_kbps: props.audio_bitrate().or_else(|| props.overall_bitrate()),
@@ -413,6 +427,9 @@ pub fn read_track_and_covers_with_options(
         is_vbr,
         channel_mode,
         format_name: format_label(tf.file_type()),
+        video_width,
+        video_height,
+        video_bitrate_kbps,
     };
 
     let out_covs = if extract_covers && acc.cover_count > 0 {

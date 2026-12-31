@@ -93,16 +93,6 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .color(ui.visuals().weak_text_color()),
         );
     });
-    #[cfg(windows)]
-    ui.horizontal(|ui| {
-        ui.strong("Windows Explorer:");
-        if ui.button("Register Context Menu").clicked() {
-            app.toggle_windows_explorer_menu(true);
-        }
-        if ui.button("Unregister").clicked() {
-            app.toggle_windows_explorer_menu(false);
-        }
-    });
     ui.add_space(6.0);
     ui.strong("Favorite Directory (Ctrl+M):");
     ui.horizontal(|ui| {
@@ -123,27 +113,8 @@ pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         if app.settings.presets.favorite_directory.is_some() && ui.small_button("Clear").clicked() {
             app.settings.presets.favorite_directory = None;
         }
-    });
-    ui.add_space(6.0);
-    ui.strong("Configuration Backup & Portable Profile:");
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Export Settings (.json)...").clicked() {
-            app.export_settings_json_dialog();
-        }
-        if ui.button("Import Settings (.json)...").clicked() {
-            app.import_settings_json_dialog();
-        }
-        if ui.button("Export Full Config (.zip)...").clicked() {
-            app.export_full_config_zip_dialog();
-        }
-        if ui.button("Import Full Config (.zip)...").clicked() {
-            app.import_full_config_zip_dialog();
-        }
-        if ui.button("Open Config Folder").clicked() {
+        if ui.small_button("Open Config Folder").clicked() {
             app.open_config_folder();
-        }
-        if ui.button("Open Logs Folder").clicked() {
-            app.open_logs_folder();
         }
     });
     });

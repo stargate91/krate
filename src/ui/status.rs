@@ -1,10 +1,20 @@
 use eframe::egui;
 
-use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::{ActiveDialog, KrateApp, StatusTotalsCache};
 
-fn format_mmss(secs: u64) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
+fn format_hms(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn format_mb(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
 }
 
 pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
@@ -14,23 +24,68 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let selected = app.ws.selected_ids.len();
     let dirty = app.frame_dirty_count;
     let err_count = app.scan_error_log.len();
-    let player_status = app.player.status();
 
-    if player_status.is_active && !player_status.is_paused {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
+    let key = (app.ws.content_rev, visible, selected);
+    if app.status_totals_cache.0 != key {
+        let mut vis_secs = 0u64;
+        let mut vis_bytes = 0u64;
+        let mut sel_secs = 0u64;
+        let mut sel_bytes = 0u64;
+        for &idx in &app.ws.visible_indices {
+            let tr = &app.ws.tracks[idx];
+            vis_secs += tr.properties.duration_secs;
+            vis_bytes += tr.file_size_bytes;
+            if app.ws.selected_ids.contains(&tr.id) {
+                sel_secs += tr.properties.duration_secs;
+                sel_bytes += tr.file_size_bytes;
+            }
+        }
+        app.status_totals_cache = (
+            key,
+            StatusTotalsCache {
+                vis_count: visible,
+                total_count: total,
+                vis_secs,
+                vis_bytes,
+                sel_count: selected,
+                sel_secs,
+                sel_bytes,
+            },
+        );
     }
-    if !player_status.is_active {
-        app.player_scrub_secs = None;
-    }
+    let st = app.status_totals_cache.1;
 
     let tokens = rack_ui::theme_tokens(ui.ctx());
     egui::Panel::bottom("bottom_status_bar").show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(format!(
-                "{}: {visible}/{total}  |  {}: {selected}  |  {}: {dirty}",
-                s.status_tracks, s.status_selected, s.status_modified,
-            ));
+            let mut summary = if st.sel_count > 0 {
+                format!(
+                    "{}: {} ({} | {})  |  {}: {}/{} ({} | {})",
+                    s.status_selected,
+                    st.sel_count,
+                    format_hms(st.sel_secs),
+                    format_mb(st.sel_bytes),
+                    s.status_tracks,
+                    st.vis_count,
+                    st.total_count,
+                    format_hms(st.vis_secs),
+                    format_mb(st.vis_bytes),
+                )
+            } else {
+                format!(
+                    "{}: {}/{} ({} | {})  |  {}: 0",
+                    s.status_tracks,
+                    st.vis_count,
+                    st.total_count,
+                    format_hms(st.vis_secs),
+                    format_mb(st.vis_bytes),
+                    s.status_selected,
+                )
+            };
+            if dirty > 0 {
+                summary.push_str(&format!("  |  {}: {dirty}", s.status_modified));
+            }
+            ui.label(summary);
             if err_count > 0
                 && ui
                     .small_button(
@@ -74,74 +129,6 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 );
             } else {
                 ui.label(&app.status_message);
-            }
-
-            if player_status.is_active {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut vol = app.player.volume();
-                    let vol_resp = ui
-                        .scope(|ui| {
-                            ui.spacing_mut().slider_width = 60.0;
-                            ui.add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
-                        })
-                        .inner
-                        .on_hover_text(s.tip_volume);
-                    if vol_resp.changed() {
-                        app.player.set_volume(vol);
-                    }
-
-                    if small_icon_button(ui, IconKind::Stop, true)
-                        .on_hover_text(s.tip_stop)
-                        .clicked()
-                    {
-                        app.player.stop();
-                        app.player_scrub_secs = None;
-                    }
-
-                    let pp_icon = if player_status.is_paused {
-                        IconKind::Play
-                    } else {
-                        IconKind::Pause
-                    };
-                    if small_icon_button(ui, pp_icon, true)
-                        .on_hover_text(s.tip_pause_resume)
-                        .clicked()
-                    {
-                        app.player.toggle_pause();
-                    }
-
-                    let dur_f = player_status.duration_secs.max(1) as f32;
-                    let mut pos_f = app
-                        .player_scrub_secs
-                        .unwrap_or(player_status.position_secs_f64 as f32)
-                        .clamp(0.0, dur_f);
-                    let display_pos = pos_f.round().max(0.0) as u64;
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} / {}",
-                            format_mmss(display_pos),
-                            format_mmss(player_status.duration_secs)
-                        ))
-                        .monospace()
-                        .small(),
-                    );
-                    let pos_resp = ui
-                        .scope(|ui| {
-                            ui.spacing_mut().slider_width = 120.0;
-                            ui.add(
-                                egui::Slider::new(&mut pos_f, 0.0..=dur_f).show_value(false),
-                            )
-                        })
-                        .inner;
-                    if pos_resp.dragged() {
-                        app.player_scrub_secs = Some(pos_f);
-                    } else if pos_resp.drag_stopped() || pos_resp.changed() {
-                        app.player.seek_secs_f64(pos_f as f64);
-                        app.player_scrub_secs = None;
-                    }
-
-                    ui.label(egui::RichText::new(player_status.label).small().strong());
-                });
             }
         });
     });

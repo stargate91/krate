@@ -581,16 +581,14 @@ fn workspace_state_filter_sort_manual_order_remove_and_history_work() {
         .collect();
     assert_eq!(titles_after_move, vec!["Alpha", "Zeta", "Beta"]);
 
-    // Remove selected from list and undo remove
+    // Remove selected from list
     assert_eq!(ws.remove_selected_from_list(), 1);
     assert_eq!(ws.tracks.len(), 2);
-    assert_eq!(ws.undo_remove_from_list(), Some(1));
-    assert_eq!(ws.tracks.len(), 3);
-    assert!(ws.track_by_id(1).is_some());
+    assert!(ws.track_by_id(1).is_none());
 
-    // Snapshot history push & apply
-    let before = ws.capture_snapshots(&[1]);
-    ws.track_by_id_mut(1).unwrap().current_tags.title = "Edited".to_string();
+    // Snapshot history push & apply on remaining track 2
+    let before = ws.capture_snapshots(&[2]);
+    ws.track_by_id_mut(2).unwrap().current_tags.title = "Edited".to_string();
     ws.push_tag_history("Edit Title", before, None);
     assert_eq!(ws.dirty_count(), 1);
     if let Some(entry) = ws.history.pop_undo()
@@ -598,7 +596,7 @@ fn workspace_state_filter_sort_manual_order_remove_and_history_work() {
     {
         ws.apply_snapshots(&before);
     }
-    assert_eq!(ws.track_by_id(1).unwrap().current_tags.title, "Zeta");
+    assert_eq!(ws.track_by_id(2).unwrap().current_tags.title, "Alpha");
     assert_eq!(ws.dirty_count(), 0);
 }
 

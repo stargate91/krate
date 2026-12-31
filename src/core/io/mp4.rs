@@ -14,7 +14,7 @@ use super::write::SaveOptions;
 use crate::core::model::{ChapterInfo, FieldKey, TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagFamily};
 
-/// Walks an ISO-BMFF/MP4 box tree (`moov`, `udta`, `meta`) looking for `target`,
+/// Walks an ISO-BMFF/MP4 box tree (`moov`, `trak`, `mdia`, `minf`, `stbl`, `udta`, `meta`) looking for `target`,
 /// returning `(full_box_len, payload_slice)` of the first matching atom.
 pub(super) fn find_mp4_atom<'a>(bytes: &'a [u8], target: &[u8; 4]) -> Option<(u64, &'a [u8])> {
     let mut pos = 0usize;
@@ -43,7 +43,7 @@ pub(super) fn find_mp4_atom<'a>(bytes: &'a [u8], target: &[u8; 4]) -> Option<(u6
         if kind == target {
             return Some(((end - pos) as u64, &bytes[pos + hdr_len..end]));
         }
-        if matches!(kind, b"moov" | b"udta") {
+        if matches!(kind, b"moov" | b"udta" | b"trak" | b"mdia" | b"minf" | b"stbl") {
             if let Some(found) = find_mp4_atom(&bytes[pos + hdr_len..end], target) {
                 return Some(found);
             }
@@ -54,6 +54,88 @@ pub(super) fn find_mp4_atom<'a>(bytes: &'a [u8], target: &[u8; 4]) -> Option<(u6
             return Some(found);
         }
         pos = end;
+    }
+    None
+}
+
+/// Extracts `(width, height)` for the first video track found in an MP4 `moov` box.
+pub(super) fn inspect_mp4_video_dimensions(path: &Path) -> Option<(u32, u32)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    let mut pos = 0u64;
+    let mut moov_bytes: Option<Vec<u8>> = None;
+
+    while pos + 8 <= file_len {
+        f.seek(SeekFrom::Start(pos)).ok()?;
+        let mut hdr = [0u8; 8];
+        f.read_exact(&mut hdr).ok()?;
+        let sz32 = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as u64;
+        let kind = [hdr[4], hdr[5], hdr[6], hdr[7]];
+        let (atom_len, hdr_len) = if sz32 == 1 && pos + 16 <= file_len {
+            let mut ext = [0u8; 8];
+            f.read_exact(&mut ext).ok()?;
+            (u64::from_be_bytes(ext), 16u64)
+        } else if sz32 == 0 {
+            (file_len - pos, 8u64)
+        } else if sz32 >= 8 {
+            (sz32, 8u64)
+        } else {
+            return None;
+        };
+        let end = pos.saturating_add(atom_len).min(file_len);
+        if &kind == b"moov" {
+            let payload_len = end.saturating_sub(pos + hdr_len).min(4 * 1024 * 1024) as usize;
+            let mut buf = vec![0u8; payload_len];
+            f.read_exact(&mut buf).ok()?;
+            moov_bytes = Some(buf);
+            break;
+        }
+        pos = end;
+    }
+
+    let bytes = moov_bytes?;
+    let mut offset = 0usize;
+    while offset + 8 <= bytes.len() {
+        let sz = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        if sz < 8 {
+            break;
+        }
+        let end = offset.saturating_add(sz).min(bytes.len());
+        if &bytes[offset + 4..offset + 8] == b"trak" {
+            let trak = &bytes[offset + 8..end];
+            if let Some((_, hdlr)) = find_mp4_atom(trak, b"hdlr")
+                && hdlr.len() >= 12
+                && &hdlr[8..12] == b"vide"
+                && let Some((_, tkhd)) = find_mp4_atom(trak, b"tkhd")
+            {
+                let ver = *tkhd.first()?;
+                let wh_off = if ver == 1 { 88 } else { 76 };
+                if tkhd.len() >= wh_off + 8 {
+                    let w = u32::from_be_bytes([
+                        tkhd[wh_off],
+                        tkhd[wh_off + 1],
+                        tkhd[wh_off + 2],
+                        tkhd[wh_off + 3],
+                    ]) >> 16;
+                    let h = u32::from_be_bytes([
+                        tkhd[wh_off + 4],
+                        tkhd[wh_off + 5],
+                        tkhd[wh_off + 6],
+                        tkhd[wh_off + 7],
+                    ]) >> 16;
+                    if w > 0 && h > 0 {
+                        return Some((w, h));
+                    }
+                }
+            }
+        }
+        offset = end;
     }
     None
 }

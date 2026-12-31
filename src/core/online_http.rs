@@ -1,9 +1,10 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::core::model::{CoverArt, CoverKind};
+use crate::core::settings::NetworkSettings;
 
 /// Shared per-provider minimum-interval rate limiter.
 pub(crate) struct RateLimiter {
@@ -51,21 +52,60 @@ pub(crate) fn encode_query_component(input: &str) -> String {
     out
 }
 
+fn build_agent_from_settings(net: &NetworkSettings) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let timeout = net.timeout_secs.clamp(3, 120);
+    let mut builder = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(timeout)));
+    if net.proxy_enabled {
+        let raw = net.proxy_url.trim();
+        if !raw.is_empty() {
+            match ureq::Proxy::new(raw) {
+                Ok(p) => {
+                    builder = builder.proxy(Some(p));
+                }
+                Err(e) => {
+                    tracing::warn!(proxy = %raw, error = %e, "Invalid HTTP proxy URL in settings; ignoring proxy");
+                }
+            }
+        }
+    }
+    builder.build().into()
+}
+
+fn shared_http_state() -> &'static RwLock<(NetworkSettings, ureq::Agent)> {
+    static HTTP_STATE: OnceLock<RwLock<(NetworkSettings, ureq::Agent)>> = OnceLock::new();
+    HTTP_STATE.get_or_init(|| {
+        let def = NetworkSettings::default();
+        let agent = build_agent_from_settings(&def);
+        RwLock::new((def, agent))
+    })
+}
+
+pub fn configure_http_client(net: &NetworkSettings) {
+    match shared_http_state().write() {
+        Ok(mut guard) => {
+            if guard.0 != *net {
+                guard.1 = build_agent_from_settings(net);
+                guard.0 = net.clone();
+            }
+        }
+        Err(e) => tracing::error!(error = %e, "HTTP client config lock poisoned"),
+    }
+}
+
 pub(crate) fn build_agent() -> ureq::Agent {
-    static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    SHARED_AGENT
-        .get_or_init(|| {
-            let tls = ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build();
-            ureq::Agent::config_builder()
-                .tls_config(tls)
-                .timeout_global(Some(Duration::from_secs(15)))
-                .build()
-                .into()
-        })
-        .clone()
+    match shared_http_state().read() {
+        Ok(guard) => guard.1.clone(),
+        Err(e) => {
+            tracing::error!(error = %e, "HTTP client config lock poisoned; using defaults");
+            build_agent_from_settings(&NetworkSettings::default())
+        }
+    }
 }
 
 pub(crate) fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {

@@ -72,14 +72,14 @@ fn test_batch_actions() {
     let mut selected = HashSet::new();
     selected.insert(1);
 
-    let trim_act = BatchAction::TrimWhitespace {
-        target: FieldTarget::AllTextFields,
-        collapse_inner: true,
+    let trim_fmt = BatchAction::FormatAnyField {
+        field_name: "TITLE".to_string(),
+        template: "$trim(%title%)".to_string(),
+        pad_track: false,
     };
-    let changed = apply_batch_action(&mut tracks, &selected, &trim_act).unwrap();
-    assert_eq!(changed, 2);
-    assert_eq!(tracks[0].current_tags.title, "my song (feat. Guest)");
-    assert_eq!(tracks[0].current_tags.artist, "the band");
+    let changed = apply_batch_action(&mut tracks, &selected, &trim_fmt).unwrap();
+    assert_eq!(changed, 1);
+    assert_eq!(tracks[0].current_tags.title, "my   song (feat. Guest)");
 
     let regex_act = BatchAction::RegexReplace {
         target: FieldTarget::Single(FieldKey::Title),
@@ -109,7 +109,7 @@ fn test_batch_actions() {
         pad_track: true,
     };
     apply_batch_action(&mut tracks, &selected, &fmt_act).unwrap();
-    assert_eq!(tracks[0].current_tags.album_artist, "the band");
+    assert_eq!(tracks[0].current_tags.album_artist, "the   band");
 }
 
 
@@ -264,15 +264,17 @@ fn test_phase3_and_4_extended_cleanup_converters_export() {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
             title_template: "%artist% - %title%".to_string(),
+            ..Default::default()
         },
     );
     assert!(m3u.contains("#EXTM3U"));
     assert!(m3u.contains("01 - Artist - Title.flac"));
 
-    let csv = render_metadata_export(&[&list[0]], ExportFormat::Csv, "", "", "");
-    assert!(csv.contains("Title,Artist"));
-    let json = render_metadata_export(&[&list[0]], ExportFormat::Json, "", "", "");
-    assert!(json.contains("\"title\": \"Title\""));
+    let tpl_out = render_export_script(
+        &[&list[0]],
+        "$loop(%track%)%title%,%artist%\n$loopend()",
+    );
+    assert!(tpl_out.content.contains("Title,Artist"));
 
     let dir = tempfile::tempdir().expect("tempdir");
     let flac = dir.path().join("strip.flac");
@@ -485,6 +487,7 @@ fn cue_partitioned_export_and_natural_loop_work() {
             format: PlaylistFormat::M3u,
             relative_paths: true,
             title_template: "%artist% - %title%".to_string(),
+            ..Default::default()
         },
     );
     assert!(String::from_utf8(m3u_bytes).unwrap().contains("Árpád - Őrült"));
@@ -693,13 +696,12 @@ fn preview_tag_to_tag_and_folder_grouping_work() {
 }
 
 #[test]
-fn case_options_zip_backup_and_cli_parsing_work() {
+fn case_options_and_cli_parsing_work() {
     use krate::core::actions::{
         ActionGroup, preview_action_group, to_sentence_case_with_options,
         to_title_case_with_options,
     };
     use krate::core::platform::parse_cli_args;
-    use krate::core::zip_io::{read_zip_entries, write_zip_stored};
 
     let dir = tempfile::tempdir().expect("tempdir");
 
@@ -729,9 +731,10 @@ fn case_options_zip_backup_and_cli_parsing_work() {
         enabled: true,
         disabled_steps: Vec::new(),
         actions: vec![
-            BatchAction::TrimWhitespace {
-                target: FieldTarget::Single(FieldKey::Title),
-                collapse_inner: true,
+            BatchAction::FormatAnyField {
+                field_name: "TITLE".to_string(),
+                template: "$trim(%title%)".to_string(),
+                pad_track: false,
             },
             BatchAction::ChangeCaseCustom {
                 target: FieldTarget::Single(FieldKey::Title),
@@ -747,14 +750,6 @@ fn case_options_zip_backup_and_cli_parsing_work() {
     assert!(!grp_changes.is_empty());
     assert_eq!(grp_changes.last().unwrap().new_value, "Hello USA");
 
-    let entries = vec![
-        ("krate_settings.json".to_string(), b"{\"ok\":true}".to_vec()),
-        ("export/demo.txt".to_string(), b"%title%\n".to_vec()),
-    ];
-    let zip_bytes = write_zip_stored(&entries);
-    let parsed_entries = read_zip_entries(&zip_bytes).unwrap();
-    assert_eq!(parsed_entries, entries);
-
     let cli_file = dir.path().join("sample.flac");
     fs::write(&cli_file, b"fLaC").unwrap();
     let cli = parse_cli_args([
@@ -767,7 +762,15 @@ fn case_options_zip_backup_and_cli_parsing_work() {
     ]);
     assert!(cli.portable);
     assert!(cli.append);
-    assert_eq!(cli.paths, vec![dir.path().to_path_buf(), cli_file]);
+    assert_eq!(cli.paths, vec![dir.path().to_path_buf(), cli_file.clone()]);
+
+    let cli_mp3tag = parse_cli_args([
+        "/add".to_string(),
+        format!("/fp:{}", dir.path().display()),
+        format!("/fn:{}", cli_file.display()),
+    ]);
+    assert!(cli_mp3tag.append);
+    assert_eq!(cli_mp3tag.paths, vec![dir.path().to_path_buf(), cli_file]);
 }
 
 #[test]
@@ -777,7 +780,7 @@ fn quick_actions_full_parity_tests() {
         apply_batch_action, convert_codepage_str, preview_batch_action,
     };
     use krate::core::cover_files::resolve_cover_import_path;
-    use krate::core::cover_ops::{CoverTargetFormat, adjust_cover_image_with_budget};
+    use krate::core::cover_ops::{CoverResizeMode, CoverTargetFormat, adjust_cover_image_with_budget};
     use krate::core::export::{
         PlaylistFormat, PlaylistOptions, export_metadata_with_options,
         generate_playlists_with_options,
@@ -903,6 +906,7 @@ fn quick_actions_full_parity_tests() {
     let budgeted = adjust_cover_image_with_budget(
         &big_art,
         None,
+        CoverResizeMode::Proportional,
         CoverTargetFormat::KeepOriginal,
         95,
         Some(8),
@@ -1021,6 +1025,7 @@ fn quick_actions_full_parity_tests() {
             format: PlaylistFormat::M3u8,
             relative_paths: true,
             title_template: "%track%:%title%".to_string(),
+            ..Default::default()
         },
         "%track%",
         false,
@@ -1053,9 +1058,10 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
         enabled: true,
         disabled_steps: vec![1],
         actions: vec![
-            BatchAction::TrimWhitespace {
-                target: FieldTarget::Single(FieldKey::Title),
-                collapse_inner: true,
+            BatchAction::FormatAnyField {
+                field_name: "TITLE".to_string(),
+                template: "$trim(%title%)".to_string(),
+                pad_track: false,
             },
             BatchAction::ChangeCaseCustom {
                 target: FieldTarget::Single(FieldKey::Title),
@@ -1066,7 +1072,7 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
             },
         ],
     };
-    let mut tr = make_track(1, "a.flac", "  hello   world ", "artist", "album");
+    let mut tr = make_track(1, "a.flac", "  hello world ", "artist", "album");
     let prev = preview_action_group(&[&tr], &grp).unwrap();
     assert_eq!(prev.len(), 1);
     assert_eq!(prev[0].new_value, "hello world");
@@ -1131,7 +1137,6 @@ fn disabled_steps_auto_pad_numbering_and_cover_history_work() {
 #[test]
 fn fail_fast_and_logging_hardening() {
     use krate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
-    use krate::core::config_backup::import_full_config_zip;
     use krate::core::date::format_unix_date;
     use krate::core::deezer::{parse_deezer_release_json, parse_deezer_search_json};
     use krate::core::filter::matches_filter;
@@ -1141,7 +1146,6 @@ fn fail_fast_and_logging_hardening() {
     use krate::core::logging::redact_secrets;
     use krate::core::pattern::preview_tag_to_tag;
     use krate::core::websources::{WebSourceDef, parse_websource_release_json};
-    use krate::core::zip_io::write_zip_stored;
 
     let dir = tempfile::tempdir().unwrap();
 
@@ -1158,25 +1162,6 @@ fn fail_fast_and_logging_hardening() {
     assert!(move_err.contains("already exists"));
     assert_eq!(fs::read(&src_file).unwrap(), b"source-data");
     assert_eq!(fs::read(&existing_dest).unwrap(), b"existing-data");
-
-    // 2. import_full_config_zip fails fast when krate_settings.json is missing or path is unsafe
-    let no_settings_zip = dir.path().join("no_settings.zip");
-    fs::write(
-        &no_settings_zip,
-        write_zip_stored(&[("notes/readme.txt".to_string(), b"hi".to_vec())]),
-    )
-    .unwrap();
-    let missing_err = import_full_config_zip(&no_settings_zip).unwrap_err();
-    assert!(missing_err.contains("krate_settings.json"));
-
-    let unsafe_zip = dir.path().join("unsafe.zip");
-    fs::write(
-        &unsafe_zip,
-        write_zip_stored(&[("../evil.txt".to_string(), b"x".to_vec())]),
-    )
-    .unwrap();
-    let unsafe_err = import_full_config_zip(&unsafe_zip).unwrap_err();
-    assert!(unsafe_err.contains("Unsafe"));
 
     // 3. CoverModifyOp::RemoveAt out-of-bounds preserves existing covers instead of clearing them
     let art = CoverArt::from_bytes_typed(CoverKind::Front, "image/jpeg", vec![1, 2, 3]);

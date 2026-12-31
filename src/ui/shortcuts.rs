@@ -1,6 +1,6 @@
 use eframe::egui::{self, Key};
 
-use crate::ui::{ActiveDialog, KrateApp};
+use crate::ui::{ActiveDialog, FocusZone, KrateApp};
 
 #[derive(Debug, Clone, Copy)]
 enum ShortcutScope {
@@ -29,10 +29,8 @@ impl ModMask {
 #[derive(Debug, Clone, Copy)]
 enum ShortcutAction {
     SaveAll,
-    ForceRewriteSelected,
     StripAllTags,
     ReadSelectedTags,
-    PreviewInternal,
     OpenFolder,
     AddFolder,
     OpenOptions,
@@ -40,8 +38,10 @@ enum ShortcutAction {
     AddCoverDialog,
     OpenManageCovers,
     ToggleTagPanel,
-    ShowFilterBar,
+    OpenFind,
     ToggleFilterBar,
+    NextFocusPane,
+    PrevFocusPane,
     OpenExport,
     OpenTagSources,
     OpenTrackNumbering,
@@ -81,10 +81,8 @@ struct ShortcutBinding {
 
 const SHORTCUTS: &[ShortcutBinding] = &[
     ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::S, action: ShortcutAction::SaveAll },
-    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD_SHIFT, key: Key::S, action: ShortcutAction::ForceRewriteSelected },
     ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::R, action: ShortcutAction::StripAllTags },
     ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD, key: Key::T, action: ShortcutAction::ReadSelectedTags },
-    ShortcutBinding { scope: ShortcutScope::ListFocused, mods: ModMask::CMD_SHIFT, key: Key::T, action: ShortcutAction::PreviewInternal },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::D, action: ShortcutAction::OpenFolder },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::H, action: ShortcutAction::AddFolder },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::O, action: ShortcutAction::OpenOptions },
@@ -92,8 +90,10 @@ const SHORTCUTS: &[ShortcutBinding] = &[
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD_ALT, key: Key::A, action: ShortcutAction::AddCoverDialog },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD_ALT, key: Key::M, action: ShortcutAction::OpenManageCovers },
     ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::Q, action: ShortcutAction::ToggleTagPanel },
-    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::F, action: ShortcutAction::ShowFilterBar },
+    ShortcutBinding { scope: ShortcutScope::Always, mods: ModMask::CMD, key: Key::F, action: ShortcutAction::OpenFind },
     ShortcutBinding { scope: ShortcutScope::NoDialogInlineFree, mods: ModMask::NONE, key: Key::F3, action: ShortcutAction::ToggleFilterBar },
+    ShortcutBinding { scope: ShortcutScope::NoDialogInlineFree, mods: ModMask::CMD, key: Key::Tab, action: ShortcutAction::NextFocusPane },
+    ShortcutBinding { scope: ShortcutScope::NoDialogInlineFree, mods: ModMask::CMD_SHIFT, key: Key::Tab, action: ShortcutAction::PrevFocusPane },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::E, action: ShortcutAction::OpenExport },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::I, action: ShortcutAction::OpenTagSources },
     ShortcutBinding { scope: ShortcutScope::NotTyping, mods: ModMask::CMD, key: Key::K, action: ShortcutAction::OpenTrackNumbering },
@@ -170,17 +170,51 @@ impl KrateApp {
         });
 
         for act in triggered {
-            self.dispatch_shortcut_action(act);
+            self.dispatch_shortcut_action(act, ctx);
         }
     }
 
-    fn dispatch_shortcut_action(&mut self, action: ShortcutAction) {
+    fn cycle_focus_pane(&mut self, forward: bool, ctx: &egui::Context) {
+        let mut zones = vec![FocusZone::Table];
+        if self.settings.ui.show_tag_panel {
+            zones.push(FocusZone::TagPanel);
+        }
+        if self.settings.ui.show_filter_bar {
+            zones.push(FocusZone::FilterBar);
+        }
+        let cur_idx = zones
+            .iter()
+            .position(|&z| z == self.active_focus_zone)
+            .unwrap_or(0);
+        let next_idx = if forward {
+            (cur_idx + 1) % zones.len()
+        } else {
+            (cur_idx + zones.len() - 1) % zones.len()
+        };
+        let next = zones[next_idx];
+        self.active_focus_zone = next;
+        match next {
+            FocusZone::Table => {
+                ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+            }
+            FocusZone::TagPanel => {
+                self.editor.focus_first_requested = true;
+            }
+            FocusZone::FilterBar => {
+                self.filter_focus_requested = true;
+            }
+        }
+    }
+
+    fn dispatch_shortcut_action(&mut self, action: ShortcutAction, ctx: &egui::Context) {
         match action {
             ShortcutAction::SaveAll => self.save_dirty_tracks(false),
-            ShortcutAction::ForceRewriteSelected => self.force_rewrite_selected_tracks(),
             ShortcutAction::StripAllTags => self.strip_all_tags_selected(),
             ShortcutAction::ReadSelectedTags => self.read_selected_tags(),
-            ShortcutAction::PreviewInternal => self.preview_selected_internally(),
             ShortcutAction::OpenFolder => self.open_folder_dialog(false),
             ShortcutAction::AddFolder => self.open_folder_dialog(true),
             ShortcutAction::OpenOptions => self.dialogs.active = ActiveDialog::Options,
@@ -190,17 +224,23 @@ impl KrateApp {
             ShortcutAction::ToggleTagPanel => {
                 self.settings.ui.show_tag_panel = !self.settings.ui.show_tag_panel;
             }
-            ShortcutAction::ShowFilterBar => {
-                self.settings.ui.show_filter_bar = true;
-                self.filter_focus_requested = true;
+            ShortcutAction::OpenFind => {
+                self.dialogs.find.focus_requested = true;
+                self.dialogs.find.status_note = None;
+                self.dialogs.active = ActiveDialog::Find;
             }
             ShortcutAction::ToggleFilterBar => {
                 self.settings.ui.show_filter_bar = !self.settings.ui.show_filter_bar;
                 if self.settings.ui.show_filter_bar {
                     self.filter_focus_requested = true;
+                    self.active_focus_zone = FocusZone::FilterBar;
+                } else if self.active_focus_zone == FocusZone::FilterBar {
+                    self.active_focus_zone = FocusZone::Table;
                 }
                 self.ws.view_dirty = true;
             }
+            ShortcutAction::NextFocusPane => self.cycle_focus_pane(true, ctx),
+            ShortcutAction::PrevFocusPane => self.cycle_focus_pane(false, ctx),
             ShortcutAction::OpenExport => {
                 self.dialogs.export.tab = 1;
                 self.dialogs.active = ActiveDialog::Export;

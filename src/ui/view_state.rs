@@ -203,7 +203,7 @@ impl KrateApp {
                 self.ws.selected_ids.insert(track_id);
                 self.invalidate_selection_caches();
                 self.ensure_selected_covers_loaded();
-                self.preview_selected_internally();
+                self.open_selected_in_player();
             }
         }
     }
@@ -231,14 +231,6 @@ impl KrateApp {
         }
         self.editor.sync_needed = true;
         self.status_message = format!("Removed {count} file(s) from workspace list.");
-    }
-
-    pub fn undo_remove_from_list(&mut self) {
-        let Some(count) = self.ws.undo_remove_from_list() else {
-            return;
-        };
-        self.editor.sync_needed = true;
-        self.status_message = format!("Restored {count} file(s) to workspace list.");
     }
 
     pub fn start_inline_edit(&mut self, track_id: u64, field_name: &str) {

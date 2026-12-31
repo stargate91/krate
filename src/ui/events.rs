@@ -72,6 +72,13 @@ impl KrateApp {
                 } => {
                     self.worker_status.scanning = false;
                     self.apply_pending_session_selection();
+                    if self.settings.general.auto_select_files
+                        && self.ws.selected_ids.is_empty()
+                        && let Some(&first_idx) = self.ws.visible_indices.first()
+                    {
+                        self.ws.selected_ids.insert(self.ws.tracks[first_idx].id);
+                        self.invalidate_selection_caches();
+                    }
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
                     let draft_note = if self.persistence.restored_drafts_count > 0 {
@@ -210,6 +217,15 @@ impl KrateApp {
                             self.allow_close = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
+                    } else if self.settings.messages.notify_after_saving_tags
+                        && self.dialogs.active == crate::ui::ActiveDialog::None
+                        && !cancelled
+                    {
+                        self.dialogs.info_notice = Some((
+                            "Save tags".to_string(),
+                            self.status_message.clone(),
+                        ));
+                        self.dialogs.active = crate::ui::ActiveDialog::InfoNotice;
                     }
                 }
                 WorkerEvent::TrackRenamed {
@@ -354,16 +370,16 @@ impl KrateApp {
                     } else {
                         format!("Stripped {stripped} file(s), {failed} failed.")
                     };
-                }
-                WorkerEvent::FlacOptimized {
-                    optimized,
-                    skipped,
-                    failed,
-                } => {
-                    self.worker_status.finish_io();
-                    self.status_message = format!(
-                        "Optimize FLAC: {optimized} optimized, {skipped} already optimal, {failed} failed."
-                    );
+                    if self.settings.messages.notify_after_removing_tags
+                        && self.dialogs.active == crate::ui::ActiveDialog::None
+                        && !cancelled
+                    {
+                        self.dialogs.info_notice = Some((
+                            "Remove tags".to_string(),
+                            self.status_message.clone(),
+                        ));
+                        self.dialogs.active = crate::ui::ActiveDialog::InfoNotice;
+                    }
                 }
                 WorkerEvent::TracksDeleted {
                     deleted_ids,

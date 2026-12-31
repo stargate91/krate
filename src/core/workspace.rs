@@ -28,7 +28,6 @@ pub struct WorkspaceState {
     pub compiled_filter_cache: Option<(String, CompiledFilter)>,
 
     pub history: UndoHistory,
-    pub removed_undo_stack: Vec<Vec<(usize, Track)>>,
 }
 
 impl Default for WorkspaceState {
@@ -52,7 +51,6 @@ impl Default for WorkspaceState {
             pending_coalesce_after: None,
             compiled_filter_cache: None,
             history: UndoHistory::default(),
-            removed_undo_stack: Vec::new(),
         }
     }
 }
@@ -108,7 +106,6 @@ impl WorkspaceState {
         self.selection_anchor_vis_idx = None;
         self.pending_coalesce_after = None;
         self.history.clear();
-        self.removed_undo_stack.clear();
         self.bump_content_rev();
         self.bump_vocab_rev();
     }
@@ -453,23 +450,9 @@ impl WorkspaceState {
             return 0;
         }
         self.flush_pending_coalesce();
-        let mut removed = Vec::new();
-        let mut kept = Vec::with_capacity(self.tracks.len());
-        for (idx, t) in self.tracks.drain(..).enumerate() {
-            if self.selected_ids.contains(&t.id) {
-                removed.push((idx, t));
-            } else {
-                kept.push(t);
-            }
-        }
-        self.tracks = kept;
-        let count = removed.len();
-        if count > 0 {
-            self.removed_undo_stack.push(removed);
-            if self.removed_undo_stack.len() > 25 {
-                self.removed_undo_stack.remove(0);
-            }
-        }
+        let prev_len = self.tracks.len();
+        self.tracks.retain(|t| !self.selected_ids.contains(&t.id));
+        let count = prev_len.saturating_sub(self.tracks.len());
         self.selected_ids.clear();
         self.selection_anchor_vis_idx = None;
         self.rebuild_track_index();
@@ -478,24 +461,6 @@ impl WorkspaceState {
         self.bump_content_rev();
         self.bump_vocab_rev();
         count
-    }
-
-    pub fn undo_remove_from_list(&mut self) -> Option<usize> {
-        self.flush_pending_coalesce();
-        let entries = self.removed_undo_stack.pop()?;
-        let count = entries.len();
-        self.selected_ids.clear();
-        for (idx, track) in entries {
-            self.selected_ids.insert(track.id);
-            let pos = idx.min(self.tracks.len());
-            self.tracks.insert(pos, track);
-        }
-        self.rebuild_track_index();
-        self.view_dirty = true;
-        self.sort_needed = true;
-        self.bump_content_rev();
-        self.bump_vocab_rev();
-        Some(count)
     }
 
     fn enter_manual_order_mode(&mut self) {

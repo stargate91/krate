@@ -54,6 +54,26 @@ pub fn decode_cover_thumbnail(bytes: &[u8], max_dim: u32) -> Option<DecodedThumb
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CoverResizeMode {
+    #[default]
+    Proportional,
+    ScaleToSquare,
+    CropToSquare,
+}
+
+impl CoverResizeMode {
+    pub const ALL: [Self; 3] = [Self::Proportional, Self::ScaleToSquare, Self::CropToSquare];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverResizeMode::Proportional => "Keep aspect ratio",
+            CoverResizeMode::ScaleToSquare => "Scale to square",
+            CoverResizeMode::CropToSquare => "Crop to square",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CoverTargetFormat {
     #[default]
     KeepOriginal,
@@ -162,25 +182,76 @@ pub fn adjust_cover_image_fmt(
     })
 }
 
+fn apply_cover_resize(
+    img: image::DynamicImage,
+    max_dim: Option<u32>,
+    resize_mode: CoverResizeMode,
+) -> (image::DynamicImage, bool) {
+    let w = img.width();
+    let h = img.height();
+    match resize_mode {
+        CoverResizeMode::Proportional => {
+            if let Some(limit) = max_dim
+                && limit > 0
+                && (w > limit || h > limit)
+            {
+                (
+                    img.resize(limit, limit, image::imageops::FilterType::Lanczos3),
+                    true,
+                )
+            } else {
+                (img, false)
+            }
+        }
+        CoverResizeMode::ScaleToSquare => {
+            let side = max_dim
+                .filter(|&d| d > 0)
+                .unwrap_or_else(|| w.min(h).max(1));
+            if w != side || h != side {
+                (
+                    img.resize_exact(side, side, image::imageops::FilterType::Lanczos3),
+                    true,
+                )
+            } else {
+                (img, false)
+            }
+        }
+        CoverResizeMode::CropToSquare => {
+            let mut changed = false;
+            let mut cur = if w != h {
+                let side = w.min(h).max(1);
+                let x = (w - side) / 2;
+                let y = (h - side) / 2;
+                changed = true;
+                img.crop_imm(x, y, side, side)
+            } else {
+                img
+            };
+            if let Some(limit) = max_dim
+                && limit > 0
+                && (cur.width() > limit || cur.height() > limit)
+            {
+                cur = cur.resize(limit, limit, image::imageops::FilterType::Lanczos3);
+                changed = true;
+            }
+            (cur, changed)
+        }
+    }
+}
+
 /// Resizes/re-encodes `art` and optionally shrinks JPEG quality and/or scale to stay within `max_size_kb`.
 pub fn adjust_cover_image_with_budget(
     art: &CoverArt,
     max_dim: Option<u32>,
+    resize_mode: CoverResizeMode,
     target_format: CoverTargetFormat,
     jpeg_quality: u8,
     max_size_kb: Option<u32>,
 ) -> Result<CoverArt, String> {
-    let mut img = image::load_from_memory(&art.data)
+    let decoded = image::load_from_memory(&art.data)
         .map_err(|e| format!("Failed to decode cover image: {e}"))?;
 
-    let mut changed = false;
-    if let Some(limit) = max_dim
-        && limit > 0
-        && (img.width() > limit || img.height() > limit)
-    {
-        img = img.resize(limit, limit, image::imageops::FilterType::Lanczos3);
-        changed = true;
-    }
+    let (img, changed) = apply_cover_resize(decoded, max_dim, resize_mode);
 
     let need_reencode = match target_format {
         CoverTargetFormat::KeepOriginal => changed,
@@ -282,4 +353,57 @@ pub fn adjust_cover_image_with_budget(
         "Cover image still exceeds target size budget after quality/scale reduction"
     );
     Ok(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::model::CoverKind;
+
+    fn make_rect_png(w: u32, h: u32) -> CoverArt {
+        let img = image::RgbaImage::new(w, h);
+        let mut buf = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut Cursor::new(&mut buf), ImageFormat::Png)
+            .unwrap();
+        CoverArt::from_bytes_full(CoverKind::Front, "image/png".to_string(), String::new(), buf)
+    }
+
+    #[test]
+    fn adjust_cover_resize_modes_work() {
+        let rect = make_rect_png(40, 20);
+
+        let prop = adjust_cover_image_with_budget(
+            &rect,
+            Some(20),
+            CoverResizeMode::Proportional,
+            CoverTargetFormat::Png,
+            90,
+            None,
+        )
+        .unwrap();
+        assert_eq!((prop.width, prop.height), (Some(20), Some(10)));
+
+        let scaled = adjust_cover_image_with_budget(
+            &rect,
+            Some(16),
+            CoverResizeMode::ScaleToSquare,
+            CoverTargetFormat::Png,
+            90,
+            None,
+        )
+        .unwrap();
+        assert_eq!((scaled.width, scaled.height), (Some(16), Some(16)));
+
+        let cropped = adjust_cover_image_with_budget(
+            &rect,
+            None,
+            CoverResizeMode::CropToSquare,
+            CoverTargetFormat::Png,
+            90,
+            None,
+        )
+        .unwrap();
+        assert_eq!((cropped.width, cropped.height), (Some(20), Some(20)));
+    }
 }

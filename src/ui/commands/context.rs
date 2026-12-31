@@ -18,10 +18,6 @@ fn ensure_row_in_selection(app: &mut KrateApp, id: u64, sync_editor: bool) {
 impl KrateApp {
     pub(crate) fn handle_row_context_action(&mut self, act: RowContextAction) {
         match act {
-            RowContextAction::PreviewInternal(id) => {
-                select_single_row(self, id, true);
-                self.preview_selected_internally();
-            }
             RowContextAction::PlayExternal(id) => {
                 select_single_row(self, id, true);
                 self.open_selected_in_player();
@@ -141,10 +137,6 @@ impl KrateApp {
             RowContextAction::StripTags(id) => {
                 ensure_row_in_selection(self, id, true);
                 self.strip_all_tags_selected();
-            }
-            RowContextAction::OptimizeFlac(id) => {
-                ensure_row_in_selection(self, id, true);
-                self.optimize_flac_selected();
             }
             RowContextAction::DeleteFile(id) => {
                 ensure_row_in_selection(self, id, true);

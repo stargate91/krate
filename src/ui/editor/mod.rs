@@ -11,10 +11,10 @@ use eframe::egui;
 
 use crate::core::settings::{FieldSize, TagInputKind};
 use crate::core::sort::field_affects_sort;
-use crate::ui::KrateApp;
 use crate::ui::combo_input::combo_text_input;
 use crate::ui::icons::{IconKind, draw_inline_icon, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::{ActiveDialog, FocusZone, KrateApp};
 
 use cover_section::render_cover_section;
 use dir_switcher::render_directory_switcher;
@@ -134,6 +134,43 @@ pub fn show_editor_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
                     .filter(|(_, f)| f.visible && !f.field_name.trim().is_empty())
                     .map(|(idx, _)| idx)
                     .collect();
+
+                if app.editor.focus_first_requested {
+                    app.editor.focus_first_requested = false;
+                    app.editor.focus_field_idx = visible_indices
+                        .iter()
+                        .copied()
+                        .find(|&idx| {
+                            !matches!(
+                                app.settings.ui.tag_panel_fields[idx].kind,
+                                TagInputKind::Heading | TagInputKind::ReadOnlyInfo
+                            )
+                        });
+                }
+
+                if app.dialogs.active == ActiveDialog::None
+                    && app.table.inline_edit.is_none()
+                    && selected_count > 0
+                {
+                    let alt_match = ui.ctx().input(|i| {
+                        if !i.modifiers.alt || i.modifiers.command || i.modifiers.ctrl {
+                            return None;
+                        }
+                        for &idx in &visible_indices {
+                            let raw_lbl = field_display_label(app, &app.settings.ui.tag_panel_fields[idx]);
+                            if let (_, Some((_, ch))) = parse_accelerator_label(&raw_lbl)
+                                && let Some(k) = char_to_egui_key(ch)
+                                && i.key_pressed(k)
+                            {
+                                return Some(idx);
+                            }
+                        }
+                        None
+                    });
+                    if let Some(idx) = alt_match {
+                        app.editor.focus_field_idx = Some(idx);
+                    }
+                }
 
                 ui.add_enabled_ui(selected_count > 0, |ui| {
                     let mut i = 0;
@@ -305,12 +342,18 @@ fn render_panel_field(
     let mut picked_val: Option<String> = None;
     let mut revert_to_keep = false;
     let mut clear_clicked = false;
+    let (clean_label, mnemonic) = parse_accelerator_label(&label);
+    let wants_focus = app.editor.focus_field_idx == Some(field_idx);
+    if wants_focus {
+        app.editor.focus_field_idx = None;
+    }
+
     ui.horizontal(|ui| {
         if dirty {
             draw_inline_icon(ui, IconKind::DirtyDot, 10.0, dirty_color)
                 .on_hover_text(s.editor_modified_field);
         }
-        ui.add(egui::Label::new(egui::RichText::new(&label).small()).truncate());
+        render_mnemonic_label(ui, &clean_label, mnemonic);
         if dirty || (app.ws.selected_ids.len() > 1 && !is_keep) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if dirty
@@ -344,6 +387,12 @@ fn render_panel_field(
             edit = edit.hint_text("<keep>");
         }
         let resp = ui.add(edit);
+        if wants_focus {
+            resp.request_focus();
+        }
+        if resp.has_focus() {
+            app.active_focus_zone = FocusZone::TagPanel;
+        }
         if resp.changed() {
             app.editor.keep.insert(key.clone(), false);
             let val = buf.clone();
@@ -406,7 +455,7 @@ fn render_panel_field(
                         },
                     );
                 }
-            } else {
+            } else if app.settings.general.autocomplete_in_tag_panel {
                 let hist_vals = app.editor.get_or_collect_field_history(
                     &app.ws,
                     app.persistence.db.as_ref(),
@@ -433,6 +482,12 @@ fn render_panel_field(
     );
     let text_changed = resp.changed();
     let lost_focus = resp.lost_focus();
+    if wants_focus {
+        resp.request_focus();
+    }
+    if resp.has_focus() {
+        app.active_focus_zone = FocusZone::TagPanel;
+    }
     app.editor.buffers.insert(key.clone(), buf);
 
     if revert_to_keep {
@@ -471,6 +526,109 @@ fn render_panel_field(
         FieldChange::Immediate { field_upper: key }
     } else {
         FieldChange::None
+    }
+}
+
+fn parse_accelerator_label(raw: &str) -> (String, Option<(usize, char)>) {
+    let mut clean = String::with_capacity(raw.len());
+    let mut mnemonic = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            if let Some(&next) = chars.peek() {
+                if next == '&' {
+                    clean.push('&');
+                    chars.next();
+                } else if mnemonic.is_none() && next.is_ascii_alphanumeric() {
+                    mnemonic = Some((clean.len(), next.to_ascii_lowercase()));
+                    clean.push(next);
+                    chars.next();
+                } else {
+                    clean.push(c);
+                }
+            } else {
+                clean.push(c);
+            }
+        } else {
+            clean.push(c);
+        }
+    }
+    (clean, mnemonic)
+}
+
+fn render_mnemonic_label(
+    ui: &mut egui::Ui,
+    clean: &str,
+    mnemonic: Option<(usize, char)>,
+) {
+    let Some((byte_idx, _)) = mnemonic else {
+        ui.add(egui::Label::new(egui::RichText::new(clean).small()).truncate());
+        return;
+    };
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let mut job = egui::text::LayoutJob::default();
+    let prefix = &clean[..byte_idx];
+    let rest = &clean[byte_idx..];
+    let mut ch_iter = rest.char_indices();
+    let key_end = ch_iter
+        .next()
+        .map(|(_, c)| byte_idx + c.len_utf8())
+        .unwrap_or(byte_idx);
+    if !prefix.is_empty() {
+        job.append(prefix, 0.0, egui::TextFormat::simple(font.clone(), color));
+    }
+    if key_end > byte_idx {
+        let mut fmt = egui::TextFormat::simple(font.clone(), color);
+        fmt.underline = egui::Stroke::new(1.0, color);
+        job.append(&clean[byte_idx..key_end], 0.0, fmt);
+    }
+    if key_end < clean.len() {
+        job.append(&clean[key_end..], 0.0, egui::TextFormat::simple(font, color));
+    }
+    ui.add(egui::Label::new(job).truncate());
+}
+
+fn char_to_egui_key(ch: char) -> Option<egui::Key> {
+    use egui::Key;
+    match ch.to_ascii_lowercase() {
+        'a' => Some(Key::A),
+        'b' => Some(Key::B),
+        'c' => Some(Key::C),
+        'd' => Some(Key::D),
+        'e' => Some(Key::E),
+        'f' => Some(Key::F),
+        'g' => Some(Key::G),
+        'h' => Some(Key::H),
+        'i' => Some(Key::I),
+        'j' => Some(Key::J),
+        'k' => Some(Key::K),
+        'l' => Some(Key::L),
+        'm' => Some(Key::M),
+        'n' => Some(Key::N),
+        'o' => Some(Key::O),
+        'p' => Some(Key::P),
+        'q' => Some(Key::Q),
+        'r' => Some(Key::R),
+        's' => Some(Key::S),
+        't' => Some(Key::T),
+        'u' => Some(Key::U),
+        'v' => Some(Key::V),
+        'w' => Some(Key::W),
+        'x' => Some(Key::X),
+        'y' => Some(Key::Y),
+        'z' => Some(Key::Z),
+        '0' => Some(Key::Num0),
+        '1' => Some(Key::Num1),
+        '2' => Some(Key::Num2),
+        '3' => Some(Key::Num3),
+        '4' => Some(Key::Num4),
+        '5' => Some(Key::Num5),
+        '6' => Some(Key::Num6),
+        '7' => Some(Key::Num7),
+        '8' => Some(Key::Num8),
+        '9' => Some(Key::Num9),
+        _ => None,
     }
 }
 

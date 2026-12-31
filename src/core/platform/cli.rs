@@ -18,32 +18,47 @@ where
         .into_iter()
         .map(|s| s.as_ref().to_os_string())
         .collect();
+    let push_if_exists = |raw: &str, out: &mut CliArgs| {
+        let cleaned = raw.trim().trim_matches('"');
+        if cleaned.is_empty() {
+            return;
+        }
+        let p = PathBuf::from(cleaned);
+        if p.exists() {
+            out.paths.push(p);
+        } else {
+            tracing::warn!(path = %p.display(), "Ignoring non-existent CLI path argument");
+        }
+    };
+
     let mut i = 0usize;
     while i < list.len() {
         let s = list[i].to_string_lossy();
-        if s == "--portable" {
+        let lower = s.to_ascii_lowercase();
+        if s == "--portable" || lower == "/portable" {
             out.portable = true;
-        } else if s == "--append" {
+        } else if s == "--append" || lower == "/add" {
             out.append = true;
-        } else if s == "--folder" || s == "--file" {
+        } else if let Some(rest) = s
+            .strip_prefix("/fp:")
+            .or_else(|| s.strip_prefix("/FP:"))
+            .or_else(|| s.strip_prefix("/fn:"))
+            .or_else(|| s.strip_prefix("/FN:"))
+        {
+            push_if_exists(rest, &mut out);
+        } else if s == "--folder"
+            || s == "--file"
+            || lower == "/fp"
+            || lower == "/fn"
+        {
             if i + 1 < list.len() {
                 i += 1;
-                let p = PathBuf::from(&list[i]);
-                if p.exists() {
-                    out.paths.push(p);
-                } else {
-                    tracing::warn!(path = %p.display(), "Ignoring non-existent CLI path argument");
-                }
+                push_if_exists(&list[i].to_string_lossy(), &mut out);
             } else {
                 tracing::warn!(flag = %s, "CLI flag missing path value");
             }
         } else {
-            let p = PathBuf::from(&list[i]);
-            if p.exists() {
-                out.paths.push(p);
-            } else {
-                tracing::warn!(arg = %s, "Ignoring unrecognized or non-existent CLI argument");
-            }
+            push_if_exists(&s, &mut out);
         }
         i += 1;
     }

@@ -4,11 +4,9 @@ use crate::core::actions::{BatchAction, CaseMode, FieldTarget, SUPPORTED_CODEPAG
 use crate::core::export::{PlaylistFormat, strip_filename_directive};
 use crate::core::i18n::Strings;
 use crate::core::model::FieldKey;
-use crate::ui::combo_input::combo_text_input;
 use crate::ui::dialogs::{
-    PatternHelperKind, common_extended_field_suggestions, format_pattern_field_with_kind,
+    PatternHelperKind, format_pattern_field_with_kind, render_mp3tag_field_combo,
 };
-use crate::ui::scrollbar::krate_scroll_vertical;
 
 use super::cover_editor::render_cover_action_editor;
 
@@ -49,9 +47,36 @@ pub(super) fn render_pattern_input(
     }
 }
 
+fn field_target_to_string(target: &FieldTarget) -> String {
+    match target {
+        FieldTarget::AllWithFilename => "_ALL".to_string(),
+        FieldTarget::AllTextFields => "_TAG".to_string(),
+        FieldTarget::Filename => "_FILENAME".to_string(),
+        FieldTarget::Directory => "_DIRECTORY".to_string(),
+        FieldTarget::Single(k) => k.canonical_name().to_string(),
+        FieldTarget::Custom(name) => name.clone(),
+    }
+}
+
+fn string_to_field_target(raw: &str) -> FieldTarget {
+    let upper = raw.trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "_ALL" => FieldTarget::AllWithFilename,
+        "_TAG" => FieldTarget::AllTextFields,
+        "_FILENAME" => FieldTarget::Filename,
+        "_DIRECTORY" => FieldTarget::Directory,
+        _ => FieldKey::ALL
+            .iter()
+            .find(|k| k.canonical_name() == upper)
+            .copied()
+            .map(FieldTarget::Single)
+            .unwrap_or(FieldTarget::Custom(upper)),
+    }
+}
+
 pub(super) fn render_target_combo_rows(
     ui: &mut egui::Ui,
-    s: &Strings,
+    _s: &Strings,
     label: &str,
     id_salt: &str,
     ctrl_w: f32,
@@ -59,52 +84,24 @@ pub(super) fn render_target_combo_rows(
     custom_buf: &mut String,
 ) {
     ui.label(label);
-    egui::ComboBox::from_id_salt(id_salt)
-        .width(ctrl_w)
-        .selected_text(s.field_target_label(target))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(
-                target,
-                FieldTarget::AllTextFields,
-                s.field_target_label(&FieldTarget::AllTextFields),
-            );
-            ui.selectable_value(
-                target,
-                FieldTarget::AllWithFilename,
-                s.field_target_label(&FieldTarget::AllWithFilename),
-            );
-            ui.selectable_value(
-                target,
-                FieldTarget::Filename,
-                s.field_target_label(&FieldTarget::Filename),
-            );
-            ui.separator();
-            for k in FieldKey::ALL {
-                ui.selectable_value(target, FieldTarget::Single(k), s.field_label(k));
-            }
-            ui.separator();
-            ui.selectable_value(
-                target,
-                FieldTarget::Custom(custom_buf.trim().to_ascii_uppercase()),
-                "Custom Field...",
-            );
-        });
-    ui.end_row();
-
-    if matches!(target, FieldTarget::Custom(_)) {
-        ui.label("Custom field:");
-        if ui
-            .add(
-                egui::TextEdit::singleline(custom_buf)
-                    .desired_width(ctrl_w)
-                    .hint_text("e.g. PUBLISHER"),
-            )
-            .changed()
-        {
-            *target = FieldTarget::Custom(custom_buf.trim().to_ascii_uppercase());
+    let mut buf = field_target_to_string(target);
+    if render_mp3tag_field_combo(
+        ui,
+        id_salt,
+        ctrl_w,
+        &mut buf,
+        &["_ALL", "_DIRECTORY", "_FILENAME", "_TAG"],
+        "_TAG, TITLE, ARTIST, ...",
+    )
+    .changed()
+        || buf != field_target_to_string(target)
+    {
+        *target = string_to_field_target(&buf);
+        if let FieldTarget::Custom(ref c) = *target {
+            *custom_buf = c.clone();
         }
-        ui.end_row();
     }
+    ui.end_row();
 }
 
 fn render_field_name_combo(
@@ -113,74 +110,10 @@ fn render_field_name_combo(
     ctrl_w: f32,
     field_name: &mut String,
     presets: &[&str],
-    include_standard_fields: bool,
+    _include_standard_fields: bool,
     hint: &str,
 ) {
-    let current = field_name.clone();
-    let mut picked: Option<String> = None;
-    combo_text_input(
-        ui,
-        ui.make_persistent_id(id_salt),
-        field_name,
-        Some(ctrl_w),
-        Some(hint),
-        "Select field",
-        ctrl_w.max(200.0),
-        |ui, popup_w| {
-            let row_w = (popup_w - 16.0).max(160.0);
-            krate_scroll_vertical(ui, (id_salt, "field_combo_scroll"), Some(240.0), |ui| {
-                for &p in presets {
-                    if ui
-                        .add(
-                            egui::Button::selectable(current.eq_ignore_ascii_case(p), p)
-                                .min_size(egui::vec2(row_w, 20.0)),
-                        )
-                        .clicked()
-                    {
-                        picked = Some(p.to_string());
-                        ui.close();
-                    }
-                }
-                if include_standard_fields {
-                    if !presets.is_empty() {
-                        ui.separator();
-                    }
-                    for fk in FieldKey::ALL {
-                        let canon = fk.canonical_name();
-                        if ui
-                            .add(
-                                egui::Button::selectable(
-                                    current.eq_ignore_ascii_case(canon),
-                                    canon,
-                                )
-                                .min_size(egui::vec2(row_w, 20.0)),
-                            )
-                            .clicked()
-                        {
-                            picked = Some(canon.to_string());
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    for &ext in common_extended_field_suggestions() {
-                        if ui
-                            .add(
-                                egui::Button::selectable(current.eq_ignore_ascii_case(ext), ext)
-                                    .min_size(egui::vec2(row_w, 20.0)),
-                            )
-                            .clicked()
-                        {
-                            picked = Some(ext.to_string());
-                            ui.close();
-                        }
-                    }
-                }
-            });
-        },
-    );
-    if let Some(p) = picked {
-        *field_name = p;
-    }
+    render_mp3tag_field_combo(ui, id_salt, ctrl_w, field_name, presets, hint);
 }
 
 pub(super) fn render_batch_action_editor(
@@ -249,28 +182,6 @@ pub(super) fn render_batch_action_editor(
                         );
                         ui.end_row();
                     }
-                });
-        }
-        BatchAction::TrimWhitespace {
-            target,
-            collapse_inner,
-        } => {
-            egui::Grid::new(format!("{id_prefix}_trim_grid"))
-                .num_columns(2)
-                .spacing([8.0, 6.0])
-                .show(ui, |ui| {
-                    render_target_combo_rows(
-                        ui,
-                        s,
-                        s.lbl_target_field,
-                        &format!("{id_prefix}_trim_target"),
-                        ctrl_w,
-                        target,
-                        custom_buf,
-                    );
-                    ui.label("");
-                    ui.checkbox(collapse_inner, s.lbl_collapse_spaces);
-                    ui.end_row();
                 });
         }
         BatchAction::SimpleReplace {
@@ -513,12 +424,12 @@ pub(super) fn render_batch_action_editor(
                         .add(
                             egui::TextEdit::singleline(&mut csv)
                                 .desired_width(ctrl_w)
-                                .hint_text("e.g. COMMENT, PICTURE"),
+                                .hint_text("e.g. COMMENT; PICTURE"),
                         )
                         .changed()
                     {
                         *fields = csv
-                            .split(',')
+                            .split([',', ';'])
                             .map(|x| x.trim().to_ascii_uppercase())
                             .filter(|x| !x.is_empty())
                             .collect();
@@ -537,12 +448,12 @@ pub(super) fn render_batch_action_editor(
                         .add(
                             egui::TextEdit::singleline(&mut csv)
                                 .desired_width(ctrl_w)
-                                .hint_text("e.g. ARTIST, TITLE, PICTURE"),
+                                .hint_text("e.g. ARTIST; TITLE; PICTURE"),
                         )
                         .changed()
                     {
                         *keep_fields = csv
-                            .split(',')
+                            .split([',', ';'])
                             .map(|x| x.trim().to_ascii_uppercase())
                             .filter(|x| !x.is_empty())
                             .collect();

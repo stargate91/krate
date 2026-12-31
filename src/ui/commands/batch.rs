@@ -166,6 +166,13 @@ impl KrateApp {
         if count > 0 {
             self.commit_immediate_tag_changes(history_label, before, &target_ids);
         }
+        if self.settings.messages.notify_after_actions {
+            self.dialogs.info_notice = Some((
+                "Action".to_string(),
+                format!("{history_label}: {count} change(s) applied."),
+            ));
+            self.dialogs.active = crate::ui::ActiveDialog::InfoNotice;
+        }
         Ok(count)
     }
 
@@ -202,7 +209,14 @@ impl KrateApp {
             }
         }
         self.mark_tracks_mutated(true);
-        self.commit_immediate_tag_changes(label, before, &target_ids);
+        self.commit_immediate_tag_changes(label.clone(), before, &target_ids);
+        if self.settings.messages.notify_after_actions {
+            self.dialogs.info_notice = Some((
+                "Actions".to_string(),
+                format!("{label}: {total_count} change(s) applied."),
+            ));
+            self.dialogs.active = crate::ui::ActiveDialog::InfoNotice;
+        }
         Ok(total_count)
     }
 }
