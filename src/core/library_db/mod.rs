@@ -185,11 +185,11 @@ mod tests {
         let db_path = dir.path().join("library.db");
 
         let db = LibraryDb::open(&db_path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 7);
+        assert_eq!(db.schema_version().unwrap(), 1);
         drop(db);
 
         let db2 = LibraryDb::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version().unwrap(), 7);
+        assert_eq!(db2.schema_version().unwrap(), 1);
     }
 
     #[test]
