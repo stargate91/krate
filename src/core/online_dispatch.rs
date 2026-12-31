@@ -6,7 +6,6 @@ use crate::core::deezer::{fetch_deezer_release, search_deezer};
 use crate::core::discogs::{
     DiscogsSearchMode, fetch_discogs_release_and_covers, search_discogs_with_mode,
 };
-use crate::core::gnudb::{fetch_gnudb_release, search_gnudb};
 use crate::core::itunes::{
     ItunesSearchOptions, fetch_itunes_release_with_options, search_itunes_with_options,
 };
@@ -24,7 +23,6 @@ pub struct OnlineSearchRequest {
     pub discogs_mode: DiscogsSearchMode,
     pub itunes_opts: ItunesSearchOptions,
     pub sample_path: Option<PathBuf>,
-    pub track_durations_secs: Vec<u64>,
     pub web_sources: Vec<WebSourceDef>,
 }
 
@@ -67,7 +65,6 @@ pub fn execute_online_search(req: &OnlineSearchRequest) -> Result<Vec<MbReleaseS
             Some(p) => lookup_acoustid(p),
             None => Err("No local track selected for AcoustID fingerprint.".to_string()),
         },
-        OnlineProvider::GnuDb => search_gnudb(&req.track_durations_secs),
         OnlineProvider::WebSource(name) => {
             if let Some(def) = req.web_sources.iter().find(|w| &w.name == name) {
                 search_websource(def, &req.artist, &req.album)
@@ -122,7 +119,6 @@ pub fn execute_online_release_fetch(req: &OnlineReleaseFetchRequest) -> OnlineRe
             let (d, c_opt) = fetch_deezer_release(&req.id, req.fetch_cover);
             (d, c_opt.map(|r| r.map(|art| vec![art])))
         }
-        OnlineProvider::GnuDb => (fetch_gnudb_release(&req.id), None),
         OnlineProvider::WebSource(name) => {
             if let Some(def) = req.web_sources.iter().find(|w| &w.name == name) {
                 let (d, c_opt) = fetch_websource_release(def, &req.id, req.fetch_cover);

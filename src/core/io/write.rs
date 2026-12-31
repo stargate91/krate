@@ -21,19 +21,15 @@ use lofty::tag::{Tag, TagType};
 use lofty::wavpack::WavPackFile;
 
 use super::ape::build_updated_ape;
-use super::ape_ext::{is_ape_ext_path, save_ape_ext_tags, strip_ape_ext_tags};
-use super::asf::{save_asf_tags, save_asf_tags_with_mappings};
 use super::containers::{
     apply_id3v1_slot, apply_id3v2_slot, write_ape_id3v1_container,
     write_id3v2_fallback_container, write_vorbis_container,
 };
 use super::covers::cover_kind_to_lofty;
-use super::formats::{is_asf_path, is_matroska_path};
 use super::generic::populate_generic_tag;
-use super::matroska::{save_matroska_tags, save_matroska_tags_with_mappings};
 use super::mp4::build_updated_ilst;
 use super::vorbis::build_updated_vorbis;
-use crate::core::model::{CoverEdit, TagData, Track};
+use crate::core::model::{CoverEdit, Track};
 use crate::core::settings::{FieldMappingRule, Id3v2Encoding, TagConfig};
 
 fn with_preserved_mtime(
@@ -101,34 +97,6 @@ pub fn save_track_with_options(track: &Track, opts: SaveOptions) -> Result<(), S
 }
 
 fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
-    if is_asf_path(&track.path) {
-        return save_asf_tags_with_mappings(
-            &track.path,
-            &track.current_tags,
-            &track.cover_edit,
-            &opts.field_mappings,
-        );
-    }
-
-    if is_matroska_path(&track.path) {
-        return save_matroska_tags_with_mappings(
-            &track.path,
-            &track.current_tags,
-            &track.cover_edit,
-            &opts.field_mappings,
-        );
-    }
-
-    if is_ape_ext_path(&track.path) {
-        return save_ape_ext_tags(
-            &track.path,
-            &track.current_tags,
-            &track.cover_edit,
-            &opts.tag_config,
-            &opts.field_mappings,
-        );
-    }
-
     let enc_v23 = opts.effective_id3v2_encoding().is_v23();
     let write_opts = WriteOptions::new()
         .use_id3v23(enc_v23)
@@ -319,27 +287,6 @@ fn save_track_inner(track: &Track, opts: &SaveOptions) -> Result<(), String> {
 }
 
 pub fn strip_all_tags_from_path(path: &Path) -> Result<String, String> {
-    if is_asf_path(path) {
-        save_asf_tags(
-            path,
-            &TagData::default(),
-            &CoverEdit::Modified(Vec::new()),
-        )?;
-        return Ok("-".to_string());
-    }
-    if is_matroska_path(path) {
-        save_matroska_tags(
-            path,
-            &TagData::default(),
-            &CoverEdit::Modified(Vec::new()),
-        )?;
-        return Ok("-".to_string());
-    }
-    if is_ape_ext_path(path) {
-        strip_ape_ext_tags(path)?;
-        return Ok("-".to_string());
-    }
-
     let tagged_file = Probe::open(path)
         .map_err(|e| format!("Failed to open file ({}): {e}", path.display()))?
         .read()

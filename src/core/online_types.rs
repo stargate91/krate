@@ -28,7 +28,6 @@ pub enum OnlineProvider {
     Itunes,
     Deezer,
     AcoustId,
-    GnuDb,
     WebSource(String),
 }
 
@@ -41,7 +40,6 @@ impl OnlineProvider {
             OnlineProvider::Itunes => "iTunes Store (Countries)".to_string(),
             OnlineProvider::Deezer => "Deezer".to_string(),
             OnlineProvider::AcoustId => "AcoustID (Audio Fingerprint)".to_string(),
-            OnlineProvider::GnuDb => "GnuDB / Freedb (TOC)".to_string(),
             OnlineProvider::WebSource(name) => format!("Web Source: {name}"),
         }
     }

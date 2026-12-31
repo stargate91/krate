@@ -5,27 +5,8 @@ use lofty::tag::TagType;
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "mp3", "mp2", "mp1", "flac", "ogg", "oga", "opus", "m4a", "m4b", "m4p", "m4v", "mp4", "aac",
-    "wav", "aiff", "aif", "aifc", "wma", "asf", "mka", "mkv", "webm", "wv", "mpc", "ape", "spx",
-    "dsf", "dff", "tak", "tta", "ofr", "ofs",
+    "wav", "aiff", "aif", "aifc", "wv", "mpc", "ape", "spx", "dsf", "dff",
 ];
-
-pub(super) fn is_asf_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("wma") || ext.eq_ignore_ascii_case("asf"))
-        .unwrap_or(false)
-}
-
-pub(super) fn is_matroska_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|ext| {
-            ext.eq_ignore_ascii_case("mka")
-                || ext.eq_ignore_ascii_case("mkv")
-                || ext.eq_ignore_ascii_case("webm")
-        })
-        .unwrap_or(false)
-}
 
 pub(super) fn is_mp4_path(path: &Path) -> bool {
     path.extension()

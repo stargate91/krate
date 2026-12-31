@@ -248,7 +248,7 @@ pub(super) fn apply_field_to_selection(
             tr.current_tags.set_any(field_name, value.to_string());
         }
     }
-    app.ws.bump_drafts_rev();
+    app.ws.bump_content_rev();
     app.ws.bump_vocab_rev();
     refresh_field_dirty_flag(&mut app.editor, &app.ws, field_name);
     app.ui_rev = app.ui_rev.wrapping_add(1);
@@ -265,7 +265,7 @@ pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, _l
     app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
-    app.ws.bump_drafts_rev();
+    app.ws.bump_content_rev();
     app.ws.bump_vocab_rev();
     app.ui_rev = app.ui_rev.wrapping_add(1);
 }

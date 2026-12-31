@@ -99,10 +99,6 @@ impl KrateApp {
                 ensure_row_in_selection(self, id, true);
                 self.dialogs.active = dlg;
             }
-            RowContextAction::ImportCueTags(id) => {
-                ensure_row_in_selection(self, id, true);
-                self.import_cue_tags_dialog();
-            }
             RowContextAction::OpenBatchGroups(id) => {
                 ensure_row_in_selection(self, id, true);
                 self.open_action_groups_dialog();

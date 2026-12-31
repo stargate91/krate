@@ -216,7 +216,6 @@ pub(super) fn dispatch_rename_jobs(
             jobs,
             prune_empty_dirs: app.settings.io.prune_empty_dirs_on_move,
             move_companion_files: app.settings.io.move_companion_files_on_rename,
-            undo_db_path: app.persistence.db_path.clone(),
             label: "Rename files".to_string(),
         });
     }

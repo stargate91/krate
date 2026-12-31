@@ -3,10 +3,7 @@ mod config;
 mod covers;
 mod history;
 mod maintenance;
-mod online;
 mod prefs;
-mod session;
-mod undo;
 mod vocab;
 
 use std::fs;
@@ -24,10 +21,6 @@ pub use maintenance::LibraryStats;
 pub use prefs::{
     BatchDialogPrefs, ExportDialogPrefs, OnlineDialogPrefs, UI_PREF_BATCH_DIALOG,
     UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG,
-};
-pub use session::{TagDraftRecord, WorkspaceSessionRecord};
-pub use undo::{
-    LoadedUndoStep, UndoRecordPayload, UndoRenameItemRecord, UndoStepKind, UndoTagItemRecord,
 };
 
 static MIGRATIONS_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");

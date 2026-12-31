@@ -110,7 +110,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             h.finish()
         };
         app.table.cell_cache.ensure_rev((
-            app.ws.drafts_rev,
+            app.ws.content_rev,
             app.covers.covers_rev,
             row_count,
             cols_sig,

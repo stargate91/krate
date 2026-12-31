@@ -9,10 +9,10 @@ use crate::core::io::{
     ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk,
     read_tracks_with_chapters_and_covers, save_track_with_options,
 };
-use crate::core::library_db::{
-    CachedFileRow, LibraryDb, UndoRecordPayload, UndoTagItemRecord, normalize_path_key,
+use crate::core::library_db::{CachedFileRow, LibraryDb, normalize_path_key};
+use crate::core::model::{
+    CoverArt, CoverEdit, HistoryEntry, HistoryPayload, SharedTagData, TagData, Track, TrackSnapshot,
 };
-use crate::core::model::{CoverArt, CoverEdit, TagData, Track};
 
 use super::library::WorkerLibraryState;
 use super::{LibraryScanOptions, SaveUndoMode, WorkerEvent};
@@ -312,7 +312,6 @@ pub(super) fn handle_save(
     tracks: Vec<Track>,
     options: SaveOptions,
     library_db_path: Option<PathBuf>,
-    undo_db_path: Option<PathBuf>,
     undo_mode: SaveUndoMode,
     lib_state: &mut WorkerLibraryState,
     cancel_io: &AtomicBool,
@@ -323,8 +322,7 @@ pub(super) fn handle_save(
     let mut failed = 0usize;
     let mut cancelled = false;
     let update_lib_cache = library_db_path.is_some();
-    let db_path_to_open = library_db_path.as_deref().or(undo_db_path.as_deref());
-    let mut lib_db = db_path_to_open.and_then(|p| {
+    let mut lib_db = library_db_path.as_deref().and_then(|p| {
         match lib_state.open_or_reuse(p) {
             Ok(db) => Some(db),
             Err(e) => {
@@ -341,8 +339,9 @@ pub(super) fn handle_save(
             .collect(),
         _ => HashMap::new(),
     };
-    let record_new_undo = matches!(undo_mode, SaveUndoMode::RecordNew { .. }) && undo_db_path.is_some();
-    let mut undo_items: Vec<UndoTagItemRecord> = Vec::new();
+    let record_new_undo = matches!(undo_mode, SaveUndoMode::RecordNew { .. });
+    let mut before_snaps: Vec<TrackSnapshot> = Vec::new();
+    let mut after_snaps: Vec<TrackSnapshot> = Vec::new();
 
     const SAVE_CHUNK: usize = 4;
     let mut done = 0usize;
@@ -391,9 +390,6 @@ pub(super) fn handle_save(
                         .as_ref()
                         .map(|m| format_system_time(m.modified()))
                         .unwrap_or_else(|| tr.file_mod_date.clone());
-                    let after_mtime_ns = LibraryDb::file_mtime_and_size(&tr.path)
-                        .ok()
-                        .map(|(m, _)| m);
 
                     if update_lib_cache && lib_db.is_some() {
                         let covs = match &tr.cover_edit {
@@ -407,29 +403,19 @@ pub(super) fn handle_save(
                     if record_new_undo
                         && let Some((before_tags, cached_before_covs)) = before_map.get(&tr.id)
                     {
-                        let (before_covers, after_covers) = match &tr.cover_edit {
-                            CoverEdit::Modified(after_list) => (
-                                cached_before_covs.clone().or(disk_before_covs),
-                                Some(after_list.clone()),
-                            ),
-                            CoverEdit::Unchanged { .. } => (None, None),
+                        let before_cover_edit = match cached_before_covs.clone().or(disk_before_covs) {
+                            Some(list) => CoverEdit::Modified(list),
+                            None => CoverEdit::Unchanged {
+                                cover_count: tr.original_cover_count,
+                            },
                         };
-                        undo_items.push(UndoTagItemRecord {
+                        before_snaps.push(TrackSnapshot {
+                            track_id: tr.id,
                             path: tr.path.clone(),
-                            before_tags: before_tags.clone(),
-                            after_tags: tr.current_tags.to_tag_data(),
-                            before_covers,
-                            after_covers,
-                            after_mtime_ns,
+                            tags: SharedTagData::from(before_tags.clone()),
+                            cover_edit: before_cover_edit,
                         });
-                    } else if let SaveUndoMode::ApplyUndo {
-                        step_id,
-                        is_redo: true,
-                        ..
-                    } = undo_mode
-                        && let Some(ref db) = lib_db
-                    {
-                        let _ = db.update_undo_item_after_mtime(step_id, &tr.path, after_mtime_ns);
+                        after_snaps.push(TrackSnapshot::from_track(tr));
                     }
 
                     emit(WorkerEvent::TrackSaved {
@@ -474,35 +460,23 @@ pub(super) fn handle_save(
         });
     }
 
-    let mut undo_labels = None;
-    if undo_db_path.is_some()
-        && let Some(ref mut db) = lib_db
-    {
-        match undo_mode {
-            SaveUndoMode::RecordNew { label, .. } => {
-                if !undo_items.is_empty()
-                    && let Err(e) = db.push_undo_step(&label, UndoRecordPayload::Tags(undo_items))
-                {
-                    tracing::warn!(error = %e, "Failed persisting SQLite undo step for save");
-                }
-            }
-            SaveUndoMode::ApplyUndo { new_cursor_id, .. } => {
-                if saved > 0
-                    && let Err(e) = db.set_undo_cursor(new_cursor_id)
-                {
-                    tracing::warn!(error = %e, "Failed updating SQLite undo cursor");
-                }
-            }
-            SaveUndoMode::None => {}
-        }
-        undo_labels = db.undo_redo_labels().ok();
-    }
+    let recorded_undo = match undo_mode {
+        SaveUndoMode::RecordNew { label, .. } if !before_snaps.is_empty() => Some(HistoryEntry {
+            label,
+            payload: HistoryPayload::Tags {
+                before: before_snaps,
+                after: after_snaps,
+            },
+            coalesce_tag: None,
+        }),
+        _ => None,
+    };
 
     emit(WorkerEvent::SaveFinished {
         saved,
         failed,
         cancelled,
-        undo_labels,
+        recorded_undo,
     });
 }
 

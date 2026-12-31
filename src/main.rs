@@ -65,7 +65,7 @@ fn main() -> eframe::Result<()> {
                     app.settings.io.startup_directory
                 };
                 match mode {
-                    StartupDirectoryMode::Previous => app.restore_last_workspace_session(),
+                    StartupDirectoryMode::Previous => app.restore_last_folder(),
                     StartupDirectoryMode::Favorite => {
                         if let Some(fav) = app.settings.presets.favorite_directory.clone() {
                             let p = std::path::PathBuf::from(fav);

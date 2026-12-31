@@ -18,8 +18,6 @@ use lofty::probe::Probe;
 use lofty::tag::Tag;
 use lofty::wavpack::WavPackFile;
 
-use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags_scan};
-use super::asf::read_asf_tags_scan;
 use super::audio_props::{
     detect_mpeg_vbr_and_mode_reader, detect_vbr_and_channel_mode, finish_mpeg_vbr_and_channel_mode,
 };
@@ -27,13 +25,12 @@ use super::containers::{
     TagReadAccum, read_ape_id3v1_container, read_id3v2_fallback_container, read_vorbis_container,
 };
 use super::covers::pictures_to_cover_arts_raw;
-use super::formats::{format_label, is_asf_path, is_matroska_path, is_mp4_path, tag_type_label};
+use super::formats::{format_label, is_mp4_path, tag_type_label};
 use super::generic::read_generic_tag_into;
-use super::matroska::read_matroska_tags_scan;
 use super::mp4::{inspect_mp4_video_dimensions, read_ilst_into};
 use super::vorbis::read_vorbis_into;
 use crate::core::date::format_system_time;
-use crate::core::model::{AudioProperties, CoverArt, CoverEdit, CoverKind, SharedTagData, TagData, Track};
+use crate::core::model::{AudioProperties, CoverArt, CoverEdit, SharedTagData, TagData, Track};
 use crate::core::settings::{FieldMappingRule, TagConfig};
 
 struct FileMeta {
@@ -61,17 +58,6 @@ impl FileMeta {
                 .unwrap_or_default()
                 .to_string(),
         }
-    }
-
-    fn from_path(path: &Path) -> Self {
-        let meta = match fs::metadata(path) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                tracing::debug!(path = %path.display(), error = %e, "Failed to read file metadata");
-                None
-            }
-        };
-        Self::from_metadata(path, meta)
     }
 
     fn from_open_file(path: &Path, file: &fs::File) -> Self {
@@ -137,76 +123,12 @@ pub fn read_track_with_options(
     Ok(tr)
 }
 
-fn finalize_extracted_covers(
-    extract_covers: bool,
-    cover_count: usize,
-    mut covers: Vec<CoverArt>,
-) -> Option<Vec<CoverArt>> {
-    if extract_covers && cover_count > 0 {
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        Some(covers)
-    } else {
-        None
-    }
-}
-
 pub fn read_track_and_covers_with_options(
     path: &Path,
     id: u64,
     opts: &ReadOptions,
     extract_covers: bool,
 ) -> Result<(Track, Option<Vec<CoverArt>>), String> {
-    if is_asf_path(path) {
-        let fmeta = FileMeta::from_path(path);
-        let (tags, cover_count, covers, properties) =
-            read_asf_tags_scan(path, &opts.field_mappings, extract_covers)?;
-        return Ok((
-            fmeta.into_track(
-                id,
-                path,
-                tags,
-                cover_count,
-                properties,
-                ("WMA".to_string(), "ASF".to_string()),
-            ),
-            finalize_extracted_covers(extract_covers, cover_count, covers),
-        ));
-    }
-
-    if is_matroska_path(path) {
-        let fmeta = FileMeta::from_path(path);
-        let (tags, cover_count, covers, properties, _chapters) =
-            read_matroska_tags_scan(path, &opts.field_mappings, extract_covers, false)?;
-        return Ok((
-            fmeta.into_track(
-                id,
-                path,
-                tags,
-                cover_count,
-                properties,
-                ("Matroska".to_string(), "Matroska".to_string()),
-            ),
-            finalize_extracted_covers(extract_covers, cover_count, covers),
-        ));
-    }
-
-    if is_ape_ext_path(path) {
-        let fmeta = FileMeta::from_path(path);
-        let (tags, cover_count, covers, properties, tag_summary, tag_read) =
-            read_ape_ext_tags_scan(path, &opts.tag_config, &opts.field_mappings, extract_covers)?;
-        return Ok((
-            fmeta.into_track(
-                id,
-                path,
-                tags,
-                cover_count,
-                properties,
-                (tag_summary, tag_read),
-            ),
-            finalize_extracted_covers(extract_covers, cover_count, covers),
-        ));
-    }
-
     let file = fs::File::open(path)
         .map_err(|e| format!("Failed to open file ({}): {e}", path.display()))?;
     let fmeta = FileMeta::from_open_file(path, &file);

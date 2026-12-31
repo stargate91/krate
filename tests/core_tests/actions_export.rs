@@ -436,7 +436,7 @@ fn phase6_playlists_cue_tools_and_settings_backup_work() {
 
 
 #[test]
-fn cue_partitioned_export_and_natural_loop_work() {
+fn partitioned_export_and_natural_loop_work() {
     // 1. Natural numeric sorting in $loop(%track%)
     let mut t10 = make_track(1, "10.flac", "Ten", "Art", "Alb");
     t10.current_tags.track = "10".to_string();
@@ -447,22 +447,8 @@ fn cue_partitioned_export_and_natural_loop_work() {
     let loop_out = render_export_script(&[&t10, &t2, &t1], "$loop(%track%)%track%:%title%\n$loopend()");
     assert_eq!(loop_out.content, "01:One\n02:Two\n10:Ten\n");
 
-    // 2. Full CUE sheet metadata parsing + Partitioned Export + M3U UTF-8 bytes
+    // 2. Partitioned Export + M3U UTF-8 bytes
     let dir = tempfile::tempdir().unwrap();
-    let cue_path = dir.path().join("album.cue");
-    fs::write(
-        &cue_path,
-        "REM GENRE Electronic\nREM DATE 2024\nPERFORMER \"Global Artist\"\nTITLE \"Global Album\"\nFILE \"01.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"First Track\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second Track\"\n    PERFORMER \"Guest Act\"\n    INDEX 01 03:45:00\n",
-    )
-    .unwrap();
-    let sheet = parse_cue_sheet(&cue_path).unwrap();
-    assert_eq!(sheet.album_title, "Global Album");
-    assert_eq!(sheet.genre, "Electronic");
-    assert_eq!(sheet.year, "2024");
-    assert_eq!(sheet.tracks.len(), 2);
-    assert_eq!(sheet.tracks[0].title, "First Track");
-    assert_eq!(sheet.tracks[1].performer, "Guest Act");
-
     t1.path = dir.path().join("A").join("01.flac");
     t2.path = dir.path().join("B").join("02.flac");
     fs::create_dir_all(t1.path.parent().unwrap()).unwrap();
@@ -495,52 +481,19 @@ fn cue_partitioned_export_and_natural_loop_work() {
 
 
 #[test]
-fn extracted_core_helpers_cue_online_and_cover_modify() {
+fn extracted_core_helpers_online_and_cover_modify() {
     use std::collections::HashMap;
     use krate::core::actions::{CoverModifyOp, apply_cover_modify_to_list};
-    use krate::core::cue::{CueSheet, CueTrackInfo, apply_cue_sheet_to_tracks};
     use krate::core::online_match::apply_online_release_to_tracks;
     use krate::core::online_types::{MbReleaseDetail, MbTrackEntry, OnlineImportFields};
 
-    // 1. CUE sheet application by path + positional fallback
+    // 1. Online release application with gap slot, offset, and cover_only_mode
     let mut t1 = make_track(1, "01.flac", "", "", "");
     let mut t2 = make_track(2, "02.flac", "", "", "");
-    let mut tracks = vec![t1.clone(), t2.clone()];
-    let idx_map: HashMap<u64, usize> = [(1, 0), (2, 1)].into_iter().collect();
-    let sheet = CueSheet {
-        album_title: "CUE Album".to_string(),
-        album_performer: "Album Performer".to_string(),
-        genre: "Electronic".to_string(),
-        year: "2024".to_string(),
-        tracks: vec![
-            CueTrackInfo {
-                track_number: 1,
-                title: "Intro".to_string(),
-                performer: String::new(),
-                file_path: Some(t1.path.clone()),
-                index01: "00:00:00".to_string(),
-            },
-            CueTrackInfo {
-                track_number: 2,
-                title: "Main".to_string(),
-                performer: "Guest".to_string(),
-                file_path: None,
-                index01: "03:15:00".to_string(),
-            },
-        ],
-    };
-    let applied = apply_cue_sheet_to_tracks(&mut tracks, &idx_map, &[1, 2], &sheet);
-    assert_eq!(applied, 2);
-    assert_eq!(tracks[0].current_tags.title, "Intro");
-    assert_eq!(tracks[0].current_tags.artist, "Album Performer");
-    assert_eq!(tracks[0].current_tags.track, "01");
-    assert_eq!(tracks[0].current_tags.track_total, "02");
-    assert_eq!(tracks[1].current_tags.artist, "Guest");
-
-    // 2. Online release application with gap slot, offset, and cover_only_mode
     t1.current_tags.title = "KeepTitle".to_string();
     t2.current_tags.title = "OldTitle".to_string();
     let mut online_tracks = vec![t1, t2];
+    let idx_map: HashMap<u64, usize> = [(1, 0), (2, 1)].into_iter().collect();
     let detail = MbReleaseDetail {
         id: "rel-1".to_string(),
         title: "Online Album".to_string(),

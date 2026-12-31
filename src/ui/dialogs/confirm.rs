@@ -128,7 +128,6 @@ pub(super) fn show_confirm_close_dialog(app: &mut KrateApp, ctx: &egui::Context)
         app.save_dirty_tracks(false);
         app.dialogs.active = ActiveDialog::None;
     } else if discard_and_close {
-        app.discard_current_workspace_drafts();
         app.allow_close = true;
         app.dialogs.active = ActiveDialog::None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);

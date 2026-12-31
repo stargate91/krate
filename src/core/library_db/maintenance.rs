@@ -5,7 +5,7 @@ use std::path::Path;
 use rayon::prelude::*;
 use rusqlite::params;
 
-use super::{LibraryDb, unix_now_secs};
+use super::LibraryDb;
 
 #[derive(Debug, Clone, Default)]
 pub struct LibraryStats {
@@ -40,9 +40,6 @@ fn read_dir_name_set(dir: &Path) -> DirListing {
 
 impl LibraryDb {
     pub fn cleanup_missing(&self) -> Result<(usize, usize), String> {
-        let now = unix_now_secs();
-        let _ = self.prune_expired_online_cache(now)?;
-
         let mut stmt = self
             .conn
             .prepare("SELECT path, cover_hashes_json FROM files")
@@ -112,24 +109,6 @@ impl LibraryDb {
             }
         }
 
-        // Preserve cover blobs referenced by active drafts, online cache entries, or undo history.
-        self.collect_cover_refs_from_column(
-            "SELECT draft_cover_hashes_json FROM tag_drafts WHERE draft_cover_hashes_json IS NOT NULL",
-            &mut referenced_hashes,
-        )?;
-        self.collect_cover_refs_from_column(
-            "SELECT cover_hashes_json FROM online_cache",
-            &mut referenced_hashes,
-        )?;
-        self.collect_cover_refs_from_column(
-            "SELECT before_cover_hashes_json FROM undo_items WHERE before_cover_hashes_json IS NOT NULL",
-            &mut referenced_hashes,
-        )?;
-        self.collect_cover_refs_from_column(
-            "SELECT after_cover_hashes_json FROM undo_items WHERE after_cover_hashes_json IS NOT NULL",
-            &mut referenced_hashes,
-        )?;
-
         let removed_files = missing_paths.len();
         let orphaned_hashes = self.find_orphaned_cover_hashes(&referenced_hashes)?;
         let removed_covers = orphaned_hashes.len();
@@ -166,44 +145,15 @@ impl LibraryDb {
         Ok((removed_files, removed_covers))
     }
 
-    /// Clears cache tables (`files`, `audio_fingerprints`, `online_cache`, and unreferenced `covers`)
-    /// while preserving user settings, UI prefs, history, workspace session, and unsaved drafts.
+    /// Clears cache tables (`files` and `covers`) while preserving user settings, UI prefs, and history.
     pub fn clear(&self) -> Result<(), String> {
         self.conn
             .execute_batch(
                 "DELETE FROM files;
-                 DELETE FROM audio_fingerprints;
-                 DELETE FROM online_cache;",
+                 DELETE FROM covers;
+                 VACUUM;",
             )
-            .map_err(|e| format!("Failed to clear library cache tables: {e}"))?;
-
-        let mut keep_hashes = HashSet::new();
-        self.collect_cover_refs_from_column(
-            "SELECT draft_cover_hashes_json FROM tag_drafts WHERE draft_cover_hashes_json IS NOT NULL",
-            &mut keep_hashes,
-        )?;
-        let orphaned = self.find_orphaned_cover_hashes(&keep_hashes)?;
-        if !orphaned.is_empty() {
-            let tx = self
-                .conn
-                .unchecked_transaction()
-                .map_err(|e| format!("Begin cover clear transaction failed: {e}"))?;
-            {
-                let mut del = tx
-                    .prepare_cached("DELETE FROM covers WHERE hash = ?1")
-                    .map_err(|e| format!("Prepare cover clear failed: {e}"))?;
-                for h in orphaned {
-                    del.execute(params![h])
-                        .map_err(|e| format!("Delete cover during clear failed: {e}"))?;
-                }
-            }
-            tx.commit()
-                .map_err(|e| format!("Commit cover clear failed: {e}"))?;
-        }
-
-        self.conn
-            .execute_batch("VACUUM;")
-            .map_err(|e| format!("Failed to vacuum library DB: {e}"))
+            .map_err(|e| format!("Failed to clear library cache tables: {e}"))
     }
 
     pub fn stats(&self, db_path: &Path) -> LibraryStats {
@@ -234,28 +184,6 @@ impl LibraryDb {
         }
     }
 
-    fn collect_cover_refs_from_column(
-        &self,
-        sql: &str,
-        out: &mut HashSet<String>,
-    ) -> Result<(), String> {
-        let mut stmt = self
-            .conn
-            .prepare(sql)
-            .map_err(|e| format!("Prepare cover ref query failed: {e}"))?;
-        let rows: Vec<String> = stmt
-            .query_map([], |r| r.get(0))
-            .map_err(|e| format!("Iterate cover refs failed: {e}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Read cover ref row failed: {e}"))?;
-        for json in rows {
-            if let Ok(hashes) = serde_json::from_str::<Vec<String>>(&json) {
-                out.extend(hashes);
-            }
-        }
-        Ok(())
-    }
-
     fn find_orphaned_cover_hashes(&self, referenced: &HashSet<String>) -> Result<Vec<String>, String> {
         let mut cov_stmt = self
             .conn
@@ -276,13 +204,12 @@ impl LibraryDb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::library_db::{UI_PREF_LAST_EDIT_FIELD, WorkspaceSessionRecord};
+    use crate::core::library_db::UI_PREF_LAST_EDIT_FIELD;
     use crate::core::model::{AudioProperties, CoverArt, CoverKind, SharedTagData, TagData, Track};
     use crate::core::settings::AppSettings;
-    use crate::core::sort::SortColumnSpec;
 
     #[test]
-    fn clear_preserves_settings_session_prefs_and_drafts() {
+    fn clear_preserves_settings_and_prefs() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("state.db");
         let audio_path = dir.path().join("song.flac");
@@ -294,26 +221,17 @@ mod tests {
         settings.presets.custom_genres = vec!["Synthpop".to_string()];
         db.save_app_settings(&settings).unwrap();
 
-        db.save_workspace_session(&WorkspaceSessionRecord {
-            paths: vec![dir.path().to_path_buf()],
-            filter_query: "artist:foo".to_string(),
-            sort_stack: vec![SortColumnSpec::default()],
-            manual_order_mode: false,
-            selected_paths: vec![audio_path.clone()],
-        })
-        .unwrap();
-
         db.set_ui_pref(UI_PREF_LAST_EDIT_FIELD, &"TITLE".to_string())
             .unwrap();
 
-        let mut tr = Track {
+        let tr = Track {
             id: 1,
             path: audio_path.clone(),
             file_name: "song.flac".to_string(),
             original_tags: SharedTagData::default(),
             current_tags: SharedTagData::from(TagData {
-                title: "Draft Title".to_string(),
-                artist: "Draft Artist".to_string(),
+                title: "Cached".to_string(),
+                artist: "Artist".to_string(),
                 ..Default::default()
             }),
             original_has_cover: false,
@@ -329,33 +247,21 @@ mod tests {
             subsong_count: None,
             last_error: None,
         };
-        let draft_art = CoverArt::from_bytes_typed(CoverKind::Front, "image/png", vec![1, 2, 3, 4]);
-        db.upsert_tag_drafts_batch(&[(&tr, Some(std::slice::from_ref(&draft_art)))])
-            .unwrap();
-
-        // Also cache a file + online entry + fingerprint
-        tr.current_tags.title = "Cached".to_string();
-        db.upsert_track(&tr, None).unwrap();
-        db.upsert_fingerprint(&audio_path, 180, "fp-abc").unwrap();
+        let art = CoverArt::from_bytes_typed(CoverKind::Front, "image/png", vec![1, 2, 3, 4]);
+        db.upsert_track(&tr, Some(std::slice::from_ref(&art))).unwrap();
 
         db.clear().unwrap();
 
         assert_eq!(db.stats(&db_path).file_count, 0);
-        // Cover referenced by draft is preserved
-        assert_eq!(db.stats(&db_path).cover_count, 1);
-        assert!(db.get_fingerprint(&audio_path).is_none());
+        assert_eq!(db.stats(&db_path).cover_count, 0);
 
         let loaded_settings = db.load_app_settings().unwrap().unwrap();
         assert_eq!(loaded_settings.patterns.playlist_batch_pattern, "custom.m3u8");
         assert_eq!(loaded_settings.presets.custom_genres, vec!["Synthpop".to_string()]);
-        let loaded_sess = db.load_workspace_session().unwrap().unwrap();
-        assert_eq!(loaded_sess.filter_query, "artist:foo");
         assert_eq!(
             db.get_ui_pref::<String>(UI_PREF_LAST_EDIT_FIELD).unwrap(),
             "TITLE"
         );
-        let drafts = db.load_tag_drafts_map().unwrap();
-        assert_eq!(drafts.len(), 1);
     }
 }
 

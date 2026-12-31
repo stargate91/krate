@@ -191,13 +191,8 @@ impl OnlineSearchDialogState {
     }
 
     pub fn apply_prefs(&mut self, p: OnlineDialogPrefs) {
-        let provider = if p.provider == OnlineProvider::GnuDb {
-            OnlineProvider::MusicBrainz
-        } else {
-            p.provider
-        };
-        self.provider = provider.clone();
-        self.last_provider = provider;
+        self.provider = p.provider.clone();
+        self.last_provider = p.provider;
         self.cover_resolution = if p.cover_max_v1 {
             p.cover_resolution
         } else {

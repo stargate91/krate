@@ -1,13 +1,12 @@
 use std::path::Path;
 
-use super::formats::{is_matroska_path, is_mp4_path};
-use super::matroska::read_matroska_tags_scan;
+use super::formats::is_mp4_path;
 use super::mp4::extract_mp4_chapters;
 use super::read::{ReadOptions, read_track_and_covers_with_options};
 use crate::core::model::{CoverArt, Track};
 
 /// Reads a track and, when `opts.list_chapters_as_files` is enabled and the container
-/// embeds chapters (Matroska / MP4), expands each chapter into its own subsong `Track`.
+/// embeds chapters (MP4), expands each chapter into its own subsong `Track`.
 pub fn read_tracks_with_chapters(
     path: &Path,
     alloc_id: &dyn Fn() -> u64,
@@ -29,9 +28,7 @@ pub fn read_tracks_with_chapters_and_covers(
         return Ok((vec![base], covs));
     }
 
-    let chapters = if is_matroska_path(path) {
-        read_matroska_tags_scan(path, &[], false, true)?.4
-    } else if is_mp4_path(path) {
+    let chapters = if is_mp4_path(path) {
         extract_mp4_chapters(path)?
     } else {
         Vec::new()

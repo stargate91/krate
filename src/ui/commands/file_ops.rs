@@ -65,10 +65,7 @@ impl KrateApp {
         self.worker_status
             .begin_io("Stripping all tags...", total, true);
         self.status_message = format!("Stripping tags from {total} file(s)...");
-        self.worker.send(WorkerCommand::StripAllTags {
-            jobs,
-            undo_db_path: self.persistence.db_path.clone(),
-        });
+        self.worker.send(WorkerCommand::StripAllTags { jobs });
     }
 
     pub fn copy_or_move_selected(&mut self, copy_only: bool) {

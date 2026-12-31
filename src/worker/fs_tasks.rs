@@ -7,13 +7,9 @@ use crate::core::fs_ops::{
     prune_empty_parent_dirs, rename_track_file, rename_track_to_path,
 };
 use crate::core::io::{read_covers_from_disk, strip_all_tags_from_path};
-use crate::core::library_db::{
-    LibraryDb, UndoRecordPayload, UndoRenameItemRecord, UndoTagItemRecord,
-};
-use crate::core::model::TagData;
+use crate::core::model::{CoverEdit, HistoryEntry, HistoryPayload, SharedTagData, TrackSnapshot};
 
-use super::library::WorkerLibraryState;
-use super::{RenameUndoMode, StripUndoJob, WorkerEvent};
+use super::{StripUndoJob, WorkerEvent};
 
 fn file_label(path: &std::path::Path) -> String {
     path.file_name()
@@ -22,14 +18,11 @@ fn file_label(path: &std::path::Path) -> String {
         .to_string()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_rename(
     jobs: Vec<(u64, PathBuf, String)>,
     prune_empty_dirs: bool,
     move_companion_files: bool,
-    undo_db_path: Option<PathBuf>,
     label: String,
-    lib_state: &mut WorkerLibraryState,
     cancel_io: &AtomicBool,
     emit: &impl Fn(WorkerEvent),
 ) -> Vec<(PathBuf, PathBuf)> {
@@ -65,10 +58,7 @@ pub(super) fn handle_rename(
                     }
                 }
                 db_moves.push((old_path.clone(), new_path.clone()));
-                undo_moves.push(UndoRenameItemRecord {
-                    old_path: old_path.clone(),
-                    new_path: new_path.clone(),
-                });
+                undo_moves.push((track_id, old_path.clone(), new_path.clone()));
                 emit(WorkerEvent::TrackRenamed {
                     track_id,
                     old_path,
@@ -98,24 +88,17 @@ pub(super) fn handle_rename(
         prune_empty_parent_dirs(&old_parents);
     }
 
-    let mut undo_labels = None;
-    if let Some(ref db_path) = undo_db_path
-        && let Ok(db) = lib_state.open_or_reuse(db_path)
-    {
-        if !undo_moves.is_empty()
-            && let Err(e) = db.push_undo_step(&label, UndoRecordPayload::Rename(undo_moves))
-        {
-            tracing::warn!(error = %e, "Failed persisting SQLite undo step for rename");
-        }
-        undo_labels = db.undo_redo_labels().ok();
-    }
+    let recorded_undo = (!undo_moves.is_empty()).then(|| HistoryEntry {
+        label,
+        payload: HistoryPayload::Rename { moves: undo_moves },
+        coalesce_tag: None,
+    });
 
     emit(WorkerEvent::RenameFinished {
         renamed,
         failed,
         cancelled,
-        label,
-        undo_labels,
+        recorded_undo,
     });
     db_moves
 }
@@ -232,10 +215,6 @@ pub(super) fn handle_rename_directories(
 
 pub(super) fn handle_move_exact(
     jobs: Vec<(u64, PathBuf, PathBuf)>,
-    label: String,
-    undo_db_path: Option<PathBuf>,
-    undo_mode: RenameUndoMode,
-    lib_state: &mut WorkerLibraryState,
     cancel_io: &AtomicBool,
     emit: &impl Fn(WorkerEvent),
 ) -> Vec<(PathBuf, PathBuf)> {
@@ -274,33 +253,17 @@ pub(super) fn handle_move_exact(
         }
     }
 
-    let mut undo_labels = None;
-    if let Some(ref db_path) = undo_db_path
-        && let Ok(db) = lib_state.open_or_reuse(db_path)
-    {
-        if let RenameUndoMode::ApplyUndo { new_cursor_id } = undo_mode
-            && renamed > 0
-            && let Err(e) = db.set_undo_cursor(new_cursor_id)
-        {
-            tracing::warn!(error = %e, "Failed updating SQLite undo cursor after rename undo/redo");
-        }
-        undo_labels = db.undo_redo_labels().ok();
-    }
-
     emit(WorkerEvent::RenameFinished {
         renamed,
         failed,
         cancelled,
-        label,
-        undo_labels,
+        recorded_undo: None,
     });
     db_moves
 }
 
 pub(super) fn handle_strip_tags(
     jobs: Vec<StripUndoJob>,
-    undo_db_path: Option<PathBuf>,
-    lib_state: &mut WorkerLibraryState,
     cancel_io: &AtomicBool,
     emit: &impl Fn(WorkerEvent),
 ) -> Vec<PathBuf> {
@@ -310,8 +273,8 @@ pub(super) fn handle_strip_tags(
     let mut failed = 0usize;
     let mut cancelled = false;
     let mut removed_paths = Vec::new();
-    let mut undo_items = Vec::new();
-    let record_undo = undo_db_path.is_some();
+    let mut before_snaps = Vec::new();
+    let mut after_snaps = Vec::new();
 
     let mut done = 0usize;
     for chunk in jobs.chunks(4) {
@@ -331,13 +294,10 @@ pub(super) fn handle_strip_tags(
             .par_iter()
             .enumerate()
             .map(|(i, job)| {
-                let before_covs = if record_undo {
-                    job.before_covers
-                        .clone()
-                        .or_else(|| read_covers_from_disk(&job.path).ok())
-                } else {
-                    None
-                };
+                let before_covs = job
+                    .before_covers
+                    .clone()
+                    .or_else(|| read_covers_from_disk(&job.path).ok());
                 let res = strip_all_tags_from_path(&job.path);
                 (i, before_covs, res)
             })
@@ -353,19 +313,20 @@ pub(super) fn handle_strip_tags(
                         .ok()
                         .map(|m| format_system_time(m.modified()))
                         .unwrap_or_default();
-                    let after_mtime_ns = LibraryDb::file_mtime_and_size(&job.path)
-                        .ok()
-                        .map(|(m, _)| m);
-                    if record_undo {
-                        undo_items.push(UndoTagItemRecord {
-                            path: job.path.clone(),
-                            before_tags: job.before_tags.clone(),
-                            after_tags: TagData::default(),
-                            before_covers: before_covs,
-                            after_covers: Some(Vec::new()),
-                            after_mtime_ns,
-                        });
-                    }
+                    before_snaps.push(TrackSnapshot {
+                        track_id: job.track_id,
+                        path: job.path.clone(),
+                        tags: SharedTagData::from(job.before_tags.clone()),
+                        cover_edit: before_covs
+                            .map(CoverEdit::Modified)
+                            .unwrap_or(CoverEdit::Unchanged { cover_count: 0 }),
+                    });
+                    after_snaps.push(TrackSnapshot {
+                        track_id: job.track_id,
+                        path: job.path.clone(),
+                        tags: SharedTagData::default(),
+                        cover_edit: CoverEdit::Modified(Vec::new()),
+                    });
                     emit(WorkerEvent::TagsStripped {
                         track_id: job.track_id,
                         tag_summary: summary,
@@ -394,23 +355,20 @@ pub(super) fn handle_strip_tags(
         });
     }
 
-    let mut undo_labels = None;
-    if let Some(ref db_path) = undo_db_path
-        && let Ok(db) = lib_state.open_or_reuse(db_path)
-    {
-        if !undo_items.is_empty()
-            && let Err(e) = db.push_undo_step("Strip all tags", UndoRecordPayload::Tags(undo_items))
-        {
-            tracing::warn!(error = %e, "Failed persisting SQLite undo step for strip tags");
-        }
-        undo_labels = db.undo_redo_labels().ok();
-    }
+    let recorded_undo = (!before_snaps.is_empty()).then(|| HistoryEntry {
+        label: "Strip all tags".to_string(),
+        payload: HistoryPayload::Tags {
+            before: before_snaps,
+            after: after_snaps,
+        },
+        coalesce_tag: None,
+    });
 
     emit(WorkerEvent::StripFinished {
         stripped,
         failed,
         cancelled,
-        undo_labels,
+        recorded_undo,
     });
     removed_paths
 }
@@ -535,8 +493,7 @@ pub(super) fn handle_copy_or_move(
             renamed: moved,
             failed,
             cancelled,
-            label: "Move files".to_string(),
-            undo_labels: None,
+            recorded_undo: None,
         });
         db_moves
     }

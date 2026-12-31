@@ -19,9 +19,6 @@ impl KrateApp {
         if paths.is_empty() {
             return;
         }
-        if !append && !self.ws.tracks.is_empty() {
-            self.sync_tag_drafts_to_db();
-        }
         if preserve_order {
             self.ws.manual_order_mode = true;
         } else if !append {
@@ -161,7 +158,7 @@ impl KrateApp {
         self.invalidate_selection_caches();
         self.ws.view_dirty = true;
         self.ws.sort_needed = true;
-        self.ws.bump_drafts_rev();
+        self.ws.bump_content_rev();
         self.ws.bump_vocab_rev();
     }
 
@@ -225,7 +222,6 @@ impl KrateApp {
                 .io
                 .library_enabled
                 .then(crate::core::platform::default_library_db_path),
-            undo_db_path: self.persistence.db_path.clone(),
             undo_mode,
         });
     }

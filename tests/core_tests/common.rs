@@ -5,9 +5,6 @@ pub use std::sync::Arc;
 pub use std::time::{Duration, Instant};
 
 pub use krate::core::acoustid::parse_acoustid_json;
-pub use krate::core::gnudb::{
-    compute_cddb_discid, parse_cddb_query_response, parse_cddb_read_response,
-};
 pub use krate::core::discogs::{parse_discogs_position, parse_discogs_release_json};
 pub use krate::core::musicbrainz::parse_mb_release_json;
 pub use krate::core::websources::{
@@ -20,7 +17,6 @@ pub use krate::core::actions::{
     preview_batch_action, resolve_directory_target,
     to_sentence_case, to_title_case, to_title_case_with_delimiters, trim_spaces,
 };
-pub use krate::core::cue::parse_cue_sheet;
 pub use krate::core::export::{
     ExportEncoding, PlaylistFormat, PlaylistOptions, export_metadata_partitioned,
     generate_playlists_per_folder, render_export_script, render_playlist, render_playlist_bytes,
@@ -132,28 +128,5 @@ pub fn write_minimal_mp3(path: &Path) {
         bytes.resize(bytes.len() + 413, 0);
     }
     fs::write(path, bytes).expect("write minimal mp3");
-}
-
-/// Builds a synthetic Matroska / EBML element with minimal big-endian ID and VINT size.
-pub fn build_ebml(id: u32, body: &[u8]) -> Vec<u8> {
-    let mut out = if id <= 0xFF {
-        vec![id as u8]
-    } else if id <= 0xFFFF {
-        (id as u16).to_be_bytes().to_vec()
-    } else if id <= 0xFF_FFFF {
-        let b = id.to_be_bytes();
-        vec![b[1], b[2], b[3]]
-    } else {
-        id.to_be_bytes().to_vec()
-    };
-    let len = body.len() as u64;
-    if len < 0x7F {
-        out.push(0x80 | (len as u8));
-    } else {
-        let v = 0x4000u16 | (len as u16);
-        out.extend_from_slice(&v.to_be_bytes());
-    }
-    out.extend_from_slice(body);
-    out
 }
 

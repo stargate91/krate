@@ -149,8 +149,6 @@ pub struct KrateApp {
     pub cached_dirty_count: (u64, usize),
     pub status_totals_cache: ((u64, usize, usize), StatusTotalsCache),
     pub ui_rev: u64,
-    pub undo_label: Option<String>,
-    pub redo_label: Option<String>,
 
     pub last_scan_paths: Vec<PathBuf>,
     pub pending_delete_ids: Vec<u64>,
@@ -177,7 +175,6 @@ impl KrateApp {
         let mut dialogs = DialogState::default();
         let mut table = TableInteractionState::default();
         let boot = persistence::bootstrap_app_state(
-            cc.storage,
             &mut dialogs,
             &mut table.last_clicked_edit_field,
         );
@@ -190,22 +187,8 @@ impl KrateApp {
             ctx_clone.request_repaint();
         }));
 
-        let initial_msg = if boot.settings_corrupt {
-            "Stored settings were incompatible/corrupt and reset to defaults (see logs)."
-                .to_string()
-        } else {
-            boot.settings.ui.locale.strings().ready_hint.to_string()
-        };
-        let mut ws = WorkspaceState::default();
-        if let Some(sort_stack) = boot.initial_sort_stack {
-            ws.sort_stack = sort_stack;
-        }
-
-        let (undo_label, redo_label) = boot
-            .db
-            .as_ref()
-            .and_then(|db| db.undo_redo_labels().ok())
-            .unwrap_or((None, None));
+        let initial_msg = boot.settings.ui.locale.strings().ready_hint.to_string();
+        let ws = WorkspaceState::default();
 
         Self {
             settings: boot.settings,
@@ -223,8 +206,6 @@ impl KrateApp {
             cached_dirty_count: (0, 0),
             status_totals_cache: ((0, 0, 0), StatusTotalsCache::default()),
             ui_rev: 1,
-            undo_label,
-            redo_label,
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
             pending_strip_ids: Vec::new(),
@@ -260,7 +241,7 @@ impl KrateApp {
         if refresh_sort {
             self.ws.sort_needed = true;
         }
-        self.ws.bump_drafts_rev();
+        self.ws.bump_content_rev();
         self.ui_rev = self.ui_rev.wrapping_add(1);
     }
 }
@@ -282,12 +263,8 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 }
 
 impl eframe::App for KrateApp {
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         self.persist_all_state();
-        match self.settings.export_settings_json() {
-            Ok(json) => storage.set_string(eframe::APP_KEY, json),
-            Err(e) => tracing::warn!(error = %e, "Failed serializing AppSettings for eframe storage"),
-        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -302,7 +279,6 @@ impl eframe::App for KrateApp {
         } else if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        self.maybe_persist_debounced();
 
         if let Some(needs_sort) = self.editor.take_due_view_refresh(false) {
             self.ws.flush_pending_coalesce();

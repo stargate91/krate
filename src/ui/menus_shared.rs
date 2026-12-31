@@ -10,7 +10,6 @@ use crate::ui::icons::{IconKind, paint_icon};
 
 pub(crate) enum SharedConvertAction {
     OpenDialog(ActiveDialog),
-    ImportCueTags,
 }
 
 pub(crate) enum SharedTagSourceAction {
@@ -141,9 +140,6 @@ pub(crate) fn render_convert_menu_items(
     }
     if menu_item_row(ui, enabled, ic(IconKind::TagToTag), show_icons, s.menu_t2t, sc("Alt+5"), min_w) {
         act = Some(SharedConvertAction::OpenDialog(ActiveDialog::TagToTag));
-    }
-    if menu_item_row(ui, enabled, None, show_icons, "Import Tags from CUE...", "", min_w) {
-        act = Some(SharedConvertAction::ImportCueTags);
     }
     ui.separator();
     if menu_item_row(ui, enabled, ic(IconKind::Hash), show_icons, s.menu_numbering, sc("Ctrl+K"), min_w) {

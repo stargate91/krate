@@ -144,11 +144,6 @@ impl KrateApp {
             discogs_multi_cover: force_all_covers,
             itunes_opts: self.dialogs.online.itunes_opts.clone(),
             web_sources: self.definitions.web_sources.clone(),
-            cache_db_path: self
-                .settings
-                .io
-                .library_enabled
-                .then(crate::core::platform::default_library_db_path),
         });
     }
 }

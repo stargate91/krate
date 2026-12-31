@@ -141,14 +141,14 @@ pub(super) fn show_menu_bar(
 
         ui.menu_button(s.menu_edit, |ui| {
             ui.set_min_width(250.0);
-            let undo_text = match app.undo_label.as_deref() {
+            let undo_text = match app.ws.history.undo_label() {
                 Some(lbl) => format!("{}: {lbl}", s.menu_undo),
                 None => s.menu_undo.to_string(),
             };
             if menu_item(ui, can_undo, &undo_text, "Ctrl+Z") {
                 app.undo();
             }
-            let redo_text = match app.redo_label.as_deref() {
+            let redo_text = match app.ws.history.redo_label() {
                 Some(lbl) => format!("{}: {lbl}", s.menu_redo),
                 None => s.menu_redo.to_string(),
             };
@@ -292,11 +292,10 @@ pub(super) fn show_menu_bar(
 
         ui.menu_button(s.menu_convert, |ui| {
             ui.set_min_width(240.0);
-            if let Some(conv) = render_convert_menu_items(ui, s, has_tracks, false, true) {
-                match conv {
-                    SharedConvertAction::OpenDialog(dlg) => app.dialogs.active = dlg,
-                    SharedConvertAction::ImportCueTags => app.import_cue_tags_dialog(),
-                }
+            if let Some(SharedConvertAction::OpenDialog(dlg)) =
+                render_convert_menu_items(ui, s, has_tracks, false, true)
+            {
+                app.dialogs.active = dlg;
             }
         });
 

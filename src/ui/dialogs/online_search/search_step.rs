@@ -16,18 +16,6 @@ pub(super) fn dispatch_search(app: &mut KrateApp) {
         .flatten()
         .next()
         .and_then(|id| app.ws.track_by_id(*id).map(|tr| tr.path.clone()));
-    let track_durations_secs: Vec<u64> = app
-        .dialogs
-        .online
-        .local_track_ids
-        .iter()
-        .flatten()
-        .filter_map(|id| {
-            app.ws
-                .track_by_id(*id)
-                .map(|tr| tr.properties.duration_secs)
-        })
-        .collect();
     app.dialogs.online.reset_for_new_search();
     app.worker.send(WorkerCommand::SearchOnline {
         provider: app.dialogs.online.provider.clone(),
@@ -36,13 +24,7 @@ pub(super) fn dispatch_search(app: &mut KrateApp) {
         discogs_mode: app.dialogs.online.discogs_mode,
         itunes_opts: app.dialogs.online.itunes_opts.clone(),
         sample_path,
-        track_durations_secs,
         web_sources: app.definitions.web_sources.clone(),
-        cache_db_path: app
-            .settings
-            .io
-            .library_enabled
-            .then(crate::core::platform::default_library_db_path),
     });
 }
 
@@ -50,10 +32,7 @@ pub(super) fn render_step_search_by(app: &mut KrateApp, s: &Strings, ui: &mut eg
     let mut start_search = false;
     let label_w = 88.0;
 
-    if !matches!(
-        app.dialogs.online.provider,
-        OnlineProvider::AcoustId | OnlineProvider::GnuDb
-    ) {
+    if app.dialogs.online.provider != OnlineProvider::AcoustId {
         let hide_artist = app.dialogs.online.provider == OnlineProvider::Discogs
             && app.dialogs.online.discogs_mode == DiscogsSearchMode::ReleaseId;
         if !hide_artist {
@@ -89,7 +68,7 @@ pub(super) fn render_step_search_by(app: &mut KrateApp, s: &Strings, ui: &mut eg
                 start_search = true;
             }
         });
-    } else if app.dialogs.online.provider == OnlineProvider::AcoustId {
+    } else {
         ui.horizontal(|ui| {
             ui.add_sized([label_w, 20.0], egui::Label::new("Audio file:"));
             let track_lbl = app
@@ -103,12 +82,6 @@ pub(super) fn render_step_search_by(app: &mut KrateApp, s: &Strings, ui: &mut eg
                 .map(|t| t.file_name.as_str())
                 .unwrap_or("(no track selected)");
             ui.add(egui::Label::new(track_lbl).truncate());
-        });
-    } else {
-        ui.horizontal(|ui| {
-            ui.add_sized([label_w, 20.0], egui::Label::new("Local tracks:"));
-            let cnt = app.dialogs.online.local_track_ids.iter().flatten().count();
-            ui.label(format!("{cnt} track(s) for CD TOC lookup"));
         });
     }
 

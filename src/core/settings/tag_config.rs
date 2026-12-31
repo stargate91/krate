@@ -109,19 +109,15 @@ pub enum TagFamily {
     Vorbis,
     Mp4,
     Ape,
-    Asf,
-    Matroska,
     Riff,
 }
 
 impl TagFamily {
-    pub const ALL: [TagFamily; 7] = [
+    pub const ALL: [TagFamily; 5] = [
         TagFamily::Id3v2,
         TagFamily::Vorbis,
         TagFamily::Mp4,
         TagFamily::Ape,
-        TagFamily::Asf,
-        TagFamily::Matroska,
         TagFamily::Riff,
     ];
 
@@ -131,8 +127,6 @@ impl TagFamily {
             TagFamily::Vorbis => "Vorbis / FLAC",
             TagFamily::Mp4 => "MP4 / M4A",
             TagFamily::Ape => "APEv2",
-            TagFamily::Asf => "ASF / WMA",
-            TagFamily::Matroska => "Matroska / WebM",
             TagFamily::Riff => "RIFF INFO",
         }
     }

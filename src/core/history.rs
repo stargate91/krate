@@ -5,6 +5,7 @@ use crate::core::model::{CoverEdit, FieldKey, SharedTagData, Track};
 #[derive(Debug, Clone)]
 pub struct TrackSnapshot {
     pub track_id: u64,
+    pub path: PathBuf,
     pub tags: SharedTagData,
     pub cover_edit: CoverEdit,
 }
@@ -13,6 +14,7 @@ impl TrackSnapshot {
     pub fn from_track(track: &Track) -> Self {
         Self {
             track_id: track.id,
+            path: track.path.clone(),
             tags: track.current_tags.clone(),
             cover_edit: track.cover_edit.clone(),
         }

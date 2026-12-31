@@ -1,6 +1,40 @@
 use std::path::{Path, PathBuf};
 
-use crate::core::cue::{parse_cue_file_paths_str, resolve_cue_entry};
+fn resolve_playlist_entry(base_dir: Option<&Path>, raw: &str) -> PathBuf {
+    let cleaned = raw.trim();
+    let p = Path::new(cleaned);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(dir) = base_dir {
+        dir.join(p)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+fn parse_cue_file_paths_str(content: &str, base_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in content.lines() {
+        let l = line.trim().trim_start_matches('\u{FEFF}');
+        if !l.to_ascii_uppercase().starts_with("FILE ") {
+            continue;
+        }
+        let rest = l[5..].trim();
+        let file_ref = if let Some(after_q) = rest.strip_prefix('"') {
+            after_q.split('"').next().unwrap_or("")
+        } else {
+            rest.split_whitespace().next().unwrap_or("")
+        };
+        if !file_ref.is_empty() {
+            let resolved = resolve_playlist_entry(base_dir, file_ref);
+            if seen.insert(resolved.clone()) {
+                out.push(resolved);
+            }
+        }
+    }
+    out
+}
 
 /// Parses `.m3u`, `.m3u8`, `.pls`, or `.cue` files into referenced audio track paths.
 pub fn parse_playlist_or_cue_paths(playlist_path: &Path) -> Result<Vec<PathBuf>, String> {
@@ -28,7 +62,7 @@ pub fn parse_playlist_or_cue_paths(playlist_path: &Path) -> Result<Vec<PathBuf>,
                     && k.trim().to_ascii_lowercase().starts_with("file")
                     && !v.trim().is_empty()
                 {
-                    let resolved = resolve_cue_entry(base_dir, v);
+                    let resolved = resolve_playlist_entry(base_dir, v);
                     if seen.insert(resolved.clone()) {
                         out.push(resolved);
                     }
@@ -42,7 +76,7 @@ pub fn parse_playlist_or_cue_paths(playlist_path: &Path) -> Result<Vec<PathBuf>,
                 if l.is_empty() || l.starts_with('#') {
                     continue;
                 }
-                let resolved = resolve_cue_entry(base_dir, l);
+                let resolved = resolve_playlist_entry(base_dir, l);
                 if seen.insert(resolved.clone()) {
                     out.push(resolved);
                 }

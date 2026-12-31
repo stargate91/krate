@@ -14,11 +14,11 @@ use crate::core::discogs::DiscogsSearchMode;
 use crate::core::io::{ReadOptions, SaveOptions};
 use crate::core::itunes::ItunesSearchOptions;
 use crate::core::library_db::LibraryStats;
-use crate::core::model::{CoverArt, TagData, Track};
-use crate::core::online_cache::{
-    execute_online_release_fetch_cached, execute_online_search_cached,
+use crate::core::model::{CoverArt, HistoryEntry, TagData, Track};
+use crate::core::online_dispatch::{
+    OnlineReleaseFetchRequest, OnlineSearchRequest, execute_online_release_fetch,
+    execute_online_search,
 };
-use crate::core::online_dispatch::{OnlineReleaseFetchRequest, OnlineSearchRequest};
 use crate::core::online_types::{
     CoverResolution, MbReleaseDetail, MbReleaseSummary, OnlineProvider,
 };
@@ -46,23 +46,6 @@ pub enum SaveUndoMode {
         label: String,
         /// `(track_id, before_tags, before_covers_if_cached)`
         before: Vec<(u64, TagData, Option<Vec<CoverArt>>)>,
-    },
-    ApplyUndo {
-        step_id: i64,
-        new_cursor_id: i64,
-        is_redo: bool,
-    },
-}
-
-#[derive(Debug, Clone, Default)]
-pub enum RenameUndoMode {
-    #[default]
-    None,
-    RecordNew {
-        label: String,
-    },
-    ApplyUndo {
-        new_cursor_id: i64,
     },
 }
 
@@ -92,14 +75,12 @@ pub enum WorkerCommand {
         tracks: Vec<Track>,
         options: SaveOptions,
         library_db_path: Option<PathBuf>,
-        undo_db_path: Option<PathBuf>,
         undo_mode: SaveUndoMode,
     },
     RenameTracks {
         jobs: Vec<(u64, PathBuf, String)>,
         prune_empty_dirs: bool,
         move_companion_files: bool,
-        undo_db_path: Option<PathBuf>,
         label: String,
     },
     RenameDirectories {
@@ -108,8 +89,6 @@ pub enum WorkerCommand {
     MoveTracksExact {
         jobs: Vec<(u64, PathBuf, PathBuf)>,
         label: String,
-        undo_db_path: Option<PathBuf>,
-        undo_mode: RenameUndoMode,
     },
     LoadCovers {
         track_id: u64,
@@ -125,7 +104,6 @@ pub enum WorkerCommand {
     },
     StripAllTags {
         jobs: Vec<StripUndoJob>,
-        undo_db_path: Option<PathBuf>,
     },
     DeleteTracks {
         jobs: Vec<(u64, PathBuf)>,
@@ -142,9 +120,7 @@ pub enum WorkerCommand {
         discogs_mode: DiscogsSearchMode,
         itunes_opts: ItunesSearchOptions,
         sample_path: Option<PathBuf>,
-        track_durations_secs: Vec<u64>,
         web_sources: Vec<WebSourceDef>,
-        cache_db_path: Option<PathBuf>,
     },
     FetchOnlineRelease {
         provider: OnlineProvider,
@@ -155,7 +131,6 @@ pub enum WorkerCommand {
         discogs_multi_cover: bool,
         itunes_opts: ItunesSearchOptions,
         web_sources: Vec<WebSourceDef>,
-        cache_db_path: Option<PathBuf>,
     },
     LibraryCleanup {
         db_path: PathBuf,
@@ -165,11 +140,6 @@ pub enum WorkerCommand {
     },
     LibraryRefreshStats {
         db_path: PathBuf,
-    },
-    SyncTagDrafts {
-        db_path: PathBuf,
-        dirty: Vec<(PathBuf, TagData, Option<Vec<CoverArt>>)>,
-        clean_paths: Vec<PathBuf>,
     },
 }
 
@@ -214,7 +184,7 @@ pub enum WorkerEvent {
         saved: usize,
         failed: usize,
         cancelled: bool,
-        undo_labels: Option<(Option<String>, Option<String>)>,
+        recorded_undo: Option<HistoryEntry>,
     },
     TrackRenamed {
         track_id: u64,
@@ -229,8 +199,7 @@ pub enum WorkerEvent {
         renamed: usize,
         failed: usize,
         cancelled: bool,
-        label: String,
-        undo_labels: Option<(Option<String>, Option<String>)>,
+        recorded_undo: Option<HistoryEntry>,
     },
     DirectoryRenamed {
         old_dir: PathBuf,
@@ -263,7 +232,7 @@ pub enum WorkerEvent {
         stripped: usize,
         failed: usize,
         cancelled: bool,
-        undo_labels: Option<(Option<String>, Option<String>)>,
+        recorded_undo: Option<HistoryEntry>,
     },
     TracksDeleted {
         deleted_ids: Vec<u64>,
@@ -401,7 +370,6 @@ impl WorkerHandle {
             WorkerCommand::LoadCovers { .. }
                 | WorkerCommand::SearchOnline { .. }
                 | WorkerCommand::FetchOnlineRelease { .. }
-                | WorkerCommand::SyncTagDrafts { .. }
         ) {
             if let Err(e) = self.fast_tx.send(cmd) {
                 tracing::error!(error = %e, "Failed to dispatch command to fast worker thread");
@@ -470,7 +438,6 @@ fn dispatch_command(
             tracks,
             options,
             library_db_path,
-            undo_db_path,
             undo_mode,
         } => {
             lib_state.set_if_present(&library_db_path);
@@ -478,7 +445,6 @@ fn dispatch_command(
                 tracks,
                 options,
                 library_db_path,
-                undo_db_path,
                 undo_mode,
                 lib_state,
                 cancel_io,
@@ -489,16 +455,13 @@ fn dispatch_command(
             jobs,
             prune_empty_dirs,
             move_companion_files,
-            undo_db_path,
             label,
         } => {
             let moves = handle_rename(
                 jobs,
                 prune_empty_dirs,
                 move_companion_files,
-                undo_db_path,
                 label,
-                lib_state,
                 cancel_io,
                 emit,
             );
@@ -508,21 +471,8 @@ fn dispatch_command(
             let moves = handle_rename_directories(jobs, cancel_io, emit);
             lib_state.sync_dir_renames(&moves);
         }
-        WorkerCommand::MoveTracksExact {
-            jobs,
-            label,
-            undo_db_path,
-            undo_mode,
-        } => {
-            let moves = handle_move_exact(
-                jobs,
-                label,
-                undo_db_path,
-                undo_mode,
-                lib_state,
-                cancel_io,
-                emit,
-            );
+        WorkerCommand::MoveTracksExact { jobs, label: _ } => {
+            let moves = handle_move_exact(jobs, cancel_io, emit);
             lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::LoadCovers { track_id, path } => {
@@ -559,8 +509,8 @@ fn dispatch_command(
                 summary: res.summary,
             });
         }
-        WorkerCommand::StripAllTags { jobs, undo_db_path } => {
-            let removed = handle_strip_tags(jobs, undo_db_path, lib_state, cancel_io, emit);
+        WorkerCommand::StripAllTags { jobs } => {
+            let removed = handle_strip_tags(jobs, cancel_io, emit);
             lib_state.sync_removals(&removed);
         }
         WorkerCommand::DeleteTracks { jobs } => {
@@ -582,9 +532,7 @@ fn dispatch_command(
             discogs_mode,
             itunes_opts,
             sample_path,
-            track_durations_secs,
             web_sources,
-            cache_db_path,
         } => {
             let req = OnlineSearchRequest {
                 provider,
@@ -593,13 +541,10 @@ fn dispatch_command(
                 discogs_mode,
                 itunes_opts,
                 sample_path,
-                track_durations_secs,
                 web_sources,
             };
-            lib_state.set_if_present(&cache_db_path);
-            let db = lib_state.active_db_mut();
             let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute_online_search_cached(&req, db)
+                execute_online_search(&req)
             })) {
                 Ok(r) => r,
                 Err(_) => Err("Internal panic during online search (see logs).".to_string()),
@@ -615,7 +560,6 @@ fn dispatch_command(
             discogs_multi_cover,
             itunes_opts,
             web_sources,
-            cache_db_path,
         } => {
             let req = OnlineReleaseFetchRequest {
                 provider,
@@ -627,11 +571,9 @@ fn dispatch_command(
                 itunes_opts,
                 web_sources,
             };
-            lib_state.set_if_present(&cache_db_path);
-            let db = lib_state.active_db_mut();
             let (detail, covers) =
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    execute_online_release_fetch_cached(&req, db)
+                    execute_online_release_fetch(&req)
                 })) {
                     Ok(pair) => pair,
                     Err(_) => (
@@ -652,29 +594,6 @@ fn dispatch_command(
         }
         WorkerCommand::LibraryRefreshStats { db_path } => {
             lib_state.refresh_stats(db_path, emit);
-        }
-        WorkerCommand::SyncTagDrafts {
-            db_path,
-            dirty,
-            clean_paths,
-        } => {
-            match lib_state.open_or_reuse(&db_path) {
-                Ok(db) => {
-                    if !dirty.is_empty()
-                        && let Err(e) = db.upsert_owned_tag_drafts_batch(&dirty)
-                    {
-                        tracing::warn!(count = dirty.len(), error = %e, "Failed background tag draft save");
-                    }
-                    if !clean_paths.is_empty()
-                        && let Err(e) = db.delete_tag_drafts_for_paths(&clean_paths)
-                    {
-                        tracing::warn!(count = clean_paths.len(), error = %e, "Failed background tag draft cleanup");
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(db_path = %db_path.display(), error = %e, "Failed opening DB for background tag draft sync");
-                }
-            }
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::common::*;
 
 #[test]
-fn phase5_online_parsers_websources_acoustid_cddb_work() {
+fn phase5_online_parsers_websources_and_acoustid_work() {
     // MusicBrainz extended fields (ISRC, Barcode, MBIDs, ReleaseType, Country)
     let mb_json = r#"{
         "id": "rel-mbid-1",
@@ -59,7 +59,7 @@ fn phase5_online_parsers_websources_acoustid_cddb_work() {
     assert_eq!(dc.tracks[1].disc, 2);
     assert_eq!(dc.tracks[1].position, 1);
 
-    // AcoustID + GnuDB/CDDB parsers
+    // AcoustID parser
     let acoust_json = r#"{
         "status": "ok",
         "results": [{
@@ -80,20 +80,6 @@ fn phase5_online_parsers_websources_acoustid_cddb_work() {
     assert_eq!(ac.len(), 1);
     assert_eq!(ac[0].id, "rel-ac-1");
     assert_eq!(ac[0].score, 96);
-
-    let (disc_id, offsets, total_secs) = compute_cddb_discid(&[180, 200, 210]);
-    assert_eq!(disc_id.len(), 8);
-    assert_eq!(offsets.len(), 3);
-    assert!(total_secs > 500);
-    let q = parse_cddb_query_response("200 rock ab123456 Artist / Album\n.");
-    assert_eq!(q[0].id, "rock/ab123456");
-    let cddb_read = parse_cddb_read_response(
-        "rock/ab123456",
-        "210 rock ab123456 CDDB\nDTITLE=Artist / Album\nDYEAR=1999\nDGENRE=Rock\nTTITLE0=One\nTTITLE1=Two\n.\n",
-    )
-    .unwrap();
-    assert_eq!(cddb_read.tracks.len(), 2);
-    assert_eq!(cddb_read.year, "1999");
 
     // Declarative Web Source (builtin iTunes Store)
     let sources = builtin_web_sources();

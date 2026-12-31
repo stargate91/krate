@@ -42,7 +42,6 @@ pub(crate) enum RowContextAction {
     RevertSelected(u64),
     OpenExport(u64),
     OpenDialog(u64, ActiveDialog),
-    ImportCueTags(u64),
     OpenBatchGroups(u64),
     OpenQuickAction(u64),
     RunActionGroup(u64, ActionGroup),
@@ -118,11 +117,10 @@ pub(super) fn render_row_context_menu(
 
     ui.menu_button("Convert", |ui| {
         ui.set_min_width(210.0);
-        if let Some(conv) = render_convert_menu_items(ui, s, true, true, false) {
-            *context_action = Some(match conv {
-                SharedConvertAction::OpenDialog(dlg) => RowContextAction::OpenDialog(track_id, dlg),
-                SharedConvertAction::ImportCueTags => RowContextAction::ImportCueTags(track_id),
-            });
+        if let Some(SharedConvertAction::OpenDialog(dlg)) =
+            render_convert_menu_items(ui, s, true, true, false)
+        {
+            *context_action = Some(RowContextAction::OpenDialog(track_id, dlg));
         }
     });
 

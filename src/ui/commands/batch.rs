@@ -1,11 +1,9 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use crate::core::actions::{
     ActionGroup, BatchAction, apply_batch_action, collect_directory_renames,
     collect_filename_renames,
 };
-use crate::core::cue::{apply_cue_sheet_to_tracks, parse_cue_sheet};
 use crate::core::export::generate_playlists_per_folder;
 use crate::core::model::Track;
 use crate::ui::{ActiveDialog, KrateApp};
@@ -34,50 +32,6 @@ impl KrateApp {
         } else {
             self.status_message = "Generated playlists per folder.".to_string();
         }
-    }
-
-    pub fn import_cue_tags_dialog(&mut self) {
-        let mut dlg = rfd::FileDialog::new().add_filter("CUE Sheet", &["cue"]);
-        if let Some(last) = &self.settings.history.last_folder {
-            let p = PathBuf::from(last);
-            if p.exists() {
-                dlg = dlg.set_directory(p);
-            }
-        }
-        let Some(cue_path) = dlg.pick_file() else {
-            return;
-        };
-        let sheet = match parse_cue_sheet(&cue_path) {
-            Ok(s) => s,
-            Err(e) => {
-                self.status_message = e;
-                return;
-            }
-        };
-        if sheet.tracks.is_empty() {
-            self.status_message = "CUE sheet has no tracks.".to_string();
-            return;
-        }
-        let targets: Vec<u64> = self
-            .ws
-            .target_tracks_for_tool()
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        if targets.is_empty() {
-            self.status_message = "Load audio files first before importing CUE tags.".to_string();
-            return;
-        }
-        let before = self.capture_disk_before_for_ids(&targets);
-        let applied = apply_cue_sheet_to_tracks(
-            &mut self.ws.tracks,
-            &self.ws.track_index_by_id,
-            &targets,
-            &sheet,
-        );
-        self.mark_tracks_mutated(true);
-        self.status_message = format!("Imported CUE tags onto {applied} track(s).");
-        self.commit_immediate_tag_changes("Import CUE tags", before, &targets);
     }
 
     fn apply_batch_step(
@@ -121,7 +75,6 @@ impl KrateApp {
                         jobs: rename_jobs,
                         prune_empty_dirs: self.settings.io.prune_empty_dirs_on_move,
                         move_companion_files: self.settings.io.move_companion_files_on_rename,
-                        undo_db_path: self.persistence.db_path.clone(),
                         label: action_label.to_string(),
                     });
                 }

@@ -4,12 +4,7 @@ use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
 
-use super::ape_ext::{is_ape_ext_path, read_ape_ext_tags};
-use super::asf::read_asf_tags;
-use super::formats::{is_asf_path, is_matroska_path};
-use super::matroska::read_matroska_tags;
 use crate::core::model::{CoverArt, CoverKind};
-use crate::core::settings::TagConfig;
 
 pub(super) fn pictures_to_cover_arts<'a>(
     pics: impl IntoIterator<Item = &'a lofty::picture::Picture>,
@@ -71,22 +66,6 @@ fn pictures_to_cover_arts_inner<'a>(
 }
 
 pub fn read_covers_from_disk(path: &Path) -> Result<Vec<CoverArt>, String> {
-    if is_asf_path(path) {
-        let (_, mut covers, _) = read_asf_tags(path)?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-    if is_matroska_path(path) {
-        let (_, mut covers, _, _) = read_matroska_tags(path)?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-    if is_ape_ext_path(path) {
-        let (_, mut covers, _, _, _) = read_ape_ext_tags(path, &TagConfig::default(), &[])?;
-        covers.sort_by_key(|c| if c.pic_type == CoverKind::Front { 0 } else { 1 });
-        return Ok(covers);
-    }
-
     let tagged_file = Probe::open(path)
         .map_err(|e| format!("Failed to open cover ({}): {e}", path.display()))?
         .read()

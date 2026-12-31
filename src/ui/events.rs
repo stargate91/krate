@@ -35,10 +35,6 @@ impl KrateApp {
                         self.invalidate_selection_caches();
                         self.table.inline_edit = None;
                         self.scan_error_log.clear();
-                        self.persistence.restored_drafts_count = 0;
-                        self.refresh_active_drafts_cache();
-                    } else if self.persistence.active_drafts_cache.is_empty() {
-                        self.refresh_active_drafts_cache();
                     }
                     self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.worker_status.scanning = true;
@@ -48,12 +44,11 @@ impl KrateApp {
                     self.status_message = format!("{total_files} {}", s.scan_starting_suffix);
                 }
                 WorkerEvent::ScanBatch {
-                    mut tracks,
+                    tracks,
                     scanned,
                     total,
                     errors,
                 } => {
-                    self.persistence.restored_drafts_count += self.apply_matching_drafts(&mut tracks);
                     self.ws.append_scanned_batch(
                         tracks,
                         self.settings.ui.show_filter_bar,
@@ -71,7 +66,6 @@ impl KrateApp {
                     cancelled,
                 } => {
                     self.worker_status.scanning = false;
-                    self.apply_pending_session_selection();
                     if self.settings.general.auto_select_files
                         && self.ws.selected_ids.is_empty()
                         && let Some(&first_idx) = self.ws.visible_indices.first()
@@ -81,19 +75,14 @@ impl KrateApp {
                     }
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    let draft_note = if self.persistence.restored_drafts_count > 0 {
-                        format!(" (restored {} unsaved draft(s))", self.persistence.restored_drafts_count)
-                    } else {
-                        String::new()
-                    };
                     self.status_message = if cancelled {
                         format!(
-                            "{} ({total} {}).{draft_note}",
+                            "{} ({total} {}).",
                             s.scan_cancelled_fmt_prefix, s.editor_files_word
                         )
                     } else if errors > 0 {
                         format!(
-                            "{}: {} {}, {} {}.{draft_note}",
+                            "{}: {} {}, {} {}.",
                             s.scan_done_errors_prefix,
                             self.ws.tracks.len(),
                             s.status_tracks.to_lowercase(),
@@ -102,7 +91,7 @@ impl KrateApp {
                         )
                     } else {
                         format!(
-                            "{}: {} {}.{draft_note}",
+                            "{}: {} {}.",
                             s.scan_done_prefix,
                             self.ws.tracks.len(),
                             s.status_tracks.to_lowercase()
@@ -124,7 +113,7 @@ impl KrateApp {
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    self.ws.bump_drafts_rev();
+                    self.ws.bump_content_rev();
                     self.ws.bump_vocab_rev();
                     self.ui_rev = self.ui_rev.wrapping_add(1);
                     self.status_message = if err_count == 0 {
@@ -154,7 +143,7 @@ impl KrateApp {
                     tags,
                     cover_count,
                 } => {
-                    let saved_path = if track_id > 0
+                    if track_id > 0
                         && let Some(tr) = self.ws.track_by_id_mut(track_id)
                     {
                         tr.current_tags = tags.into();
@@ -165,17 +154,11 @@ impl KrateApp {
                         tr.file_mod_date = file_mod_date;
                         tr.last_error = None;
                         self.covers.cache.invalidate_track(track_id);
-                        Some(tr.path.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(p) = saved_path {
-                        self.delete_draft_for_track_path(&p);
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    self.ws.bump_drafts_rev();
+                    self.ws.bump_content_rev();
                     self.ws.bump_vocab_rev();
                 }
                 WorkerEvent::TrackSaveError { track_id, error } => {
@@ -188,13 +171,12 @@ impl KrateApp {
                     saved,
                     failed,
                     cancelled,
-                    undo_labels,
+                    recorded_undo,
                 } => {
                     self.worker_status.saving = false;
                     self.worker_status.finish_io();
-                    if let Some((u, r)) = undo_labels {
-                        self.undo_label = u;
-                        self.redo_label = r;
+                    if let Some(entry) = recorded_undo {
+                        self.ws.history.push(entry);
                     }
                     self.editor.sync_needed = true;
                     self.ws.view_dirty = true;
@@ -250,14 +232,12 @@ impl KrateApp {
                     renamed,
                     failed,
                     cancelled,
-                    label: _,
-                    undo_labels,
+                    recorded_undo,
                 } => {
                     self.worker_status.renaming = false;
                     self.worker_status.finish_io();
-                    if let Some((u, r)) = undo_labels {
-                        self.undo_label = u;
-                        self.redo_label = r;
+                    if let Some(entry) = recorded_undo {
+                        self.ws.history.push(entry);
                     }
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
@@ -311,7 +291,7 @@ impl KrateApp {
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
-                    self.ws.bump_drafts_rev();
+                    self.ws.bump_content_rev();
                 }
                 WorkerEvent::CoverBatchFinished {
                     processed,
@@ -335,33 +315,26 @@ impl KrateApp {
                     tag_summary,
                     file_mod_date,
                 } => {
-                    let stripped_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
+                    if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.clear_tags_after_strip(tag_summary);
                         tr.file_mod_date = file_mod_date;
                         self.covers.cache.invalidate_track(track_id);
-                        Some(tr.path.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(p) = stripped_path {
-                        self.delete_draft_for_track_path(&p);
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    self.ws.bump_drafts_rev();
+                    self.ws.bump_content_rev();
                     self.ws.bump_vocab_rev();
                 }
                 WorkerEvent::StripFinished {
                     stripped,
                     failed,
                     cancelled,
-                    undo_labels,
+                    recorded_undo,
                 } => {
                     self.worker_status.finish_io();
-                    if let Some((u, r)) = undo_labels {
-                        self.undo_label = u;
-                        self.redo_label = r;
+                    if let Some(entry) = recorded_undo {
+                        self.ws.history.push(entry);
                     }
                     self.status_message = if cancelled {
                         format!("Stripped tags from {stripped} file(s) before cancellation ({failed} failed).")

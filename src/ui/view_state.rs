@@ -2,40 +2,32 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::core::io::read_track_with_options;
-use crate::core::library_db::{UndoStepKind, normalize_path_key};
-use crate::core::model::{CoverEdit, FieldKey, Track};
+use crate::core::library_db::normalize_path_key;
+use crate::core::model::{FieldKey, HistoryPayload, Track};
 use crate::ui::{ActiveDialog, InlineCellEdit, KrateApp, PendingSelectionAction};
-use crate::worker::{RenameUndoMode, SaveUndoMode, WorkerCommand};
+use crate::worker::{SaveUndoMode, WorkerCommand};
 
 impl KrateApp {
     pub fn undo(&mut self) {
-        self.apply_persistent_history(true);
+        self.apply_memory_history(true);
     }
 
     pub fn redo(&mut self) {
-        self.apply_persistent_history(false);
+        self.apply_memory_history(false);
     }
 
-    fn apply_persistent_history(&mut self, is_undo: bool) {
+    fn apply_memory_history(&mut self, is_undo: bool) {
         if self.worker_status.is_blocking_io_active() {
             return;
         }
         let s = self.strings();
-        let Some(ref db) = self.persistence.db else {
-            return;
-        };
-        let step = match if is_undo {
-            db.peek_undo_step()
+        let entry = if is_undo {
+            self.ws.history.pop_undo()
         } else {
-            db.peek_redo_step()
-        } {
-            Ok(Some(step)) => step,
-            Ok(None) => return,
-            Err(e) => {
-                tracing::warn!(error = %e, is_undo, "Failed loading persistent undo/redo step");
-                self.status_message = format!("History error: {e}");
-                return;
-            }
+            self.ws.history.pop_redo()
+        };
+        let Some(entry) = entry else {
+            return;
         };
 
         let prefix = if is_undo {
@@ -43,15 +35,11 @@ impl KrateApp {
         } else {
             s.redone_prefix
         };
-        let action_title = format!("{prefix}: {}", step.label);
-        let new_cursor_id = if is_undo {
-            step.prev_cursor_id
-        } else {
-            step.step_id
-        };
+        let action_title = format!("{prefix}: {}", entry.label);
 
-        match step.kind {
-            UndoStepKind::Tags => {
+        match entry.payload {
+            HistoryPayload::Tags { before, after } => {
+                let target_snaps = if is_undo { &before } else { &after };
                 let path_index: std::collections::HashMap<String, usize> = self
                     .ws
                     .tracks
@@ -60,68 +48,48 @@ impl KrateApp {
                     .map(|(i, t)| (normalize_path_key(&t.path), i))
                     .collect();
 
-                let mut tracks_to_write = Vec::with_capacity(step.tag_items.len());
-                for item in &step.tag_items {
-                    let target_tags = if is_undo {
-                        &item.before_tags
-                    } else {
-                        &item.after_tags
-                    };
-                    let target_covers = if is_undo {
-                        &item.before_covers
-                    } else {
-                        &item.after_covers
-                    };
-
-                    let mut tr_opt = path_index
-                        .get(&normalize_path_key(&item.path))
-                        .map(|&idx| self.ws.tracks[idx].clone());
-                    if tr_opt.is_none() && item.path.exists() {
+                let mut tracks_to_write = Vec::with_capacity(target_snaps.len());
+                for snap in target_snaps {
+                    let mut tr_opt = self
+                        .ws
+                        .track_by_id(snap.track_id)
+                        .or_else(|| {
+                            path_index
+                                .get(&normalize_path_key(&snap.path))
+                                .map(|&idx| &self.ws.tracks[idx])
+                        })
+                        .cloned();
+                    if tr_opt.is_none() && snap.path.exists() {
                         let read_opts = crate::core::io::ReadOptions {
                             tag_config: self.settings.io.tag_config.clone(),
                             field_mappings: self.settings.io.field_mappings.clone(),
                             list_chapters_as_files: self.settings.io.list_chapters_as_files,
                         };
-                        if let Ok(loaded) = read_track_with_options(&item.path, 0, &read_opts) {
+                        if let Ok(loaded) = read_track_with_options(&snap.path, 0, &read_opts) {
                             tr_opt = Some(loaded);
                         }
                     }
                     let Some(mut tr) = tr_opt else {
                         continue;
                     };
-                    tr.current_tags = target_tags.clone().into();
-                    if let Some(covs) = target_covers {
-                        tr.cover_edit = CoverEdit::Modified(covs.clone());
-                    } else {
-                        tr.cover_edit = CoverEdit::Unchanged {
-                            cover_count: tr.original_cover_count,
-                        };
-                    }
+                    tr.current_tags = snap.tags.clone();
+                    tr.cover_edit = snap.cover_edit.clone();
                     tracks_to_write.push(tr);
                 }
 
                 if tracks_to_write.is_empty() {
-                    let _ = db.set_undo_cursor(new_cursor_id);
-                    if let Ok((u, r)) = db.undo_redo_labels() {
-                        self.undo_label = u;
-                        self.redo_label = r;
-                    }
                     self.status_message = format!("{action_title} (no matching files on disk).");
                     return;
                 }
 
                 self.dispatch_save_tracks_with_undo(
                     tracks_to_write,
-                    SaveUndoMode::ApplyUndo {
-                        step_id: step.step_id,
-                        new_cursor_id,
-                        is_redo: !is_undo,
-                    },
+                    SaveUndoMode::None,
                     &format!("{action_title}..."),
                 );
                 self.status_message = action_title;
             }
-            UndoStepKind::Rename => {
+            HistoryPayload::Rename { moves } => {
                 let path_index: std::collections::HashMap<String, u64> = self
                     .ws
                     .tracks
@@ -129,20 +97,23 @@ impl KrateApp {
                     .map(|t| (normalize_path_key(&t.path), t.id))
                     .collect();
 
-                let jobs: Vec<(u64, PathBuf, PathBuf)> = step
-                    .rename_items
+                let jobs: Vec<(u64, PathBuf, PathBuf)> = moves
                     .into_iter()
-                    .map(|item| {
+                    .map(|(track_id, old_path, new_path)| {
                         let (from, to) = if is_undo {
-                            (item.new_path, item.old_path)
+                            (new_path, old_path)
                         } else {
-                            (item.old_path, item.new_path)
+                            (old_path, new_path)
                         };
-                        let id = path_index
-                            .get(&normalize_path_key(&from))
-                            .copied()
-                            .unwrap_or(0);
-                        (id, from, to)
+                        let resolved_id = if self.ws.track_by_id(track_id).is_some() {
+                            track_id
+                        } else {
+                            path_index
+                                .get(&normalize_path_key(&from))
+                                .copied()
+                                .unwrap_or(0)
+                        };
+                        (resolved_id, from, to)
                     })
                     .collect();
                 if jobs.is_empty() {
@@ -155,8 +126,6 @@ impl KrateApp {
                 self.worker.send(WorkerCommand::MoveTracksExact {
                     jobs,
                     label: action_title.clone(),
-                    undo_db_path: self.persistence.db_path.clone(),
-                    undo_mode: RenameUndoMode::ApplyUndo { new_cursor_id },
                 });
                 self.status_message = action_title;
             }
@@ -284,7 +253,6 @@ impl KrateApp {
                     jobs: vec![(edit.track_id, tr.path.clone(), new_name)],
                     prune_empty_dirs: false,
                     move_companion_files: false,
-                    undo_db_path: self.persistence.db_path.clone(),
                     label: "Filename rename".to_string(),
                 });
             }

@@ -22,7 +22,6 @@ pub struct WorkspaceState {
     pub view_dirty: bool,
     pub sort_needed: bool,
     pub content_rev: u64,
-    pub drafts_rev: u64,
     pub vocab_rev: u64,
     pub pending_coalesce_after: Option<((u64, FieldKey), Vec<u64>)>,
     pub compiled_filter_cache: Option<(String, CompiledFilter)>,
@@ -46,7 +45,6 @@ impl Default for WorkspaceState {
             view_dirty: false,
             sort_needed: false,
             content_rev: 1,
-            drafts_rev: 1,
             vocab_rev: 1,
             pending_coalesce_after: None,
             compiled_filter_cache: None,
@@ -75,11 +73,6 @@ impl WorkspaceState {
     }
 
     pub fn bump_content_rev(&mut self) {
-        self.content_rev = self.content_rev.wrapping_add(1);
-    }
-
-    pub fn bump_drafts_rev(&mut self) {
-        self.drafts_rev = self.drafts_rev.wrapping_add(1);
         self.content_rev = self.content_rev.wrapping_add(1);
     }
 
@@ -194,7 +187,7 @@ impl WorkspaceState {
                 payload: HistoryPayload::Tags { before, after },
                 coalesce_tag,
             });
-            self.bump_drafts_rev();
+            self.bump_content_rev();
             self.bump_vocab_rev();
         }
     }
@@ -209,7 +202,7 @@ impl WorkspaceState {
         }
         self.view_dirty = true;
         self.sort_needed = true;
-        self.bump_drafts_rev();
+        self.bump_content_rev();
         self.bump_vocab_rev();
     }
 
