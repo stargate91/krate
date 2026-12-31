@@ -26,9 +26,10 @@ pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
 pub use patterns::PatternDialogsState;
 pub use widgets::{
-    PatternHelperKind, PreviewCache, common_extended_field_suggestions, dialog_bottom_panel,
-    dialog_footer, dialog_scroll_box, dialog_shell, dialog_window, format_pattern_field_with_kind,
-    format_string_field, insert_snippet_into_text_edit, render_mp3tag_field_combo,
+    PatternHelperKind, PreviewCache, common_extended_field_suggestions, compact_dialog_window,
+    dialog_bottom_panel, dialog_footer, dialog_scroll_box, dialog_shell, dialog_window,
+    format_pattern_field_with_kind, format_string_field, insert_snippet_into_text_edit,
+    render_mp3tag_field_combo, show_krate_modal,
 };
 
 use eframe::egui;

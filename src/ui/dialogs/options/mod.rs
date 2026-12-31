@@ -323,16 +323,9 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_max_width(content_w);
-                    let banner_fill = tokens.accent.gamma_multiply(0.32);
-                    egui::Frame::new()
-                        .fill(banner_fill)
-                        .inner_margin(egui::Margin::symmetric(8, 4))
-                        .corner_radius(3.0)
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.strong(app.dialogs.options.tab.title());
-                        });
-                    ui.add_space(6.0);
+                    rack_ui::section_header(ui, app.dialogs.options.tab.title(), &tokens);
+                    ui.separator();
+                    ui.add_space(4.0);
 
                     let scroll_h = (ui.available_height() - 2.0).max(160.0);
                     krate_scroll_vertical(ui, "options_content_scroll", Some(scroll_h), |ui| {

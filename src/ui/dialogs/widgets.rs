@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use eframe::egui;
 
 use crate::core::pattern::{
@@ -38,15 +40,431 @@ impl<K: PartialEq, V> PreviewCache<K, V> {
     }
 }
 
-/// Creates a centered, viewport-clamped `egui::Window` with consistent sizing constraints.
+fn closed_layers_id() -> egui::Id {
+    egui::Id::unique("krate_closed_modal_layers")
+}
+
+fn mark_krate_window_open(ctx: &egui::Context, layer_id: egui::LayerId, is_open: bool) {
+    ctx.data_mut(|d| {
+        let closed = d.get_temp_mut_or_default::<HashSet<egui::LayerId>>(closed_layers_id());
+        if is_open {
+            closed.remove(&layer_id);
+        } else {
+            closed.insert(layer_id);
+        }
+    });
+}
+
+fn is_top_open_krate_window(ctx: &egui::Context, layer_id: egui::LayerId) -> bool {
+    let top = ctx.data(|d| {
+        let closed = d.get_temp::<HashSet<egui::LayerId>>(closed_layers_id());
+        ctx.memory(|m| {
+            m.layer_ids()
+                .filter(|l| {
+                    l.order == egui::Order::Middle
+                        && m.areas().is_visible(l)
+                        && !closed.as_ref().is_some_and(|c| c.contains(l))
+                })
+                .last()
+        })
+    });
+    top == Some(layer_id)
+}
+
+fn krate_window_frame(
+    ctx: &egui::Context,
+    tokens: &rack_ui::ThemeTokens,
+    maximized: bool,
+) -> egui::Frame {
+    let shadow = if maximized {
+        egui::Shadow::NONE
+    } else if tokens.is_dark {
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(115),
+        }
+    } else {
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 16,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(38),
+        }
+    };
+    let corner_radius = if maximized {
+        egui::CornerRadius::ZERO
+    } else {
+        egui::CornerRadius::same(6)
+    };
+    egui::Frame::window(&ctx.style_of(ctx.theme()))
+        .fill(tokens.bg_surface)
+        .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
+        .corner_radius(corner_radius)
+        .shadow(shadow)
+        .inner_margin(egui::Margin::same(1))
+}
+
+fn modal_close_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    hover_accent: egui::Color32,
+    ink: egui::Color32,
+) -> egui::Response {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let (r, resp) = child.allocate_exact_size(rect.size(), egui::Sense::click());
+    if resp.hovered() {
+        child
+            .painter()
+            .rect_filled(r, 4.0, hover_accent.gamma_multiply(0.24));
+    }
+    let c = r.center();
+    let d = 3.8;
+    let col = if resp.hovered() { hover_accent } else { ink };
+    let stroke = egui::Stroke::new(1.3, col);
+    child
+        .painter()
+        .line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], stroke);
+    child
+        .painter()
+        .line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], stroke);
+    resp
+}
+
+fn modal_maximize_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    maximized: bool,
+    hover_accent: egui::Color32,
+    ink: egui::Color32,
+) -> egui::Response {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let (r, resp) = child.allocate_exact_size(rect.size(), egui::Sense::click());
+    if resp.hovered() {
+        child
+            .painter()
+            .rect_filled(r, 4.0, hover_accent.gamma_multiply(0.20));
+    }
+    let c = r.center();
+    let col = if resp.hovered() { hover_accent } else { ink };
+    let stroke = egui::Stroke::new(1.2, col);
+    if maximized {
+        let front = egui::Rect::from_center_size(c + egui::vec2(-1.0, 1.0), egui::Vec2::splat(6.8));
+        let back = egui::Rect::from_center_size(c + egui::vec2(1.2, -1.2), egui::Vec2::splat(6.8));
+        child.painter().line_segment(
+            [egui::pos2(back.left() + 1.2, back.top()), back.right_top()],
+            stroke,
+        );
+        child.painter().line_segment(
+            [back.right_top(), egui::pos2(back.right(), back.bottom() - 1.2)],
+            stroke,
+        );
+        child
+            .painter()
+            .rect_stroke(front, 0.5, stroke, egui::StrokeKind::Inside);
+    } else {
+        let sq = egui::Rect::from_center_size(c, egui::Vec2::splat(8.0));
+        child
+            .painter()
+            .rect_stroke(sq, 0.5, stroke, egui::StrokeKind::Inside);
+    }
+    resp
+}
+
+fn draw_panel_header_bar(
+    ui: &mut egui::Ui,
+    tokens: &rack_ui::ThemeTokens,
+    title: &str,
+    min_slot_w: f32,
+    maximized: bool,
+    maximizable: bool,
+    closable: bool,
+) -> (bool, bool) {
+    let mut close_clicked = false;
+    let mut toggle_maximize = false;
+
+    let (_, slot) = ui.allocate_space(egui::vec2(min_slot_w.max(180.0), 30.0));
+    let bar_rect = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), slot.top()),
+        egui::pos2(ui.max_rect().right(), slot.bottom()),
+    );
+    ui.painter().rect_filled(
+        bar_rect,
+        if maximized {
+            egui::CornerRadius::ZERO
+        } else {
+            egui::CornerRadius {
+                nw: 5,
+                ne: 5,
+                sw: 0,
+                se: 0,
+            }
+        },
+        tokens.bg_header,
+    );
+    ui.painter().hline(
+        bar_rect.left()..=bar_rect.right(),
+        bar_rect.bottom(),
+        egui::Stroke::new(1.0, tokens.border_subtle),
+    );
+
+    let mut buttons_left = bar_rect.right() - 8.0;
+    if closable {
+        let close_rect = egui::Rect::from_center_size(
+            egui::pos2(bar_rect.right() - 18.0, bar_rect.center().y),
+            egui::Vec2::splat(20.0),
+        );
+        if modal_close_button(ui, close_rect, tokens.danger, tokens.text_primary)
+            .on_hover_text("Close")
+            .clicked()
+        {
+            close_clicked = true;
+        }
+        buttons_left = close_rect.left();
+    }
+
+    if maximizable {
+        let center_x = if closable {
+            bar_rect.right() - 42.0
+        } else {
+            bar_rect.right() - 18.0
+        };
+        let max_rect = egui::Rect::from_center_size(
+            egui::pos2(center_x, bar_rect.center().y),
+            egui::Vec2::splat(20.0),
+        );
+        let max_tip = if maximized { "Restore" } else { "Maximize" };
+        if modal_maximize_button(ui, max_rect, maximized, tokens.accent, tokens.text_primary)
+            .on_hover_text(max_tip)
+            .clicked()
+        {
+            toggle_maximize = true;
+        }
+        buttons_left = max_rect.left();
+
+        let bar_hit_rect = egui::Rect::from_min_max(
+            bar_rect.min,
+            egui::pos2(
+                (buttons_left - 4.0).max(bar_rect.left() + 20.0),
+                bar_rect.bottom(),
+            ),
+        );
+        // Check double-click via pointer input instead of ui.interact(Sense::click()) so
+        // egui::Window's underlying Area drag handler moves the window cleanly on titlebar drag.
+        if ui.rect_contains_pointer(bar_hit_rect)
+            && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
+        {
+            toggle_maximize = true;
+        }
+    }
+
+    let title_rect = egui::Rect::from_min_max(
+        egui::pos2(bar_rect.left() + 10.0, bar_rect.top() + 4.0),
+        egui::pos2(
+            (buttons_left - 6.0).max(bar_rect.left() + 40.0),
+            bar_rect.bottom() - 4.0,
+        ),
+    );
+    let mut title_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(title_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    title_ui.set_clip_rect(title_rect);
+    let (pill, _) = title_ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+    title_ui.painter().rect_filled(pill, 1.5, tokens.accent);
+    title_ui.add_space(4.0);
+    title_ui.add(
+        egui::Label::new(
+            egui::RichText::new(title)
+                .font(rack_ui::semibold_font(12.5))
+                .color(tokens.text_primary),
+        )
+        .truncate()
+        .selectable(false),
+    );
+
+    (close_clicked, toggle_maximize)
+}
+
+/// Floating window styled with Krate's `rack-ui` custom titlebar chrome.
+#[must_use]
+pub struct KrateWindow<'a> {
+    id_salt: String,
+    title: String,
+    open: &'a mut bool,
+    default_size: Option<[f32; 2]>,
+    min_size: [f32; 2],
+    max_size: [f32; 2],
+    default_pos: Option<egui::Pos2>,
+    anchor: Option<(egui::Align2, egui::Vec2)>,
+    resizable: bool,
+    maximizable: bool,
+    auto_sized: bool,
+    min_body_width: Option<f32>,
+    max_body_width: Option<f32>,
+}
+
+impl<'a> KrateWindow<'a> {
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        if !resizable {
+            self.maximizable = false;
+        }
+        self
+    }
+
+    pub fn maximizable(mut self, maximizable: bool) -> Self {
+        self.maximizable = maximizable;
+        self
+    }
+
+    pub fn max_size(mut self, max_size: egui::Vec2) -> Self {
+        self.max_size = [max_size.x, max_size.y];
+        self
+    }
+
+    pub fn default_pos(mut self, pos: egui::Pos2) -> Self {
+        self.default_pos = Some(pos);
+        self.anchor = None;
+        self
+    }
+
+    pub fn anchor(mut self, align: egui::Align2, offset: egui::Vec2) -> Self {
+        self.anchor = Some((align, offset));
+        self.default_pos = None;
+        self
+    }
+
+    pub fn body_width_bounds(mut self, min_w: Option<f32>, max_w: Option<f32>) -> Self {
+        self.min_body_width = min_w;
+        self.max_body_width = max_w;
+        self
+    }
+
+    pub fn show(self, ctx: &egui::Context, add_contents: impl FnOnce(&mut egui::Ui)) {
+        if !*self.open {
+            return;
+        }
+
+        let tokens = rack_ui::theme_tokens(ctx);
+        let base_id = egui::Id::unique(&self.id_salt);
+        let max_state_id = base_id.with("__maximized_state");
+        let maximized = self.maximizable
+            && ctx.data(|d| d.get_temp::<bool>(max_state_id).unwrap_or(false));
+        let win_id = if maximized {
+            base_id.with("__maximized_win")
+        } else {
+            base_id
+        };
+
+        let content_rect = ctx.content_rect();
+        let mut win = egui::Window::new(&self.title)
+            .id(win_id)
+            .title_bar(false)
+            .collapsible(false)
+            .constrain(true);
+
+        if maximized {
+            win = win
+                .fixed_rect(content_rect)
+                .resizable(false)
+                .movable(false)
+                .min_size(content_rect.size())
+                .max_size(content_rect.size())
+                .frame(krate_window_frame(ctx, &tokens, true));
+        } else {
+            win = win
+                .resizable(self.resizable)
+                .max_size(self.max_size)
+                .frame(krate_window_frame(ctx, &tokens, false));
+            if self.auto_sized {
+                win = win.auto_sized();
+            } else {
+                win = win.min_size(self.min_size);
+                if let Some(ds) = self.default_size {
+                    win = win.default_size(ds);
+                }
+            }
+            if let Some(pos) = self.default_pos {
+                win = win.default_pos(pos);
+            } else if let Some((align, offset)) = self.anchor {
+                win = win.anchor(align, offset);
+            }
+        }
+
+        let min_slot_w = self
+            .min_body_width
+            .map(|w| w + 24.0)
+            .unwrap_or(if self.auto_sized { 240.0 } else { 180.0 });
+        let any_popup_open = egui::Popup::is_any_open(ctx);
+        let mut close_clicked = false;
+        let mut toggle_maximize = false;
+
+        let win_resp = win.show(ctx, |ui| {
+            let prev_spacing = ui.spacing().item_spacing;
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            let (c, m) = draw_panel_header_bar(
+                ui,
+                &tokens,
+                &self.title,
+                min_slot_w,
+                maximized,
+                self.maximizable,
+                true,
+            );
+            close_clicked = c;
+            toggle_maximize = m;
+
+            ui.spacing_mut().item_spacing = prev_spacing;
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    if let Some(min_w) = self.min_body_width {
+                        ui.set_min_width(min_w);
+                    }
+                    if let Some(max_w) = self.max_body_width {
+                        ui.set_max_width(max_w);
+                    }
+                    add_contents(ui);
+                });
+        });
+
+        if let Some(resp) = &win_resp {
+            mark_krate_window_open(ctx, resp.response.layer_id, true);
+            let is_top_window = is_top_open_krate_window(ctx, resp.response.layer_id);
+            let escape_close = !any_popup_open
+                && is_top_window
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+
+            if toggle_maximize {
+                mark_krate_window_open(ctx, resp.response.layer_id, false);
+                ctx.data_mut(|d| d.insert_temp(max_state_id, !maximized));
+                ctx.request_repaint();
+            }
+            if close_clicked || escape_close {
+                *self.open = false;
+            }
+            if !*self.open {
+                mark_krate_window_open(ctx, resp.response.layer_id, false);
+            }
+        } else if close_clicked {
+            *self.open = false;
+        }
+    }
+}
+
+/// Creates a centered, viewport-clamped floating window with Krate's `rack-ui` titlebar chrome.
 pub fn dialog_window<'a>(
     ctx: &egui::Context,
     id_salt: &str,
-    title: impl Into<egui::WidgetText>,
+    title: impl Into<String>,
     open: &'a mut bool,
     default_size: [f32; 2],
     min_size: [f32; 2],
-) -> egui::Window<'a> {
+) -> KrateWindow<'a> {
     let screen = ctx.content_rect();
     let max_size = screen.size() * 0.94;
     let clamped_default = egui::vec2(
@@ -54,14 +472,95 @@ pub fn dialog_window<'a>(
         default_size[1].min(max_size.y.max(min_size[1])),
     );
     let default_pos = screen.center() - clamped_default * 0.5;
-    egui::Window::new(title)
-        .id(egui::Id::unique(id_salt))
-        .open(open)
-        .default_pos(default_pos)
-        .default_size(clamped_default)
-        .min_size(min_size)
-        .max_size(max_size)
-        .resizable(true)
+    KrateWindow {
+        id_salt: id_salt.to_string(),
+        title: title.into(),
+        open,
+        default_size: Some([clamped_default.x, clamped_default.y]),
+        min_size,
+        max_size: [max_size.x, max_size.y],
+        default_pos: Some(default_pos),
+        anchor: None,
+        resizable: true,
+        maximizable: true,
+        auto_sized: false,
+        min_body_width: None,
+        max_body_width: None,
+    }
+}
+
+/// Creates a compact, content-sized floating dialog with Krate's `rack-ui` titlebar chrome.
+pub fn compact_dialog_window<'a>(
+    ctx: &egui::Context,
+    id_salt: &str,
+    title: impl Into<String>,
+    open: &'a mut bool,
+) -> KrateWindow<'a> {
+    let max_size = ctx.content_rect().size() * 0.94;
+    KrateWindow {
+        id_salt: id_salt.to_string(),
+        title: title.into(),
+        open,
+        default_size: None,
+        min_size: [260.0, 90.0],
+        max_size: [max_size.x, max_size.y],
+        default_pos: None,
+        anchor: Some((egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)),
+        resizable: false,
+        maximizable: false,
+        auto_sized: true,
+        min_body_width: None,
+        max_body_width: None,
+    }
+}
+
+/// Renders a backdrop-dimmed `egui::Modal` styled with Krate's `rack-ui` titlebar chrome.
+pub fn show_krate_modal(
+    ctx: &egui::Context,
+    id_salt: &str,
+    title: &str,
+    backdrop_alpha: u8,
+    min_width: f32,
+    max_width: Option<f32>,
+    mut on_close: Option<&mut bool>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let tokens = rack_ui::theme_tokens(ctx);
+    let modal_id = egui::Id::unique(id_salt);
+    let closable = on_close.is_some();
+    let mut close_clicked = false;
+
+    egui::Modal::new(modal_id)
+        .backdrop_color(egui::Color32::from_black_alpha(backdrop_alpha))
+        .frame(krate_window_frame(ctx, &tokens, false))
+        .show(ctx, |ui| {
+            let prev_spacing = ui.spacing().item_spacing;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (c, _) = draw_panel_header_bar(
+                ui,
+                &tokens,
+                title,
+                min_width + 24.0,
+                false,
+                false,
+                closable,
+            );
+            close_clicked = c;
+            ui.spacing_mut().item_spacing = prev_spacing;
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_min_width(min_width);
+                    if let Some(mw) = max_width {
+                        ui.set_max_width(mw);
+                    }
+                    add_contents(ui);
+                });
+        });
+
+    if close_clicked && let Some(flag) = on_close.as_deref_mut() {
+        *flag = true;
+    }
 }
 
 /// Docks a bottom footer panel inside a dialog window before rendering its expanding body,
@@ -90,7 +589,7 @@ pub fn dialog_shell<S>(
     ctx: &egui::Context,
     state: &mut S,
     id_salt: &str,
-    title: impl Into<egui::WidgetText>,
+    title: impl Into<String>,
     open: &mut bool,
     default_size: [f32; 2],
     min_size: [f32; 2],
@@ -483,4 +982,168 @@ pub fn format_pattern_field_with_kind(
 /// Renders a right-aligned dialog footer row (`right_to_left` layout; add rightmost button first).
 pub fn dialog_footer(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add_contents);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::settings::ThemeMode;
+    use crate::ui::apply_theme;
+
+    #[test]
+    fn krate_window_draws_compact_header_and_drags() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, ThemeMode::Dark);
+        let mut open = true;
+        let mut body_top = 0.0_f32;
+        let mut win_rect = egui::Rect::NOTHING;
+
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    dialog_window(
+                        ui.ctx(),
+                        "test_krate_win",
+                        "Test Dialog",
+                        &mut open,
+                        [500.0, 320.0],
+                        [320.0, 200.0],
+                    )
+                    .show(ui.ctx(), |ui| {
+                        body_top = ui.cursor().top();
+                        win_rect = ui
+                            .ctx()
+                            .memory(|m| m.area_rect(egui::Id::unique("test_krate_win")))
+                            .unwrap_or(ui.max_rect());
+                        ui.label("Body");
+                    });
+                },
+            );
+            out.textures_delta.clear();
+        }
+
+        assert!(open);
+        assert!(body_top > win_rect.top());
+        assert!(body_top - win_rect.top() < 64.0);
+        let initial_center = win_rect.center();
+
+        let drag_start = egui::pos2(win_rect.center().x, body_top - 27.0);
+        let drag_end = drag_start + egui::vec2(40.0, 25.0);
+        for events in [
+            vec![egui::Event::PointerMoved(drag_start)],
+            vec![egui::Event::PointerButton {
+                pos: drag_start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            vec![egui::Event::PointerMoved(drag_start.lerp(drag_end, 0.5))],
+            vec![egui::Event::PointerMoved(drag_end)],
+            vec![egui::Event::PointerButton {
+                pos: drag_end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            vec![],
+        ] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    dialog_window(
+                        ui.ctx(),
+                        "test_krate_win",
+                        "Test Dialog",
+                        &mut open,
+                        [500.0, 320.0],
+                        [320.0, 200.0],
+                    )
+                    .show(ui.ctx(), |ui| {
+                        win_rect = ui
+                            .ctx()
+                            .memory(|m| m.area_rect(egui::Id::unique("test_krate_win")))
+                            .unwrap_or(ui.max_rect());
+                        ui.label("Body");
+                    });
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert!(
+            (win_rect.center().x - (initial_center.x + 40.0)).abs() < 4.0
+                && (win_rect.center().y - (initial_center.y + 25.0)).abs() < 4.0,
+            "expected window to drag by (40, 25) from {:?}, got {:?}",
+            initial_center,
+            win_rect.center()
+        );
+    }
+
+    #[test]
+    fn escape_closes_only_topmost_krate_window() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, ThemeMode::Dark);
+        let mut parent_open = true;
+        let mut child_open = true;
+
+        for step in 0..3 {
+            let events = if step == 2 {
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            } else {
+                vec![]
+            };
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    dialog_window(
+                        ui.ctx(),
+                        "parent_win",
+                        "Parent",
+                        &mut parent_open,
+                        [600.0, 400.0],
+                        [400.0, 300.0],
+                    )
+                    .show(ui.ctx(), |ui| {
+                        ui.label("Parent");
+                    });
+
+                    compact_dialog_window(ui.ctx(), "child_win", "Child", &mut child_open)
+                        .body_width_bounds(Some(280.0), None)
+                        .show(ui.ctx(), |ui| {
+                            ui.label("Child");
+                        });
+                },
+            );
+            out.textures_delta.clear();
+        }
+
+        assert!(parent_open, "parent must stay open when child closes");
+        assert!(!child_open, "child must close on Escape");
+    }
 }

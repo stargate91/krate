@@ -8,6 +8,7 @@ use eframe::egui;
 
 use crate::core::online_types::OnlineProvider;
 use crate::ui::cover_preview::show_cover_lightbox_window;
+use crate::ui::dialogs::dialog_window;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use adjust_step::{ensure_mb_cover_zoom_texture, render_step_adjust_tags};
@@ -99,17 +100,18 @@ pub fn show_online_search_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         default_size.x.min(max_size.x.max(min_size.x)),
         default_size.y.min(max_size.y.max(min_size.y)),
     );
-    let default_pos = screen.center() - clamped_default * 0.5;
 
-    egui::Window::new(win_title)
-        .id(egui::Id::unique(win_id))
-        .open(&mut open)
-        .default_pos(default_pos)
-        .default_size(clamped_default)
-        .min_size(min_size)
-        .max_size(max_size)
-        .resizable(true)
-        .show(ctx, |ui| match app.dialogs.online.step {
+    dialog_window(
+        ctx,
+        win_id,
+        win_title,
+        &mut open,
+        [clamped_default.x, clamped_default.y],
+        [min_size.x, min_size.y],
+    )
+    .max_size(max_size)
+    .maximizable(app.dialogs.online.step != OnlineSearchStep::SearchBy)
+    .show(ctx, |ui| match app.dialogs.online.step {
             OnlineSearchStep::SearchBy => render_step_search_by(app, s, ui),
             OnlineSearchStep::ResultsList => render_step_results_list(app, s, ctx, ui),
             OnlineSearchStep::AdjustTags => {

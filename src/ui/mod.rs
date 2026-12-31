@@ -336,14 +336,17 @@ fn show_blocking_io_progress_modal(
     let done = app.worker_status.io_done.min(total);
     let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
 
-    egui::Modal::new(egui::Id::unique("blocking_io_progress_modal"))
-        .backdrop_color(egui::Color32::from_black_alpha(140))
-        .show(ctx, |ui| {
-            ui.set_min_width(380.0);
-            ui.set_max_width(440.0);
+    dialogs::show_krate_modal(
+        ctx,
+        "blocking_io_progress_modal",
+        &app.worker_status.io_title,
+        140,
+        380.0,
+        Some(440.0),
+        None,
+        |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.strong(&app.worker_status.io_title);
 
                 ui.add(
                     egui::ProgressBar::new(frac)

@@ -12,7 +12,9 @@ use crate::core::pattern::{
     ParsedAnyTagPreview, RenamePreview, TagToTagPreviewRow, TextTagPreview,
 };
 use crate::ui::KrateApp;
-use crate::ui::dialogs::{PreviewCache, dialog_bottom_panel, dialog_scroll_box, dialog_window};
+use crate::ui::dialogs::{
+    PreviewCache, compact_dialog_window, dialog_bottom_panel, dialog_scroll_box, dialog_window,
+};
 use crate::worker::WorkerCommand;
 
 pub(super) type TagUpdate = (String, String, String);
@@ -108,17 +110,10 @@ pub(super) fn show_pattern_dialog_window(
         let screen = ctx.content_rect();
         let w = compact_w.min(screen.width() * 0.92);
         let default_pos = egui::pos2(screen.center().x - w * 0.5, screen.center().y - 110.0);
-        egui::Window::new(title)
-            .id(egui::Id::unique(&format!("{id_base}_compact")))
-            .open(open)
+        compact_dialog_window(ctx, &format!("{id_base}_compact"), title, open)
             .default_pos(default_pos)
-            .auto_sized()
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.set_min_width(w);
-                ui.set_max_width(w);
-                add_contents(ui);
-            });
+            .body_width_bounds(Some(w), Some(w))
+            .show(ctx, add_contents);
     }
 }
 

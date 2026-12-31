@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::ui::dialogs::dialog_footer;
+use crate::ui::dialogs::{compact_dialog_window, dialog_footer, show_krate_modal};
 use crate::ui::{ActiveDialog, KrateApp};
 
 enum DestructiveConfirmOutcome {
@@ -20,12 +20,14 @@ fn show_destructive_confirm_dialog(
     let mut confirmed = false;
     let mut cancelled = false;
 
-    egui::Window::new(title)
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
+    compact_dialog_window(
+        ctx,
+        &format!("confirm_destructive_{title}"),
+        title,
+        &mut open,
+    )
+    .body_width_bounds(Some(320.0), None)
+    .show(ctx, |ui| {
             ui.label(body);
             ui.add_space(8.0);
             dialog_footer(ui, |ui| {
@@ -102,12 +104,14 @@ pub(super) fn show_confirm_close_dialog(app: &mut KrateApp, ctx: &egui::Context)
     let mut save_and_close = false;
     let mut discard_and_close = false;
 
-    egui::Window::new(s.dlg_confirm_close_title)
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
+    compact_dialog_window(
+        ctx,
+        "confirm_close_dialog",
+        s.dlg_confirm_close_title,
+        &mut open,
+    )
+    .body_width_bounds(Some(340.0), None)
+    .show(ctx, |ui| {
             ui.label(format!("{dirty} {}", s.dlg_confirm_close_body_suffix));
             ui.add_space(8.0);
             dialog_footer(ui, |ui| {
@@ -141,13 +145,17 @@ pub(super) fn show_prompt_save_tag_panel_dialog(app: &mut KrateApp, ctx: &egui::
     let mut choice: Option<bool> = None; // Some(true) = Yes, Some(false) = No
     let mut cancel_nav = false;
 
-    egui::Modal::new(egui::Id::unique("prompt_save_tag_panel_modal"))
-        .backdrop_color(egui::Color32::from_black_alpha(110))
-        .show(ctx, |ui| {
-            ui.set_min_width(280.0);
+    show_krate_modal(
+        ctx,
+        "prompt_save_tag_panel_modal",
+        s.dlg_confirm_close_title,
+        110,
+        300.0,
+        None,
+        Some(&mut cancel_nav),
+        |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                ui.strong(s.dlg_confirm_close_title);
                 ui.label(s.dlg_save_changes_prompt);
                 ui.add_space(2.0);
                 dialog_footer(ui, |ui| {
@@ -160,7 +168,8 @@ pub(super) fn show_prompt_save_tag_panel_dialog(app: &mut KrateApp, ctx: &egui::
                     }
                 });
             });
-        });
+        },
+    );
 
     if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && choice.is_none() {
         choice = Some(true);
@@ -197,11 +206,8 @@ pub(super) fn show_info_notice_dialog(app: &mut KrateApp, ctx: &egui::Context) {
     };
     let mut open = true;
     let mut close = false;
-    egui::Window::new(title)
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+    compact_dialog_window(ctx, "info_notice_dialog", title, &mut open)
+        .body_width_bounds(Some(300.0), None)
         .show(ctx, |ui| {
             ui.label(body);
             ui.add_space(8.0);

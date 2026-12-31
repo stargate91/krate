@@ -3,7 +3,9 @@ use eframe::egui;
 use crate::core::actions::{BatchAction, preview_batch_action};
 use crate::core::i18n::Strings;
 use crate::core::model::Track;
-use crate::ui::dialogs::{dialog_bottom_panel, dialog_scroll_box, dialog_window};
+use crate::ui::dialogs::{
+    compact_dialog_window, dialog_bottom_panel, dialog_scroll_box, dialog_window,
+};
 use crate::ui::{ActiveDialog, KrateApp};
 use crate::worker::WorkerCommand;
 
@@ -46,15 +48,10 @@ pub fn show_quick_action(app: &mut KrateApp, ctx: &egui::Context) {
         let screen = ctx.content_rect();
         let w = compact_w.min(screen.width() * 0.92);
         let default_pos = egui::pos2(screen.center().x - w * 0.5, screen.center().y - 130.0);
-        egui::Window::new("Quick Action")
-            .id(egui::Id::unique("quick_action_v3_compact"))
-            .open(&mut open)
+        compact_dialog_window(ctx, "quick_action_v3_compact", "Quick Action", &mut open)
             .default_pos(default_pos)
-            .auto_sized()
-            .collapsible(false)
+            .body_width_bounds(Some(w), Some(w))
             .show(ctx, |ui| {
-                ui.set_min_width(w);
-                ui.set_max_width(w);
                 render_quick_action_contents(
                     app,
                     s,

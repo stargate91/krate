@@ -7,7 +7,7 @@ use crate::core::cover_cache::CoverCache;
 use crate::core::cover_ops::{cover_content_key, decode_cover_thumbnail};
 use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, DecodedThumb, MultiCoverSummary, TrackSnapshot};
-use crate::ui::dialogs::{dialog_footer, dialog_window};
+use crate::ui::dialogs::{compact_dialog_window, dialog_footer, dialog_window};
 
 #[derive(Default)]
 pub struct CoverUiState {
@@ -190,11 +190,8 @@ pub fn show_cover_lightbox_window(
     open: &mut bool,
 ) {
     let mut win_open = *open;
-    egui::Window::new(title)
-        .open(&mut win_open)
-        .collapsible(false)
+    compact_dialog_window(ctx, "cover_lightbox_window_v1", title, &mut win_open)
         .resizable(true)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             let w = art.width.unwrap_or(500) as f32;
             let h = art.height.unwrap_or(500) as f32;
@@ -257,6 +254,7 @@ pub fn show_cover_description_modal(
         [360.0, 130.0],
         [280.0, 120.0],
     )
+    .maximizable(false)
     .show(ctx, |ui| {
         ui.label("Description:");
         let te = ui.add(egui::TextEdit::singleline(draft).desired_width(f32::INFINITY));

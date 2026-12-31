@@ -4,7 +4,7 @@ use crate::core::settings::{
     FieldSize, TagInputKind, TagPanelFieldDef, default_tag_panel_fields,
 };
 use crate::ui::KrateApp;
-use crate::ui::dialogs::{dialog_footer, render_mp3tag_field_combo};
+use crate::ui::dialogs::{compact_dialog_window, dialog_footer, render_mp3tag_field_combo};
 use crate::ui::icons::{IconKind, small_icon_button};
 use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
@@ -214,18 +214,12 @@ fn show_edit_field_modal(app: &mut KrateApp, ctx: &egui::Context) {
         "Add field..."
     };
 
-    egui::Window::new(title)
-        .id(egui::Id::unique("opt_tag_panel_edit_field_modal"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .auto_sized()
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+    let modal_w = 316.0;
+    compact_dialog_window(ctx, "opt_tag_panel_edit_field_modal", title, &mut open)
+        .body_width_bounds(Some(modal_w), Some(modal_w))
         .show(ctx, |ui| {
-            let modal_w = 316.0;
             let col_gap = 12.0;
             let half_w = (modal_w - col_gap) * 0.5;
-            ui.set_width(modal_w);
             ui.spacing_mut().item_spacing.y = 4.0;
 
             ui.label("Field:");

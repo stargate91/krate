@@ -136,6 +136,7 @@ pub fn show_find_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         [400.0, 175.0],
         [340.0, 155.0],
     )
+    .maximizable(false)
     .show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.label("Find what:");
