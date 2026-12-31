@@ -44,16 +44,15 @@ impl KrateApp {
         if ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&ids);
+        let before = self.capture_disk_before_for_ids(&ids);
         for &id in &ids {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 tr.current_tags.clear_all();
                 tr.cover_edit = CoverEdit::Modified(Vec::new());
             }
         }
-        self.ws.push_tag_history(s.hist_cut_tags, before, None);
         self.mark_tracks_mutated(true);
-        self.status_message = format!("Cut tags from {} track(s).", ids.len());
+        self.commit_immediate_tag_changes(s.hist_cut_tags, before, &ids);
     }
 
     pub fn paste_tags_selected(&mut self) {
@@ -85,7 +84,7 @@ impl KrateApp {
         if ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&ids);
+        let before = self.capture_disk_before_for_ids(&ids);
         for (pos, &id) in ids.iter().enumerate() {
             let (tags, covers_opt) = &entries[pos % entries.len()];
             if let Some(tr) = self.ws.track_by_id_mut(id) {
@@ -95,9 +94,8 @@ impl KrateApp {
                 }
             }
         }
-        self.ws.push_tag_history(s.hist_paste_tags, before, None);
         self.mark_tracks_mutated(true);
-        self.status_message = format!("Pasted tags to {} track(s) (Ctrl+S to save).", ids.len());
+        self.commit_immediate_tag_changes(s.hist_paste_tags, before, &ids);
     }
 
     pub fn has_tag_clipboard(&self) -> bool {
@@ -114,7 +112,7 @@ impl KrateApp {
             .ui
             .column_defs
             .iter()
-            .filter(|c| c.visible && c.builtin_id != Some(crate::core::settings::ColumnId::Dirty))
+            .filter(|c| c.visible)
             .collect();
         let total = selected.len();
         let mut lines = Vec::with_capacity(total);
@@ -167,13 +165,11 @@ impl KrateApp {
         if dirty_ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&dirty_ids);
         for &id in &dirty_ids {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 tr.revert_all();
             }
         }
-        self.ws.push_tag_history(s.hist_revert_selected, before, None);
         self.mark_tracks_mutated(true);
         self.status_message = format!("{} {}", dirty_ids.len(), s.reverted_selected_suffix);
     }
@@ -190,13 +186,11 @@ impl KrateApp {
         if dirty_ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&dirty_ids);
         for &id in &dirty_ids {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 tr.revert_all();
             }
         }
-        self.ws.push_tag_history(s.hist_revert_all, before, None);
         self.mark_tracks_mutated(true);
         self.status_message = format!(
             "{} {} {}",

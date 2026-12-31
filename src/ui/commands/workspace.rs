@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::core::io::{ReadOptions, SaveOptions};
-use crate::core::model::Track;
+use crate::core::model::{CoverArt, TagData, Track};
 use crate::ui::KrateApp;
-use crate::worker::{LibraryScanOptions, WorkerCommand};
+use crate::worker::{LibraryScanOptions, SaveUndoMode, WorkerCommand};
 
 impl KrateApp {
     pub fn scan_paths(&mut self, paths: Vec<PathBuf>, append: bool) {
@@ -84,7 +84,15 @@ impl KrateApp {
             return;
         }
 
-        self.dispatch_save_tracks(to_save);
+        let before = self.capture_disk_before_for_tracks(&to_save);
+        self.dispatch_save_tracks_with_undo(
+            to_save,
+            SaveUndoMode::RecordNew {
+                label: "Tag Panel".to_string(),
+                before,
+            },
+            "Saving tags...",
+        );
     }
 
     pub fn force_rewrite_selected_tracks(&mut self) {
@@ -97,19 +105,103 @@ impl KrateApp {
         if to_save.is_empty() {
             return;
         }
-        self.dispatch_save_tracks(to_save);
+        self.dispatch_save_tracks_with_undo(to_save, SaveUndoMode::None, "Rewriting tags...");
+    }
+
+    /// Captures the on-disk (`original_tags`) state and cached covers before writing immediate changes.
+    pub(in crate::ui) fn capture_disk_before_for_ids(
+        &self,
+        ids: &[u64],
+    ) -> Vec<(u64, TagData, Option<Vec<CoverArt>>)> {
+        ids.iter()
+            .filter_map(|id| self.ws.track_by_id(*id))
+            .map(|tr| {
+                let cached_covs = self.covers.cache.loaded.get(&tr.id).cloned();
+                (tr.id, tr.original_tags.to_tag_data(), cached_covs)
+            })
+            .collect()
+    }
+
+    pub(in crate::ui) fn capture_disk_before_for_tracks(
+        &self,
+        tracks: &[Track],
+    ) -> Vec<(u64, TagData, Option<Vec<CoverArt>>)> {
+        tracks
+            .iter()
+            .map(|tr| {
+                let cached_covs = self.covers.cache.loaded.get(&tr.id).cloned();
+                (tr.id, tr.original_tags.to_tag_data(), cached_covs)
+            })
+            .collect()
+    }
+
+    /// Immediately writes all dirty tracks among `target_ids` to disk and persists a SQLite undo step.
+    pub(in crate::ui) fn commit_immediate_tag_changes(
+        &mut self,
+        label: impl Into<String>,
+        before: Vec<(u64, TagData, Option<Vec<CoverArt>>)>,
+        target_ids: &[u64],
+    ) {
+        let id_set: std::collections::HashSet<u64> = target_ids.iter().copied().collect();
+        let to_save: Vec<Track> = self
+            .ws
+            .tracks
+            .iter()
+            .filter(|t| id_set.contains(&t.id) && t.is_dirty())
+            .cloned()
+            .collect();
+        if to_save.is_empty() {
+            return;
+        }
+        let label_str = label.into();
+        let title = format!("{label_str}...");
+        self.dispatch_save_tracks_with_undo(
+            to_save,
+            SaveUndoMode::RecordNew {
+                label: label_str,
+                before,
+            },
+            &title,
+        );
+    }
+
+    pub(in crate::ui) fn discard_unsaved_tag_panel_edits(&mut self) {
+        for tr in &mut self.ws.tracks {
+            if tr.is_dirty() {
+                tr.revert_all();
+            }
+        }
+        self.invalidate_selection_caches();
+        self.ws.view_dirty = true;
+        self.ws.sort_needed = true;
+        self.ws.bump_drafts_rev();
+        self.ws.bump_vocab_rev();
     }
 
     pub fn maybe_auto_save(&mut self) {
-        if self.settings.io.auto_save_on_batch
-            && !self.worker_status.saving
-            && self.ws.dirty_count() > 0
-        {
+        if self.ws.dirty_count() > 0 && !self.worker_status.saving {
             self.save_dirty_tracks(false);
         }
     }
 
     pub(in crate::ui) fn dispatch_save_tracks(&mut self, to_save: Vec<Track>) {
+        let before = self.capture_disk_before_for_tracks(&to_save);
+        self.dispatch_save_tracks_with_undo(
+            to_save,
+            SaveUndoMode::RecordNew {
+                label: "Save tags".to_string(),
+                before,
+            },
+            "Saving tags...",
+        );
+    }
+
+    pub(in crate::ui) fn dispatch_save_tracks_with_undo(
+        &mut self,
+        to_save: Vec<Track>,
+        undo_mode: SaveUndoMode,
+        modal_title: &str,
+    ) {
         let s = self.strings();
         let id3v1_trunc_count = if self.settings.io.tag_config.write.id3v1 {
             to_save
@@ -119,17 +211,18 @@ impl KrateApp {
         } else {
             0
         };
+        let total = to_save.len();
         self.worker_status.saving = true;
         self.worker_status.save_done = 0;
-        self.worker_status.save_total = to_save.len();
+        self.worker_status.save_total = total;
+        self.worker_status.begin_io(modal_title, total, true);
         self.status_message = if id3v1_trunc_count > 0 {
             format!(
-                "{} {} (ID3v1 >30 chars truncated on {id3v1_trunc_count} file(s))",
-                to_save.len(),
+                "{total} {} (ID3v1 >30 chars truncated on {id3v1_trunc_count} file(s))",
                 s.saving_progress_suffix
             )
         } else {
-            format!("{} {}", to_save.len(), s.saving_progress_suffix)
+            format!("{total} {}", s.saving_progress_suffix)
         };
         self.worker.send(WorkerCommand::SaveTracks {
             tracks: to_save,
@@ -145,6 +238,8 @@ impl KrateApp {
                 .io
                 .library_enabled
                 .then(crate::core::platform::default_library_db_path),
+            undo_db_path: self.persistence.db_path.clone(),
+            undo_mode,
         });
     }
 

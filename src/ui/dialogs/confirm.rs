@@ -137,3 +137,56 @@ pub(super) fn show_confirm_close_dialog(app: &mut KrateApp, ctx: &egui::Context)
     }
 }
 
+pub(super) fn show_prompt_save_tag_panel_dialog(app: &mut KrateApp, ctx: &egui::Context) {
+    let s = app.strings();
+    let mut choice: Option<bool> = None; // Some(true) = Yes, Some(false) = No
+    let mut cancel_nav = false;
+
+    egui::Modal::new(egui::Id::unique("prompt_save_tag_panel_modal"))
+        .backdrop_color(egui::Color32::from_black_alpha(110))
+        .show(ctx, |ui| {
+            ui.set_min_width(280.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.strong(s.dlg_confirm_close_title);
+                ui.label(s.dlg_save_changes_prompt);
+                ui.add_space(2.0);
+                dialog_footer(ui, |ui| {
+                    if ui.button(s.btn_no).clicked() {
+                        choice = Some(false);
+                    }
+                    let yes_btn = ui.button(s.btn_yes);
+                    if yes_btn.clicked() {
+                        choice = Some(true);
+                    }
+                });
+            });
+        });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && choice.is_none() {
+        choice = Some(true);
+    } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && choice.is_none() {
+        cancel_nav = true;
+    }
+
+    match choice {
+        Some(true) => {
+            app.pending_after_save_action = app.pending_selection_action.take();
+            app.dialogs.active = ActiveDialog::None;
+            app.save_dirty_tracks(false);
+        }
+        Some(false) => {
+            app.discard_unsaved_tag_panel_edits();
+            app.dialogs.active = ActiveDialog::None;
+            if let Some(act) = app.pending_selection_action.take() {
+                app.execute_pending_selection_action(act);
+            }
+        }
+        None if cancel_nav => {
+            app.pending_selection_action = None;
+            app.dialogs.active = ActiveDialog::None;
+        }
+        None => {}
+    }
+}
+

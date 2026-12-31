@@ -37,7 +37,7 @@ pub struct ExtendedTagsDialogState {
 pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     let s = app.strings();
     let ids = app.dialogs.extended.target_ids.clone();
-    let before = app.ws.capture_snapshots(&ids);
+    let before = app.capture_disk_before_for_ids(&ids);
     let removed = app.dialogs.extended.removed.clone();
     let buffers = app.dialogs.extended.buffers.clone();
     let keep = app.dialogs.extended.keep.clone();
@@ -70,13 +70,12 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
         }
     }
 
-    app.ws.push_tag_history(s.hist_extended_tags, before, None);
     app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
     app.covers.invalidate_selection();
     app.status_message = format!("Updated extended tags on {} track(s).", ids.len());
-    app.maybe_auto_save();
+    app.commit_immediate_tag_changes(s.hist_extended_tags, before, &ids);
 }
 
 impl KrateApp {

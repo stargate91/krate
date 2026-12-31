@@ -168,14 +168,14 @@ pub(super) fn show_menu_bar(
 
         ui.menu_button(s.menu_edit, |ui| {
             ui.set_min_width(250.0);
-            let undo_text = match app.ws.history.undo_label() {
+            let undo_text = match app.undo_label.as_deref() {
                 Some(lbl) => format!("{}: {lbl}", s.menu_undo),
                 None => s.menu_undo.to_string(),
             };
             if menu_item(ui, can_undo, &undo_text, "Ctrl+Z") {
                 app.undo();
             }
-            let redo_text = match app.ws.history.redo_label() {
+            let redo_text = match app.redo_label.as_deref() {
                 Some(lbl) => format!("{}: {lbl}", s.menu_redo),
                 None => s.menu_redo.to_string(),
             };

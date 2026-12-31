@@ -23,7 +23,7 @@ impl Strings {
 
     pub fn column_label(&self, col: ColumnId) -> &'static str {
         match col {
-            ColumnId::Dirty => self.column_dirty,
+            ColumnId::Modified => self.column_modified,
             ColumnId::FileName => self.column_filename,
             ColumnId::Title => self.column_title,
             ColumnId::Artist => self.column_artist,

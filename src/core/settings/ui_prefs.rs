@@ -4,7 +4,6 @@ use crate::core::i18n::Locale;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColumnId {
-    Dirty,
     FileName,
     Title,
     Artist,
@@ -16,13 +15,13 @@ pub enum ColumnId {
     Genre,
     Duration,
     Bitrate,
+    Modified,
     Format,
     TagTypes,
 }
 
 impl ColumnId {
     pub const DEFAULT_ORDER: [ColumnId; 14] = [
-        ColumnId::Dirty,
         ColumnId::FileName,
         ColumnId::Title,
         ColumnId::Artist,
@@ -32,6 +31,7 @@ impl ColumnId {
         ColumnId::Genre,
         ColumnId::Duration,
         ColumnId::Bitrate,
+        ColumnId::Modified,
         ColumnId::AlbumArtist,
         ColumnId::Composer,
         ColumnId::Format,
@@ -40,7 +40,6 @@ impl ColumnId {
 
     pub fn label(self) -> &'static str {
         match self {
-            ColumnId::Dirty => "Mod.",
             ColumnId::FileName => "Filename",
             ColumnId::Title => "Title",
             ColumnId::Artist => "Artist",
@@ -52,6 +51,7 @@ impl ColumnId {
             ColumnId::Genre => "Genre",
             ColumnId::Duration => "Length",
             ColumnId::Bitrate => "Bitrate",
+            ColumnId::Modified => "Modified",
             ColumnId::Format => "Format",
             ColumnId::TagTypes => "Tag",
         }
@@ -59,7 +59,6 @@ impl ColumnId {
 
     pub fn default_width(self) -> f32 {
         match self {
-            ColumnId::Dirty => 42.0,
             ColumnId::FileName => 220.0,
             ColumnId::Title => 190.0,
             ColumnId::Artist => 165.0,
@@ -71,6 +70,7 @@ impl ColumnId {
             ColumnId::Genre => 110.0,
             ColumnId::Duration => 62.0,
             ColumnId::Bitrate => 82.0,
+            ColumnId::Modified => 145.0,
             ColumnId::Format => 76.0,
             ColumnId::TagTypes => 110.0,
         }
@@ -78,7 +78,6 @@ impl ColumnId {
 
     pub fn default_value_pattern(self) -> &'static str {
         match self {
-            ColumnId::Dirty => "",
             ColumnId::FileName => "%_filename_ext%",
             ColumnId::Title => "%title%",
             ColumnId::Artist => "%artist%",
@@ -90,6 +89,7 @@ impl ColumnId {
             ColumnId::Genre => "%genre%",
             ColumnId::Duration => "%_length%",
             ColumnId::Bitrate => "%_bitrate%",
+            ColumnId::Modified => "%_file_mod_datetime%",
             ColumnId::Format => "%_codec%",
             ColumnId::TagTypes => "%_tag%",
         }
@@ -119,7 +119,6 @@ pub struct ColumnDef {
 impl ColumnDef {
     pub fn from_builtin(id: ColumnId, visible: bool, width: f32) -> Self {
         let (edit_field, numeric_sort) = match id {
-            ColumnId::Dirty => (None, false),
             ColumnId::FileName => (Some("_FILENAME"), false),
             ColumnId::Title => (Some("TITLE"), false),
             ColumnId::Artist => (Some("ARTIST"), false),
@@ -131,6 +130,7 @@ impl ColumnDef {
             ColumnId::Genre => (Some("GENRE"), false),
             ColumnId::Duration => (None, true),
             ColumnId::Bitrate => (None, true),
+            ColumnId::Modified => (None, false),
             ColumnId::Format => (None, false),
             ColumnId::TagTypes => (None, false),
         };
@@ -356,6 +356,19 @@ impl UiSettings {
         if self.column_defs.is_empty() {
             tracing::warn!("Settings column_defs was empty; restoring defaults");
             self.column_defs = default_column_defs();
+        } else {
+            self.column_defs.retain(|c| c.id != "builtin:Dirty");
+            if !self
+                .column_defs
+                .iter()
+                .any(|c| c.builtin_id == Some(ColumnId::Modified))
+            {
+                self.column_defs.push(ColumnDef::from_builtin(
+                    ColumnId::Modified,
+                    ColumnId::Modified.default_visible(),
+                    ColumnId::Modified.default_width(),
+                ));
+            }
         }
         if self.tag_panel_fields.is_empty()
             || self.tag_panel_fields == legacy_default_tag_panel_fields()

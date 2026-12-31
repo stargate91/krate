@@ -61,7 +61,6 @@ fn compare_builtin_column_opts(
         }
     };
     match column {
-        ColumnId::Dirty => a.is_dirty().cmp(&b.is_dirty()),
         ColumnId::FileName => cmp_str(&a.file_name, &b.file_name),
         ColumnId::Title => cmp_str(&a.current_tags.title, &b.current_tags.title),
         ColumnId::Artist => cmp_str(&a.current_tags.artist, &b.current_tags.artist),
@@ -82,6 +81,7 @@ fn compare_builtin_column_opts(
         ColumnId::Genre => cmp_str(&a.current_tags.genre, &b.current_tags.genre),
         ColumnId::Duration => a.properties.duration_secs.cmp(&b.properties.duration_secs),
         ColumnId::Bitrate => a.properties.bitrate_kbps.cmp(&b.properties.bitrate_kbps),
+        ColumnId::Modified => a.file_mod_date.cmp(&b.file_mod_date),
         ColumnId::Format => a.properties.format_name.cmp(&b.properties.format_name),
         ColumnId::TagTypes => a.tag_summary.cmp(&b.tag_summary),
     }
@@ -321,9 +321,6 @@ pub fn field_affects_sort(
         if let Some(col_id) = spec.builtin
             && spec.sort_pattern.is_none()
         {
-            if col_id == ColumnId::Dirty {
-                return true;
-            }
             let matches_builtin = match (col_id, edited_fk) {
                 (ColumnId::Title, Some(FieldKey::Title))
                 | (ColumnId::Artist, Some(FieldKey::Artist))

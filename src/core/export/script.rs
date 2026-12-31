@@ -4,7 +4,7 @@ use crate::core::model::Track;
 use crate::core::pattern::{
     EvalState, TemplateContext, eval_template_ctx, eval_template_with_state,
 };
-use crate::core::settings::{ColumnDef, ColumnId};
+use crate::core::settings::ColumnDef;
 use crate::core::text_util::cmp_natural_ci;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,7 +151,7 @@ impl<'a> ExportRenderContext<'a> {
     pub fn from_visible_columns(working_dir: Option<&'a Path>, columns: &[ColumnDef]) -> Self {
         let visible: Vec<&ColumnDef> = columns
             .iter()
-            .filter(|c| c.visible && c.builtin_id != Some(ColumnId::Dirty))
+            .filter(|c| c.visible)
             .collect();
         Self {
             working_dir,

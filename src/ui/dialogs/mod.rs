@@ -24,9 +24,9 @@ pub use online_search::{OnlineSearchDialogState, OnlineSearchStep};
 pub use options::OptionsDialogState;
 pub use patterns::PatternDialogsState;
 pub use widgets::{
-    PreviewCache, common_extended_field_suggestions, dialog_bottom_panel, dialog_footer,
-    dialog_scroll_box, dialog_shell, dialog_window, format_string_field,
-    insert_snippet_into_text_edit,
+    PatternHelperKind, PreviewCache, common_extended_field_suggestions, dialog_bottom_panel,
+    dialog_footer, dialog_scroll_box, dialog_shell, dialog_window, format_pattern_field_with_kind,
+    format_string_field, insert_snippet_into_text_edit,
 };
 
 use eframe::egui;
@@ -56,6 +56,7 @@ pub enum ActiveDialog {
     ConfirmClose,
     ConfirmDelete,
     ConfirmStripTags,
+    PromptSaveTagPanel,
     HelpShortcuts,
 }
 
@@ -98,6 +99,7 @@ pub fn show_dialogs(app: &mut KrateApp, ctx: &egui::Context) {
         ActiveDialog::ConfirmClose => confirm::show_confirm_close_dialog(app, ctx),
         ActiveDialog::ConfirmDelete => confirm::show_confirm_delete_dialog(app, ctx),
         ActiveDialog::ConfirmStripTags => confirm::show_confirm_strip_dialog(app, ctx),
+        ActiveDialog::PromptSaveTagPanel => confirm::show_prompt_save_tag_panel_dialog(app, ctx),
         ActiveDialog::HelpShortcuts => help::show_help_dialog(app, ctx),
     }
 }

@@ -222,6 +222,9 @@
   "dlg_confirm_close_body_suffix": "módosított sávnak vannak nem mentett változásai. Biztosan kilépsz?",
   "dlg_save_and_quit": "Mentés és kilépés",
   "dlg_discard_and_quit": "Elvetés és kilépés",
+  "dlg_save_changes_prompt": "Mented a módosításokat?",
+  "btn_yes": "Igen",
+  "btn_no": "Nem",
   "dlg_confirm_delete_title": "Fájlok törlése a lemezről",
   "dlg_confirm_delete_body": "Véglegesen törlöd a kijelölt hangfájl(oka)t a lemezről? Ez nem vonható vissza.",
   "dlg_delete_confirm_btn": "Végleges törlés",
@@ -369,7 +372,7 @@
   "field_genre": "Műfaj",
   "field_comment": "Megjegyzés",
 
-  "column_dirty": "Mód.",
+  "column_modified": "Módosítva",
   "column_filename": "Fájlnév",
   "column_title": "Cím",
   "column_artist": "Előadó",

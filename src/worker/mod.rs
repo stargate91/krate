@@ -39,6 +39,42 @@ pub struct LibraryScanOptions {
     pub db_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub enum SaveUndoMode {
+    #[default]
+    None,
+    RecordNew {
+        label: String,
+        /// `(track_id, before_tags, before_covers_if_cached)`
+        before: Vec<(u64, TagData, Option<Vec<CoverArt>>)>,
+    },
+    ApplyUndo {
+        step_id: i64,
+        new_cursor_id: i64,
+        is_redo: bool,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum RenameUndoMode {
+    #[default]
+    None,
+    RecordNew {
+        label: String,
+    },
+    ApplyUndo {
+        new_cursor_id: i64,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct StripUndoJob {
+    pub track_id: u64,
+    pub path: PathBuf,
+    pub before_tags: TagData,
+    pub before_covers: Option<Vec<CoverArt>>,
+}
+
 #[derive(Debug)]
 pub enum WorkerCommand {
     ScanPaths {
@@ -57,11 +93,15 @@ pub enum WorkerCommand {
         tracks: Vec<Track>,
         options: SaveOptions,
         library_db_path: Option<PathBuf>,
+        undo_db_path: Option<PathBuf>,
+        undo_mode: SaveUndoMode,
     },
     RenameTracks {
         jobs: Vec<(u64, PathBuf, String)>,
         prune_empty_dirs: bool,
         move_companion_files: bool,
+        undo_db_path: Option<PathBuf>,
+        label: String,
     },
     RenameDirectories {
         jobs: Vec<(PathBuf, PathBuf)>,
@@ -69,6 +109,8 @@ pub enum WorkerCommand {
     MoveTracksExact {
         jobs: Vec<(u64, PathBuf, PathBuf)>,
         label: String,
+        undo_db_path: Option<PathBuf>,
+        undo_mode: RenameUndoMode,
     },
     LoadCovers {
         track_id: u64,
@@ -83,7 +125,8 @@ pub enum WorkerCommand {
         op: CoverModifyOp,
     },
     StripAllTags {
-        jobs: Vec<(u64, PathBuf)>,
+        jobs: Vec<StripUndoJob>,
+        undo_db_path: Option<PathBuf>,
     },
     OptimizeFlac {
         paths: Vec<PathBuf>,
@@ -157,12 +200,17 @@ pub enum WorkerEvent {
         tracks: Vec<Track>,
         errors: Vec<(PathBuf, String)>,
     },
-    SaveProgress {
+    IoProgress {
         done: usize,
         total: usize,
+        current_file: String,
+        errors: usize,
     },
     TrackSaved {
         track_id: u64,
+        file_mod_date: String,
+        tags: TagData,
+        cover_count: usize,
     },
     TrackSaveError {
         track_id: u64,
@@ -171,6 +219,8 @@ pub enum WorkerEvent {
     SaveFinished {
         saved: usize,
         failed: usize,
+        cancelled: bool,
+        undo_labels: Option<(Option<String>, Option<String>)>,
     },
     TrackRenamed {
         track_id: u64,
@@ -184,9 +234,9 @@ pub enum WorkerEvent {
     RenameFinished {
         renamed: usize,
         failed: usize,
-        moves: Vec<(u64, PathBuf, PathBuf)>,
-        record_history: bool,
+        cancelled: bool,
         label: String,
+        undo_labels: Option<(Option<String>, Option<String>)>,
     },
     DirectoryRenamed {
         old_dir: PathBuf,
@@ -213,10 +263,13 @@ pub enum WorkerEvent {
     TagsStripped {
         track_id: u64,
         tag_summary: String,
+        file_mod_date: String,
     },
     StripFinished {
         stripped: usize,
         failed: usize,
+        cancelled: bool,
+        undo_labels: Option<(Option<String>, Option<String>)>,
     },
     FlacOptimized {
         optimized: usize,
@@ -250,6 +303,7 @@ pub struct WorkerHandle {
     fast_tx: mpsc::Sender<WorkerCommand>,
     event_rx: mpsc::Receiver<WorkerEvent>,
     cancel_scan: Arc<AtomicBool>,
+    cancel_io: Arc<AtomicBool>,
     _join: thread::JoinHandle<()>,
     _fast_join: thread::JoinHandle<()>,
 }
@@ -261,6 +315,8 @@ impl WorkerHandle {
         let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
         let cancel_scan = Arc::new(AtomicBool::new(false));
         let cancel_clone = Arc::clone(&cancel_scan);
+        let cancel_io = Arc::new(AtomicBool::new(false));
+        let cancel_io_clone = Arc::clone(&cancel_io);
         let next_id = Arc::new(AtomicU64::new(1));
         let shared_db_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
 
@@ -279,7 +335,14 @@ impl WorkerHandle {
                 let mut lib_state = WorkerLibraryState::with_shared(shared_heavy);
 
                 while let Ok(cmd) = cmd_rx.recv() {
-                    dispatch_command(cmd, &mut lib_state, &cancel_clone, &next_id, &emit);
+                    dispatch_command(
+                        cmd,
+                        &mut lib_state,
+                        &cancel_clone,
+                        &cancel_io_clone,
+                        &next_id,
+                        &emit,
+                    );
                 }
             })
             .expect("Failed to spawn worker thread");
@@ -295,6 +358,7 @@ impl WorkerHandle {
                 };
                 let mut fast_lib = WorkerLibraryState::default();
                 let dummy_cancel = AtomicBool::new(false);
+                let dummy_cancel_io = AtomicBool::new(false);
                 let dummy_id = AtomicU64::new(0);
 
                 while let Ok(cmd) = fast_rx.recv() {
@@ -304,7 +368,14 @@ impl WorkerHandle {
                             tracing::error!(error = %e, "shared_db_path mutex poisoned in fast worker");
                         }
                     }
-                    dispatch_command(cmd, &mut fast_lib, &dummy_cancel, &dummy_id, &emit);
+                    dispatch_command(
+                        cmd,
+                        &mut fast_lib,
+                        &dummy_cancel,
+                        &dummy_cancel_io,
+                        &dummy_id,
+                        &emit,
+                    );
                 }
             })
             .expect("Failed to spawn fast worker thread");
@@ -314,6 +385,7 @@ impl WorkerHandle {
             fast_tx,
             event_rx,
             cancel_scan,
+            cancel_io,
             _join: join,
             _fast_join: fast_join,
         }
@@ -322,6 +394,19 @@ impl WorkerHandle {
     pub fn send(&self, cmd: WorkerCommand) {
         if matches!(cmd, WorkerCommand::ScanPaths { .. }) {
             self.cancel_scan.store(true, Ordering::Relaxed);
+        }
+        if matches!(
+            cmd,
+            WorkerCommand::SaveTracks { .. }
+                | WorkerCommand::RenameTracks { .. }
+                | WorkerCommand::RenameDirectories { .. }
+                | WorkerCommand::MoveTracksExact { .. }
+                | WorkerCommand::StripAllTags { .. }
+                | WorkerCommand::OptimizeFlac { .. }
+                | WorkerCommand::DeleteTracks { .. }
+                | WorkerCommand::CopyOrMoveTracks { .. }
+        ) {
+            self.cancel_io.store(false, Ordering::Relaxed);
         }
         if matches!(
             cmd,
@@ -342,6 +427,10 @@ impl WorkerHandle {
         self.cancel_scan.store(true, Ordering::Relaxed);
     }
 
+    pub fn cancel_current_io(&self) {
+        self.cancel_io.store(true, Ordering::Relaxed);
+    }
+
     pub fn poll_event(&self) -> Result<Option<WorkerEvent>, mpsc::TryRecvError> {
         match self.event_rx.try_recv() {
             Ok(ev) => Ok(Some(ev)),
@@ -355,6 +444,7 @@ fn dispatch_command(
     cmd: WorkerCommand,
     lib_state: &mut WorkerLibraryState,
     cancel_scan: &AtomicBool,
+    cancel_io: &AtomicBool,
     next_id: &AtomicU64,
     emit: &impl Fn(WorkerEvent),
 ) {
@@ -392,24 +482,59 @@ fn dispatch_command(
             tracks,
             options,
             library_db_path,
+            undo_db_path,
+            undo_mode,
         } => {
             lib_state.set_if_present(&library_db_path);
-            handle_save(tracks, options, library_db_path, lib_state, emit);
+            handle_save(
+                tracks,
+                options,
+                library_db_path,
+                undo_db_path,
+                undo_mode,
+                lib_state,
+                cancel_io,
+                emit,
+            );
         }
         WorkerCommand::RenameTracks {
             jobs,
             prune_empty_dirs,
             move_companion_files,
+            undo_db_path,
+            label,
         } => {
-            let moves = handle_rename(jobs, prune_empty_dirs, move_companion_files, emit);
+            let moves = handle_rename(
+                jobs,
+                prune_empty_dirs,
+                move_companion_files,
+                undo_db_path,
+                label,
+                lib_state,
+                cancel_io,
+                emit,
+            );
             lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::RenameDirectories { jobs } => {
-            let moves = handle_rename_directories(jobs, emit);
+            let moves = handle_rename_directories(jobs, cancel_io, emit);
             lib_state.sync_dir_renames(&moves);
         }
-        WorkerCommand::MoveTracksExact { jobs, label } => {
-            let moves = handle_move_exact(jobs, label, emit);
+        WorkerCommand::MoveTracksExact {
+            jobs,
+            label,
+            undo_db_path,
+            undo_mode,
+        } => {
+            let moves = handle_move_exact(
+                jobs,
+                label,
+                undo_db_path,
+                undo_mode,
+                lib_state,
+                cancel_io,
+                emit,
+            );
             lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::LoadCovers { track_id, path } => {
@@ -446,15 +571,15 @@ fn dispatch_command(
                 summary: res.summary,
             });
         }
-        WorkerCommand::StripAllTags { jobs } => {
-            let removed = handle_strip_tags(jobs, emit);
+        WorkerCommand::StripAllTags { jobs, undo_db_path } => {
+            let removed = handle_strip_tags(jobs, undo_db_path, lib_state, cancel_io, emit);
             lib_state.sync_removals(&removed);
         }
         WorkerCommand::OptimizeFlac { paths } => {
-            handle_optimize_flac(paths, emit);
+            handle_optimize_flac(paths, cancel_io, emit);
         }
         WorkerCommand::DeleteTracks { jobs } => {
-            let removed = handle_delete_tracks(jobs, emit);
+            let removed = handle_delete_tracks(jobs, cancel_io, emit);
             lib_state.sync_removals(&removed);
         }
         WorkerCommand::CopyOrMoveTracks {
@@ -462,7 +587,7 @@ fn dispatch_command(
             dest_dir,
             copy_only,
         } => {
-            let moves = handle_copy_or_move(jobs, dest_dir, copy_only, emit);
+            let moves = handle_copy_or_move(jobs, dest_dir, copy_only, cancel_io, emit);
             lib_state.sync_exact_moves(&moves);
         }
         WorkerCommand::SearchOnline {

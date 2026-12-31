@@ -4,15 +4,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rayon::prelude::*;
 
+use crate::core::date::format_system_time;
 use crate::core::io::{
-    ReadOptions, SaveOptions, is_supported_audio, read_tracks_with_chapters_and_covers,
-    save_track_with_options,
+    ReadOptions, SaveOptions, is_supported_audio, read_covers_from_disk,
+    read_tracks_with_chapters_and_covers, save_track_with_options,
 };
-use crate::core::library_db::{CachedFileRow, LibraryDb, normalize_path_key};
-use crate::core::model::{CoverArt, CoverEdit, Track};
+use crate::core::library_db::{
+    CachedFileRow, LibraryDb, UndoRecordPayload, UndoTagItemRecord, normalize_path_key,
+};
+use crate::core::model::{CoverArt, CoverEdit, TagData, Track};
 
 use super::library::WorkerLibraryState;
-use super::{LibraryScanOptions, WorkerEvent};
+use super::{LibraryScanOptions, SaveUndoMode, WorkerEvent};
 
 fn walk_dir_collect(
     dir: &Path,
@@ -304,17 +307,24 @@ pub(super) fn handle_scan(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_save(
     tracks: Vec<Track>,
     options: SaveOptions,
     library_db_path: Option<PathBuf>,
+    undo_db_path: Option<PathBuf>,
+    undo_mode: SaveUndoMode,
     lib_state: &mut WorkerLibraryState,
+    cancel_io: &AtomicBool,
     emit: &impl Fn(WorkerEvent),
 ) {
     let total = tracks.len();
     let mut saved = 0usize;
     let mut failed = 0usize;
-    let mut lib_db = library_db_path.as_deref().and_then(|p| {
+    let mut cancelled = false;
+    let update_lib_cache = library_db_path.is_some();
+    let db_path_to_open = library_db_path.as_deref().or(undo_db_path.as_deref());
+    let mut lib_db = db_path_to_open.and_then(|p| {
         match lib_state.open_or_reuse(p) {
             Ok(db) => Some(db),
             Err(e) => {
@@ -324,20 +334,68 @@ pub(super) fn handle_save(
         }
     });
 
-    for (idx, chunk) in tracks.chunks(32).enumerate() {
-        let results: Vec<(usize, Result<(), String>)> = chunk
+    let before_map: HashMap<u64, (TagData, Option<Vec<CoverArt>>)> = match &undo_mode {
+        SaveUndoMode::RecordNew { before, .. } => before
+            .iter()
+            .map(|(id, tags, covs)| (*id, (tags.clone(), covs.clone())))
+            .collect(),
+        _ => HashMap::new(),
+    };
+    let record_new_undo = matches!(undo_mode, SaveUndoMode::RecordNew { .. }) && undo_db_path.is_some();
+    let mut undo_items: Vec<UndoTagItemRecord> = Vec::new();
+
+    const SAVE_CHUNK: usize = 4;
+    let mut done = 0usize;
+    for chunk in tracks.chunks(SAVE_CHUNK) {
+        if cancel_io.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        if let Some(first) = chunk.first() {
+            emit(WorkerEvent::IoProgress {
+                done,
+                total,
+                current_file: first.file_name.clone(),
+                errors: failed,
+            });
+        }
+
+        // Capture pre-save disk covers only when a cover edit lacks cached pre-edit covers.
+        let results: Vec<(usize, Option<Vec<CoverArt>>, Result<(), String>)> = chunk
             .par_iter()
             .enumerate()
-            .map(|(i, t)| (i, save_track_with_options(t, options.clone())))
+            .map(|(i, t)| {
+                let mut resolved_before_covs = None;
+                if record_new_undo
+                    && matches!(t.cover_edit, CoverEdit::Modified(_))
+                    && before_map
+                        .get(&t.id)
+                        .and_then(|(_, covs)| covs.as_ref())
+                        .is_none()
+                {
+                    resolved_before_covs = read_covers_from_disk(&t.path).ok();
+                }
+                let res = save_track_with_options(t, options.clone());
+                (i, resolved_before_covs, res)
+            })
             .collect();
 
         let mut cache_items: Vec<(Track, Option<Vec<CoverArt>>)> = Vec::new();
-        for (i, res) in results {
+        for (i, disk_before_covs, res) in results {
             let tr = &chunk[i];
             match res {
                 Ok(()) => {
                     saved += 1;
-                    if lib_db.is_some() {
+                    let meta = std::fs::metadata(&tr.path).ok();
+                    let file_mod_date = meta
+                        .as_ref()
+                        .map(|m| format_system_time(m.modified()))
+                        .unwrap_or_else(|| tr.file_mod_date.clone());
+                    let after_mtime_ns = LibraryDb::file_mtime_and_size(&tr.path)
+                        .ok()
+                        .map(|(m, _)| m);
+
+                    if update_lib_cache && lib_db.is_some() {
                         let covs = match &tr.cover_edit {
                             CoverEdit::Modified(list) => Some(list.clone()),
                             CoverEdit::Unchanged { cover_count: 0 } => Some(Vec::new()),
@@ -345,7 +403,41 @@ pub(super) fn handle_save(
                         };
                         cache_items.push((tr.clone(), covs));
                     }
-                    emit(WorkerEvent::TrackSaved { track_id: tr.id });
+
+                    if record_new_undo
+                        && let Some((before_tags, cached_before_covs)) = before_map.get(&tr.id)
+                    {
+                        let (before_covers, after_covers) = match &tr.cover_edit {
+                            CoverEdit::Modified(after_list) => (
+                                cached_before_covs.clone().or(disk_before_covs),
+                                Some(after_list.clone()),
+                            ),
+                            CoverEdit::Unchanged { .. } => (None, None),
+                        };
+                        undo_items.push(UndoTagItemRecord {
+                            path: tr.path.clone(),
+                            before_tags: before_tags.clone(),
+                            after_tags: tr.current_tags.to_tag_data(),
+                            before_covers,
+                            after_covers,
+                            after_mtime_ns,
+                        });
+                    } else if let SaveUndoMode::ApplyUndo {
+                        step_id,
+                        is_redo: true,
+                        ..
+                    } = undo_mode
+                        && let Some(ref db) = lib_db
+                    {
+                        let _ = db.update_undo_item_after_mtime(step_id, &tr.path, after_mtime_ns);
+                    }
+
+                    emit(WorkerEvent::TrackSaved {
+                        track_id: tr.id,
+                        file_mod_date,
+                        tags: tr.current_tags.to_tag_data(),
+                        cover_count: tr.cover_edit.cover_count(),
+                    });
                 }
                 Err(error) => {
                     tracing::warn!(track_id = tr.id, path = %tr.path.display(), error = %error, "Track save failed");
@@ -357,7 +449,8 @@ pub(super) fn handle_save(
                 }
             }
         }
-        if let Some(ref mut db) = lib_db
+        if update_lib_cache
+            && let Some(ref mut db) = lib_db
             && !cache_items.is_empty()
         {
             let refs: Vec<(&Track, Option<&[CoverArt]>)> = cache_items
@@ -369,11 +462,48 @@ pub(super) fn handle_save(
             }
         }
 
-        let done = ((idx + 1) * 32).min(total);
-        emit(WorkerEvent::SaveProgress { done, total });
+        done = (done + chunk.len()).min(total);
+        emit(WorkerEvent::IoProgress {
+            done,
+            total,
+            current_file: chunk
+                .last()
+                .map(|t| t.file_name.clone())
+                .unwrap_or_default(),
+            errors: failed,
+        });
     }
 
-    emit(WorkerEvent::SaveFinished { saved, failed });
+    let mut undo_labels = None;
+    if undo_db_path.is_some()
+        && let Some(ref mut db) = lib_db
+    {
+        match undo_mode {
+            SaveUndoMode::RecordNew { label, .. } => {
+                if !undo_items.is_empty()
+                    && let Err(e) = db.push_undo_step(&label, UndoRecordPayload::Tags(undo_items))
+                {
+                    tracing::warn!(error = %e, "Failed persisting SQLite undo step for save");
+                }
+            }
+            SaveUndoMode::ApplyUndo { new_cursor_id, .. } => {
+                if saved > 0
+                    && let Err(e) = db.set_undo_cursor(new_cursor_id)
+                {
+                    tracing::warn!(error = %e, "Failed updating SQLite undo cursor");
+                }
+            }
+            SaveUndoMode::None => {}
+        }
+        undo_labels = db.undo_redo_labels().ok();
+    }
+
+    emit(WorkerEvent::SaveFinished {
+        saved,
+        failed,
+        cancelled,
+        undo_labels,
+    });
 }
 
 /// Re-reads selected tracks directly from disk while preserving their existing workspace IDs.

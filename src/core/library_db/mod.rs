@@ -6,6 +6,7 @@ mod maintenance;
 mod online;
 mod prefs;
 mod session;
+mod undo;
 mod vocab;
 
 use std::fs;
@@ -25,6 +26,9 @@ pub use prefs::{
     UI_PREF_EXPORT_DIALOG, UI_PREF_LAST_EDIT_FIELD, UI_PREF_ONLINE_DIALOG, UI_PREF_PLAYER,
 };
 pub use session::{TagDraftRecord, WorkspaceSessionRecord};
+pub use undo::{
+    LoadedUndoStep, UndoRecordPayload, UndoRenameItemRecord, UndoStepKind, UndoTagItemRecord,
+};
 
 static MIGRATIONS_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
@@ -188,11 +192,11 @@ mod tests {
         let db_path = dir.path().join("library.db");
 
         let db = LibraryDb::open(&db_path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 6);
+        assert_eq!(db.schema_version().unwrap(), 7);
         drop(db);
 
         let db2 = LibraryDb::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version().unwrap(), 6);
+        assert_eq!(db2.schema_version().unwrap(), 7);
     }
 
     #[test]

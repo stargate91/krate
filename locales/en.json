@@ -222,6 +222,9 @@
   "dlg_confirm_close_body_suffix": "modified track(s) have unsaved changes. Quit anyway?",
   "dlg_save_and_quit": "Save & Quit",
   "dlg_discard_and_quit": "Discard & Quit",
+  "dlg_save_changes_prompt": "Do you want to save the changes?",
+  "btn_yes": "Yes",
+  "btn_no": "No",
   "dlg_confirm_delete_title": "Delete Files from Disk",
   "dlg_confirm_delete_body": "Permanently delete the selected audio file(s) from disk? This cannot be undone.",
   "dlg_delete_confirm_btn": "Delete Permanently",
@@ -369,7 +372,7 @@
   "field_genre": "Genre",
   "field_comment": "Comment",
 
-  "column_dirty": "Mod.",
+  "column_modified": "Modified",
   "column_filename": "Filename",
   "column_title": "Title",
   "column_artist": "Artist",

@@ -68,17 +68,16 @@ impl KrateApp {
             self.status_message = "Load audio files first before importing CUE tags.".to_string();
             return;
         }
-        let before = self.ws.capture_snapshots(&targets);
+        let before = self.capture_disk_before_for_ids(&targets);
         let applied = apply_cue_sheet_to_tracks(
             &mut self.ws.tracks,
             &self.ws.track_index_by_id,
             &targets,
             &sheet,
         );
-        self.ws.push_tag_history("Import CUE tags", before, None);
         self.mark_tracks_mutated(true);
         self.status_message = format!("Imported CUE tags onto {applied} track(s).");
-        self.maybe_auto_save();
+        self.commit_immediate_tag_changes("Import CUE tags", before, &targets);
     }
 
     fn apply_batch_step(
@@ -86,6 +85,7 @@ impl KrateApp {
         target_ids: &[u64],
         id_set: &HashSet<u64>,
         act: &BatchAction,
+        action_label: &str,
     ) -> Result<usize, String> {
         match act {
             BatchAction::Cover(c_act) => {
@@ -94,6 +94,10 @@ impl KrateApp {
                     .filter_map(|id| self.ws.track_by_id(*id).cloned())
                     .collect();
                 if !cover_tracks.is_empty() {
+                    let before = self.capture_disk_before_for_tracks(&cover_tracks);
+                    self.pending_cover_save_label = Some((action_label.to_string(), before));
+                    self.worker_status
+                        .begin_io(format!("{action_label}..."), cover_tracks.len(), false);
                     self.worker.send(WorkerCommand::RunCoverBatch {
                         tracks: cover_tracks,
                         action: c_act.clone(),
@@ -108,14 +112,26 @@ impl KrateApp {
                 let count = apply_batch_action(&mut self.ws.tracks, id_set, act)?;
                 if !rename_jobs.is_empty() {
                     self.worker_status.renaming = true;
+                    self.worker_status.begin_io(
+                        "Renaming files...",
+                        rename_jobs.len(),
+                        true,
+                    );
                     self.worker.send(WorkerCommand::RenameTracks {
                         jobs: rename_jobs,
                         prune_empty_dirs: self.settings.io.prune_empty_dirs_on_move,
                         move_companion_files: self.settings.io.move_companion_files_on_rename,
+                        undo_db_path: self.persistence.db_path.clone(),
+                        label: action_label.to_string(),
                     });
                 }
                 if !dir_jobs.is_empty() {
                     self.worker_status.renaming = true;
+                    self.worker_status.begin_io(
+                        "Renaming folders...",
+                        dir_jobs.len(),
+                        true,
+                    );
                     self.worker
                         .send(WorkerCommand::RenameDirectories { jobs: dir_jobs });
                 }
@@ -136,20 +152,20 @@ impl KrateApp {
             .map(|t| t.id)
             .collect();
         let id_set: HashSet<u64> = target_ids.iter().copied().collect();
-        let before = self.ws.capture_snapshots(&target_ids);
-        let count = match self.apply_batch_step(&target_ids, &id_set, action) {
+        let rollback = self.ws.capture_snapshots(&target_ids);
+        let before = self.capture_disk_before_for_ids(&target_ids);
+        let count = match self.apply_batch_step(&target_ids, &id_set, action, history_label) {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "Batch action failed; rolling back in-memory snapshots");
-                self.ws.apply_snapshots(&before);
+                self.ws.apply_snapshots(&rollback);
                 return Err(e);
             }
         };
-        if count > 0 {
-            self.ws.push_tag_history(history_label, before, None);
-        }
         self.mark_tracks_mutated(true);
-        self.maybe_auto_save();
+        if count > 0 {
+            self.commit_immediate_tag_changes(history_label, before, &target_ids);
+        }
         Ok(count)
     }
 
@@ -161,32 +177,32 @@ impl KrateApp {
             .map(|t| t.id)
             .collect();
         let id_set: HashSet<u64> = target_ids.iter().copied().collect();
-        let before = self.ws.capture_snapshots(&target_ids);
+        let rollback = self.ws.capture_snapshots(&target_ids);
+        let before = self.capture_disk_before_for_ids(&target_ids);
         let mut total_count = 0usize;
+        let label = if groups.len() == 1 {
+            format!("{} {}", self.strings().hist_action_group_prefix, groups[0].name)
+        } else {
+            format!("{} ({} groups)", self.strings().hist_action_group_prefix, groups.len())
+        };
 
         for group in groups {
             for (step_idx, act) in group.actions.iter().enumerate() {
                 if group.disabled_steps.contains(&step_idx) {
                     continue;
                 }
-                match self.apply_batch_step(&target_ids, &id_set, act) {
+                match self.apply_batch_step(&target_ids, &id_set, act, &label) {
                     Ok(c) => total_count += c,
                     Err(e) => {
                         tracing::warn!(group = %group.name, step_idx, error = %e, "Action group step failed; rolling back snapshots");
-                        self.ws.apply_snapshots(&before);
+                        self.ws.apply_snapshots(&rollback);
                         return Err(e);
                     }
                 }
             }
         }
-        let label = if groups.len() == 1 {
-            format!("{} {}", self.strings().hist_action_group_prefix, groups[0].name)
-        } else {
-            format!("{} ({} groups)", self.strings().hist_action_group_prefix, groups.len())
-        };
-        self.ws.push_tag_history(label, before, None);
         self.mark_tracks_mutated(true);
-        self.maybe_auto_save();
+        self.commit_immediate_tag_changes(label, before, &target_ids);
         Ok(total_count)
     }
 }

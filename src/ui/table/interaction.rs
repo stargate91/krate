@@ -127,15 +127,21 @@ pub(super) fn handle_row_selection(
     ctrl: bool,
     shift: bool,
 ) {
-    let prev_sel = (app.settings.io.auto_save_on_selection_change && !app.worker_status.saving)
-        .then(|| app.ws.selected_ids.clone());
-    app.ws
-        .select_row_with_modifiers(vis_idx, track_id, ctrl, shift);
-    if let Some(prev) = prev_sel {
-        app.on_selection_changed(&prev);
+    let changing_away = ctrl
+        || shift
+        || !app.ws.selected_ids.contains(&track_id)
+        || app.ws.selected_ids.len() > 1;
+    let act = crate::ui::PendingSelectionAction::SelectRow {
+        vis_idx,
+        track_id,
+        ctrl,
+        shift,
+    };
+    if changing_away {
+        app.request_selection_action(act);
+    } else {
+        app.execute_pending_selection_action(act);
     }
-    app.invalidate_selection_caches();
-    app.ensure_selected_covers_loaded();
     ctx.request_repaint();
 }
 
@@ -149,13 +155,14 @@ pub(super) fn apply_row_pointer_events(
     released_click_row: Option<RowClickEvent>,
 ) {
     if let Some(id) = double_clicked_id {
-        app.table.reset_for_double_click();
-        app.ws.selected_ids.clear();
-        app.ws.selected_ids.insert(id);
-        app.invalidate_selection_caches();
-        app.ensure_selected_covers_loaded();
+        let same_sole = app.ws.selected_ids.len() == 1 && app.ws.selected_ids.contains(&id);
+        let act = crate::ui::PendingSelectionAction::DoubleClick { track_id: id };
+        if same_sole {
+            app.execute_pending_selection_action(act);
+        } else {
+            app.request_selection_action(act);
+        }
         ctx.request_repaint();
-        app.preview_selected_internally();
         return;
     }
 

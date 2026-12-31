@@ -49,16 +49,16 @@ impl KrateApp {
         if ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&ids);
+        let before = self.capture_disk_before_for_ids(&ids);
         for &id in &ids {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 tr.cover_edit = CoverEdit::Modified(covers.clone());
             }
         }
-        self.ws.push_tag_history(label, before, None);
         self.covers.selected_idx = 0;
         self.invalidate_selection_caches();
         self.ws.view_dirty = true;
+        self.commit_immediate_tag_changes(label, before, &ids);
     }
 
     fn needs_disk_cover_read(&self, ids: &[u64]) -> bool {
@@ -76,13 +76,15 @@ impl KrateApp {
         if ids.is_empty() {
             return;
         }
-        let before = self.ws.capture_snapshots(&ids);
+        let before = self.capture_disk_before_for_ids(&ids);
         if self.needs_disk_cover_read(&ids) {
             let tracks: Vec<Track> = ids
                 .iter()
                 .filter_map(|id| self.ws.track_by_id(*id).cloned())
                 .collect();
-            self.covers.pending_history = Some((history_label.to_string(), before));
+            self.pending_cover_save_label = Some((history_label.to_string(), before));
+            self.worker_status
+                .begin_io(format!("{history_label}..."), tracks.len(), false);
             if step_back_idx {
                 self.covers.selected_idx = self.covers.selected_idx.saturating_sub(1);
             }
@@ -102,7 +104,6 @@ impl KrateApp {
                 tr.cover_edit = CoverEdit::Modified(current);
             }
         }
-        self.ws.push_tag_history(history_label, before, None);
         if step_back_idx {
             self.covers.selected_idx = self.covers.selected_idx.saturating_sub(1);
         }
@@ -112,6 +113,7 @@ impl KrateApp {
         self.covers.cached_summary = None;
         self.editor.sync_needed = true;
         self.ws.view_dirty = true;
+        self.commit_immediate_tag_changes(history_label, before, &ids);
     }
 
     pub fn append_cover_to_selected(&mut self, art: CoverArt) {
@@ -225,16 +227,13 @@ impl KrateApp {
     }
 
     pub fn revert_selected_covers(&mut self) {
-        let s = self.strings();
         let ids: Vec<u64> = self.ws.selected_ids.iter().copied().collect();
-        let before = self.ws.capture_snapshots(&ids);
         for &id in &ids {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 let orig = tr.original_cover_count;
                 tr.cover_edit = CoverEdit::Unchanged { cover_count: orig };
             }
         }
-        self.ws.push_tag_history(s.hist_cover_revert, before, None);
         self.covers.selected_idx = 0;
         self.invalidate_selection_caches();
         self.ws.view_dirty = true;

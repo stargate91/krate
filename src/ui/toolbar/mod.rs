@@ -14,8 +14,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
     let dirty_total = app.frame_dirty_count;
     let has_selection = !app.ws.selected_ids.is_empty();
     let has_tracks = !app.ws.tracks.is_empty();
-    let can_undo = app.ws.history.can_undo();
-    let can_redo = app.ws.history.can_redo();
+    let can_undo = app.undo_label.is_some();
+    let can_redo = app.redo_label.is_some();
     let menu_state = MenuBarState {
         dirty_total,
         has_selection,
@@ -91,9 +91,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
             if compact_icon_button(ui, IconKind::Undo, can_undo, false, None)
                 .on_hover_text(
-                    app.ws
-                        .history
-                        .undo_label()
+                    app.undo_label
+                        .as_deref()
                         .map(|l| format!("{}: {l} (Ctrl+Z)", s.menu_undo))
                         .unwrap_or_else(|| format!("{} (Ctrl+Z)", s.menu_undo)),
                 )
@@ -103,9 +102,8 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
             }
             if compact_icon_button(ui, IconKind::Redo, can_redo, false, None)
                 .on_hover_text(
-                    app.ws
-                        .history
-                        .redo_label()
+                    app.redo_label
+                        .as_deref()
                         .map(|l| format!("{}: {l} (Ctrl+Y)", s.menu_redo))
                         .unwrap_or_else(|| format!("{} (Ctrl+Y)", s.menu_redo)),
                 )

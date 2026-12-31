@@ -11,7 +11,7 @@ impl KrateApp {
         if let Some(detail) = self.dialogs.online.selected_detail.clone() {
             let slot_ids = self.dialogs.online.local_track_ids.clone();
             let target_ids: Vec<u64> = slot_ids.iter().flatten().copied().collect();
-            let before = self.ws.capture_snapshots(&target_ids);
+            let before = self.capture_disk_before_for_ids(&target_ids);
             let offset = self.dialogs.online.track_offset;
             let apply_cover =
                 self.dialogs.online.apply_cover && self.dialogs.online.import_fields.cover;
@@ -29,14 +29,12 @@ impl KrateApp {
                 apply_cover,
                 cover_only_mode,
             );
-            self.ws.push_tag_history(s.hist_online_tag, before, None);
             self.covers.invalidate_selection();
             self.editor.sync_needed = true;
             self.ws.view_dirty = true;
             self.ws.sort_needed = true;
-            self.status_message =
-                format!("Applied online metadata to {updated} track(s) (Ctrl+S to save).");
-            self.maybe_auto_save();
+            self.status_message = format!("Saving online metadata on {updated} track(s)...");
+            self.commit_immediate_tag_changes(s.hist_online_tag, before, &target_ids);
         }
     }
 

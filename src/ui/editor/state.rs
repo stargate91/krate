@@ -234,68 +234,35 @@ pub(super) fn field_display_label(app: &KrateApp, def: &TagPanelFieldDef) -> Str
 pub(super) fn apply_field_to_selection(
     app: &mut KrateApp,
     field_name: &str,
-    label: &str,
+    _label: &str,
     value: &str,
-    coalesce: bool,
+    _coalesce: bool,
 ) {
-    let s = app.strings();
-    let mut ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
-    ids.sort_unstable();
-    let coalesce_tag = if coalesce {
-        FieldKey::from_name(field_name).map(|fk| (ids.first().copied().unwrap_or(0), fk))
-    } else {
-        None
-    };
-
-    if let Some(tag) = coalesce_tag
-        && app.ws.history.matches_coalesce(Some(tag), ids.len())
-    {
-        for &id in &ids {
-            if let Some(tr) = app.ws.track_by_id_mut(id) {
-                tr.current_tags.set_any(field_name, value.to_string());
-            }
+    let ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
+    for id in ids {
+        if let Some(tr) = app.ws.track_by_id_mut(id) {
+            tr.current_tags.set_any(field_name, value.to_string());
         }
-        if ids.len() > 32 {
-            app.ws.pending_coalesce_after = Some((tag, ids));
-        } else {
-            let after = app.ws.capture_snapshots(&ids);
-            if !app.ws.history.update_coalesced_after(tag, after) {
-                tracing::warn!(field = %field_name, "Coalesced history entry missing during field edit");
-            }
-        }
-        app.ws.bump_drafts_rev();
-    } else {
-        let before = app.ws.capture_snapshots(&ids);
-        for &id in &ids {
-            if let Some(tr) = app.ws.track_by_id_mut(id) {
-                tr.current_tags.set_any(field_name, value.to_string());
-            }
-        }
-        app.ws.push_tag_history(
-            format!("{label} {}", s.hist_edit_suffix),
-            before,
-            coalesce_tag,
-        );
     }
+    app.ws.bump_drafts_rev();
+    app.ws.bump_vocab_rev();
     refresh_field_dirty_flag(&mut app.editor, &app.ws, field_name);
     app.ui_rev = app.ui_rev.wrapping_add(1);
 }
 
-pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, label: &str) {
-    let s = app.strings();
+pub(super) fn revert_field_in_selection(app: &mut KrateApp, field_name: &str, _label: &str) {
     let ids: Vec<u64> = app.ws.selected_ids.iter().copied().collect();
-    let before = app.ws.capture_snapshots(&ids);
     for &id in &ids {
         if let Some(tr) = app.ws.track_by_id_mut(id) {
             let orig = tr.original_tags.get_any(field_name);
             tr.current_tags.set_any(field_name, orig);
         }
     }
-    app.ws
-        .push_tag_history(format!("{label} {}", s.hist_revert_suffix), before, None);
     app.editor.sync_needed = true;
     app.ws.view_dirty = true;
     app.ws.sort_needed = true;
+    app.ws.bump_drafts_rev();
+    app.ws.bump_vocab_rev();
     app.ui_rev = app.ui_rev.wrapping_add(1);
 }
 

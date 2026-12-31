@@ -186,7 +186,7 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
             .iter()
             .map(|t| t.id)
             .collect();
-        let before = app.ws.capture_snapshots(&target_ids);
+        let before = app.capture_disk_before_for_ids(&target_ids);
         let mut id_to_pos: HashMap<u64, usize> = HashMap::new();
         for (pos, id) in target_ids.iter().enumerate() {
             id_to_pos.insert(*id, pos);
@@ -203,12 +203,11 @@ pub fn show_track_numbering(app: &mut KrateApp, ctx: &egui::Context) {
         let count = ordered.len();
         apply_track_numbering(&mut ordered, &app.dialogs.numbering.options);
         app.settings.patterns.numbering_options = app.dialogs.numbering.options.clone();
-        app.ws.push_tag_history(s.hist_numbering, before, None);
         app.editor.sync_needed = true;
         app.ws.view_dirty = true;
         app.ws.sort_needed = true;
-        app.status_message = format!("Numbered {count} track(s) (Ctrl+S to save).");
-        app.maybe_auto_save();
+        app.status_message = format!("Numbered {count} track(s).");
+        app.commit_immediate_tag_changes(s.hist_numbering, before, &target_ids);
         app.dialogs.active = ActiveDialog::None;
     } else if !open {
         app.dialogs.active = ActiveDialog::None;

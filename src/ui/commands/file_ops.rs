@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::core::model::Track;
 use crate::ui::{ActiveDialog, KrateApp};
-use crate::worker::WorkerCommand;
+use crate::worker::{StripUndoJob, WorkerCommand};
 
 use super::export::write_playlist_with_dialog;
 use super::open_dialogs::file_dialog_in_last_dir;
@@ -25,7 +25,10 @@ impl KrateApp {
             self.status_message = "No FLAC files selected to optimize.".to_string();
             return;
         }
-        self.status_message = format!("Optimizing {} FLAC file(s)...", paths.len());
+        let total = paths.len();
+        self.worker_status
+            .begin_io("Optimizing FLAC files...", total, true);
+        self.status_message = format!("Optimizing {total} FLAC file(s)...");
         self.worker.send(WorkerCommand::OptimizeFlac { paths });
     }
 
@@ -64,15 +67,28 @@ impl KrateApp {
     pub fn confirm_strip_all_tags(&mut self) {
         let ids = std::mem::take(&mut self.pending_strip_ids);
         self.dialogs.active = ActiveDialog::None;
-        let jobs: Vec<(u64, PathBuf)> = ids
+        let jobs: Vec<StripUndoJob> = ids
             .iter()
-            .filter_map(|id| self.ws.track_by_id(*id).map(|tr| (*id, tr.path.clone())))
+            .filter_map(|id| {
+                self.ws.track_by_id(*id).map(|tr| StripUndoJob {
+                    track_id: *id,
+                    path: tr.path.clone(),
+                    before_tags: tr.original_tags.to_tag_data(),
+                    before_covers: self.covers.cache.loaded.get(id).cloned(),
+                })
+            })
             .collect();
         if jobs.is_empty() {
             return;
         }
-        self.status_message = format!("Stripping tags from {} file(s)...", jobs.len());
-        self.worker.send(WorkerCommand::StripAllTags { jobs });
+        let total = jobs.len();
+        self.worker_status
+            .begin_io("Stripping all tags...", total, true);
+        self.status_message = format!("Stripping tags from {total} file(s)...");
+        self.worker.send(WorkerCommand::StripAllTags {
+            jobs,
+            undo_db_path: self.persistence.db_path.clone(),
+        });
     }
 
     pub fn copy_or_move_selected(&mut self, copy_only: bool) {
@@ -83,6 +99,12 @@ impl KrateApp {
         }
         let dlg = file_dialog_in_last_dir(self.settings.history.last_folder.as_deref());
         if let Some(dest_dir) = dlg.pick_folder() {
+            let title = if copy_only {
+                "Copying files..."
+            } else {
+                "Moving files..."
+            };
+            self.worker_status.begin_io(title, jobs.len(), true);
             self.worker.send(WorkerCommand::CopyOrMoveTracks {
                 jobs,
                 dest_dir,
@@ -114,6 +136,8 @@ impl KrateApp {
         self.pending_delete_ids.clear();
         self.dialogs.active = ActiveDialog::None;
         if !jobs.is_empty() {
+            self.worker_status
+                .begin_io("Deleting files...", jobs.len(), true);
             self.worker.send(WorkerCommand::DeleteTracks { jobs });
         }
     }

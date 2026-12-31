@@ -112,13 +112,21 @@ impl LibraryDb {
             }
         }
 
-        // Preserve cover blobs referenced by active drafts or online cache entries.
+        // Preserve cover blobs referenced by active drafts, online cache entries, or undo history.
         self.collect_cover_refs_from_column(
             "SELECT draft_cover_hashes_json FROM tag_drafts WHERE draft_cover_hashes_json IS NOT NULL",
             &mut referenced_hashes,
         )?;
         self.collect_cover_refs_from_column(
             "SELECT cover_hashes_json FROM online_cache",
+            &mut referenced_hashes,
+        )?;
+        self.collect_cover_refs_from_column(
+            "SELECT before_cover_hashes_json FROM undo_items WHERE before_cover_hashes_json IS NOT NULL",
+            &mut referenced_hashes,
+        )?;
+        self.collect_cover_refs_from_column(
+            "SELECT after_cover_hashes_json FROM undo_items WHERE after_cover_hashes_json IS NOT NULL",
             &mut referenced_hashes,
         )?;
 

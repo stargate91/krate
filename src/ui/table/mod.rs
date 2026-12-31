@@ -11,7 +11,6 @@ pub use interaction::{InlineCellEdit, TableInteractionState};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::core::settings::ColumnId;
 use crate::ui::icons::{IconKind, icon_button};
 use crate::ui::{ActiveDialog, KrateApp};
 
@@ -87,17 +86,11 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
 
         let input = read_table_input(ui.ctx(), app.table.inline_edit.is_some());
         if let Some((delta, shift_arrow)) = input.arrow_move {
-            let prev_sel = (app.settings.io.auto_save_on_selection_change && !app.worker_status.saving)
-                .then(|| app.ws.selected_ids.clone());
-            if app.ws.step_selection_by(delta, shift_arrow).is_some() {
-                app.table.clear_cell_arm();
-                if let Some(prev) = prev_sel {
-                    app.on_selection_changed(&prev);
-                }
-                app.invalidate_selection_caches();
-                app.ensure_selected_covers_loaded();
-                ui.ctx().request_repaint();
-            }
+            app.request_selection_action(crate::ui::PendingSelectionAction::StepArrow {
+                delta,
+                shift: shift_arrow,
+            });
+            ui.ctx().request_repaint();
         }
 
         let tokens = rack_ui::theme_tokens(ui.ctx());
@@ -164,12 +157,7 @@ pub fn show_table_panel(app: &mut KrateApp, ui: &mut egui::Ui) {
             let col_def = &column_defs[vc.col_i];
             let is_last = idx + 1 == col_count;
             let col = if is_last {
-                let min_w = if col_def.builtin_id == Some(ColumnId::Dirty) {
-                    42.0
-                } else {
-                    60.0
-                };
-                Column::remainder().at_least(min_w).clip(true)
+                Column::remainder().at_least(60.0).clip(true)
             } else {
                 Column::exact(col_def.width.max(40.0)).clip(true)
             };

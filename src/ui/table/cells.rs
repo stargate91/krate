@@ -6,7 +6,6 @@ use crate::core::i18n::Strings;
 use crate::core::model::{CoverArt, FieldKey, Track};
 use crate::core::pattern::{EvalState, TemplateContext, eval_template_with_state};
 use crate::core::settings::{ColumnDef, ColumnId};
-use crate::ui::icons::{IconKind, draw_inline_icon};
 use crate::ui::table::interaction::TableCellCache;
 
 #[allow(clippy::too_many_arguments)]
@@ -79,43 +78,16 @@ fn render_cell(
     error_color: egui::Color32,
 ) {
     match col_id {
-        ColumnId::Dirty => {
-            if let Some(err) = &track.last_error {
-                draw_inline_icon(ui, IconKind::Warning, 13.0, error_color).on_hover_ui(|ui| {
-                    ui.label(err);
-                });
-            } else if track.is_dirty() {
-                draw_inline_icon(ui, IconKind::DirtyDot, 11.0, dirty_color).on_hover_ui(|ui| {
-                    let mut lines: Vec<String> = track
-                        .diffs()
-                        .into_iter()
-                        .map(|d| {
-                            format!(
-                                "{}: \"{}\" -> \"{}\"",
-                                s.field_label(d.field),
-                                d.old_value,
-                                d.new_value
-                            )
-                        })
-                        .collect();
-                    for (name, old_val, new_val) in track.extra_diffs() {
-                        lines.push(format!("{name}: \"{old_val}\" -> \"{new_val}\""));
-                    }
-                    if track.cover_edit.is_dirty() {
-                        lines.push(s.table_diff_cover.to_string());
-                    }
-                    let tip = if lines.is_empty() {
-                        s.table_diff_generic.to_string()
-                    } else {
-                        format!("{}\n{}", s.table_diff_modified_hdr, lines.join("\n"))
-                    };
-                    ui.label(tip);
-                });
-            }
-        }
         ColumnId::FileName => {
-            ui.label(&track.file_name).on_hover_ui(|ui| {
+            let mut rt = egui::RichText::new(&track.file_name);
+            if track.last_error.is_some() {
+                rt = rt.color(error_color);
+            }
+            ui.label(rt).on_hover_ui(|ui| {
                 ui.label(track.path.display().to_string());
+                if let Some(err) = &track.last_error {
+                    ui.label(egui::RichText::new(err).color(error_color));
+                }
             });
         }
         ColumnId::Title => render_tag_cell(ui, s, track, FieldKey::Title, dirty_color, false),
@@ -146,6 +118,9 @@ fn render_cell(
         }
         ColumnId::Bitrate => {
             ui.label(egui::RichText::new(track.properties.formatted_bitrate()).monospace());
+        }
+        ColumnId::Modified => {
+            ui.label(egui::RichText::new(&track.file_mod_date).monospace());
         }
         ColumnId::Format => {
             ui.label(&track.properties.format_name);

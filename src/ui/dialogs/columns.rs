@@ -119,8 +119,6 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
 
                     for idx in 0..len {
                         let col = &mut app.settings.ui.column_defs[idx];
-                        let is_dirty_col =
-                            col.builtin_id == Some(crate::core::settings::ColumnId::Dirty);
 
                         ui.checkbox(&mut col.visible, "");
                         if let Some(id) = col.builtin_id {
@@ -131,21 +129,13 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         } else {
                             ui.add(egui::TextEdit::singleline(&mut col.name).desired_width(title_w));
                         }
-                        if is_dirty_col {
-                            ui.add_sized(
-                                [val_w, 20.0],
-                                egui::Label::new("(status indicator)").truncate(),
-                            );
-                        } else {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut col.value_pattern)
-                                    .desired_width(val_w),
-                            );
-                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut col.value_pattern)
+                                .desired_width(val_w),
+                        );
                         let mut ef = col.edit_field.clone().unwrap_or_default();
                         if ui
-                            .add_enabled(
-                                !is_dirty_col,
+                            .add(
                                 egui::TextEdit::singleline(&mut ef)
                                     .desired_width(edit_w)
                                     .hint_text("read-only"),
@@ -161,8 +151,7 @@ pub fn show_columns_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         }
                         let mut sp = col.sort_pattern.clone().unwrap_or_default();
                         if ui
-                            .add_enabled(
-                                !is_dirty_col,
+                            .add(
                                 egui::TextEdit::singleline(&mut sp)
                                     .desired_width(sort_w)
                                     .hint_text("default"),

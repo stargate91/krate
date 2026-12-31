@@ -4,7 +4,15 @@ use crate::core::pattern::{
     COMMON_TAG_FIELDS, EXTENDED_FIELD_SUGGESTIONS, EXTENDED_TAG_FIELDS, INFO_PLACEHOLDER_FIELDS,
     PATTERN_FUNCTION_SNIPPETS,
 };
+use crate::ui::combo_input::combo_text_input;
 use crate::ui::scrollbar::{krate_scroll_vertical, krate_scroll_vertical_fill};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatternHelperKind {
+    FullTagsAndFunctions,
+    ExtractTagFields,
+    PositionalRename,
+}
 
 pub struct PreviewCache<K, V> {
     key: Option<K>,
@@ -175,114 +183,234 @@ pub fn format_string_field(
     pattern_history: &[String],
     favorite_patterns: &mut Vec<String>,
 ) {
+    format_pattern_field_with_kind(
+        ui,
+        id_salt,
+        value,
+        width,
+        pattern_history,
+        favorite_patterns,
+        PatternHelperKind::FullTagsAndFunctions,
+    );
+}
+
+pub fn format_pattern_field_with_kind(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut String,
+    width: f32,
+    pattern_history: &[String],
+    favorite_patterns: &mut Vec<String>,
+    helper_kind: PatternHelperKind,
+) -> egui::Response {
     let edit_id = ui.make_persistent_id(id_salt);
     let mut insert_req: Option<(String, usize)> = None;
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(value)
-                .id(edit_id)
-                .desired_width(width),
-        );
-        ui.menu_button("▾", |ui| {
-            ui.set_min_width(240.0);
-            if !favorite_patterns.is_empty() {
-                ui.menu_button("Favorites", |ui| {
-                    let mut remove_idx: Option<usize> = None;
-                    for (idx, fav) in favorite_patterns.clone().into_iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            if ui.button(&fav).clicked() {
-                                *value = fav;
-                                ui.close();
-                            }
-                            if ui.small_button("x").clicked() {
-                                remove_idx = Some(idx);
-                            }
-                        });
-                    }
-                    if let Some(i) = remove_idx {
-                        favorite_patterns.remove(i);
-                    }
-                });
-            }
-            if !value.trim().is_empty()
-                && !favorite_patterns.iter().any(|f| f == value.trim())
-                && ui.button("+ Save current to Favorites").clicked()
-            {
-                favorite_patterns.push(value.trim().to_string());
-                ui.close();
-            }
-            if !pattern_history.is_empty() {
-                ui.menu_button("Recent", |ui| {
-                    for hist in pattern_history {
-                        if ui.button(hist).clicked() {
-                            *value = hist.clone();
-                            ui.close();
+    let mut picked_pattern: Option<String> = None;
+    let mut save_current = false;
+    let current_trimmed = value.trim().to_string();
+    let helper_w = 24.0;
+    let combo_w = (width - helper_w - 4.0).max(120.0);
+
+    let edit_resp = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let resp = combo_text_input(
+                ui,
+                edit_id,
+                value,
+                Some(combo_w),
+                None,
+                "History & Favorites",
+                combo_w.max(240.0),
+                |ui, popup_w| {
+                    let row_w = (popup_w - 16.0).max(180.0);
+                    if !favorite_patterns.is_empty() {
+                        let mut remove_idx: Option<usize> = None;
+                        for (idx, fav) in favorite_patterns.clone().into_iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::selectable(false, format!("★ {fav}"))
+                                            .truncate()
+                                            .min_size(egui::vec2((row_w - 24.0).max(120.0), 20.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    picked_pattern = Some(fav);
+                                    ui.close();
+                                }
+                                if ui.small_button("×").on_hover_text("Remove favorite").clicked() {
+                                    remove_idx = Some(idx);
+                                }
+                            });
                         }
+                        if let Some(i) = remove_idx {
+                            favorite_patterns.remove(i);
+                        }
+                        ui.separator();
                     }
-                });
-            }
-            ui.separator();
-            ui.menu_button("Tag Fields (%...%)", |ui| {
-                for &field in COMMON_TAG_FIELDS {
-                    let tok = format!("%{field}%");
-                    if ui.button(&tok).clicked() {
-                        insert_req = Some((tok, 0));
+
+                    if !pattern_history.is_empty() {
+                        krate_scroll_vertical(
+                            ui,
+                            (id_salt, "fmt_hist_scroll"),
+                            Some(220.0),
+                            |ui| {
+                                for hist in pattern_history {
+                                    if ui
+                                        .add(
+                                            egui::Button::selectable(false, hist)
+                                                .truncate()
+                                                .min_size(egui::vec2(row_w, 20.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        picked_pattern = Some(hist.clone());
+                                        ui.close();
+                                    }
+                                }
+                            },
+                        );
+                        ui.separator();
+                    }
+
+                    if !current_trimmed.is_empty()
+                        && !favorite_patterns.iter().any(|f| f == &current_trimmed)
+                        && ui.button("+ Save to Favorites").clicked()
+                    {
+                        save_current = true;
                         ui.close();
                     }
-                }
-                ui.separator();
-                ui.menu_button("Extended Tag Fields", |ui| {
-                    ui.set_min_width(210.0);
-                    krate_scroll_vertical(ui, (id_salt, "fmt_ext_fields"), Some(400.0), |ui| {
-                        for &field in EXTENDED_TAG_FIELDS {
+                    if favorite_patterns.is_empty()
+                        && pattern_history.is_empty()
+                        && current_trimmed.is_empty()
+                    {
+                        ui.label(
+                            egui::RichText::new("No pattern history yet.")
+                                .small()
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    }
+                },
+            );
+
+            ui.menu_button("▸", |ui| {
+                ui.set_min_width(195.0);
+                match helper_kind {
+                    PatternHelperKind::FullTagsAndFunctions => {
+                        for &field in COMMON_TAG_FIELDS {
                             if ui.button(field).clicked() {
                                 insert_req = Some((format!("%{field}%"), 0));
                                 ui.close();
                             }
                         }
-                    });
-                });
-            });
-            ui.menu_button("Info Placeholders (%_*%)", |ui| {
-                ui.set_min_width(200.0);
-                krate_scroll_vertical(ui, (id_salt, "fmt_info_fields"), Some(400.0), |ui| {
-                    for &field in INFO_PLACEHOLDER_FIELDS {
-                        let tok = format!("%_{field}%");
-                        if ui.button(&tok).clicked() {
-                            insert_req = Some((tok, 0));
+                        ui.separator();
+                        ui.menu_button("Extended fields", |ui| {
+                            ui.set_min_width(210.0);
+                            krate_scroll_vertical(ui, (id_salt, "fmt_ext_fields"), Some(400.0), |ui| {
+                                for &field in EXTENDED_TAG_FIELDS {
+                                    if ui.button(field).clicked() {
+                                        insert_req = Some((format!("%{field}%"), 0));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                        ui.menu_button("Information fields", |ui| {
+                            ui.set_min_width(200.0);
+                            krate_scroll_vertical(ui, (id_salt, "fmt_info_fields"), Some(400.0), |ui| {
+                                for &field in INFO_PLACEHOLDER_FIELDS {
+                                    if ui.button(field).clicked() {
+                                        insert_req = Some((format!("%_{field}%"), 0));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                        ui.menu_button("Functions", |ui| {
+                            ui.set_min_width(210.0);
+                            krate_scroll_vertical(ui, (id_salt, "fmt_functions"), Some(380.0), |ui| {
+                                for &(label, snippet, cursor_back) in PATTERN_FUNCTION_SNIPPETS {
+                                    if ui.button(label).clicked() {
+                                        insert_req = Some((snippet.to_string(), cursor_back));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    PatternHelperKind::ExtractTagFields => {
+                        for &field in COMMON_TAG_FIELDS {
+                            if ui.button(field).clicked() {
+                                insert_req = Some((format!("%{field}%"), 0));
+                                ui.close();
+                            }
+                        }
+                        if ui.button("dummy").clicked() {
+                            insert_req = Some(("%dummy%".to_string(), 0));
                             ui.close();
                         }
+                        ui.separator();
+                        ui.menu_button("Extended fields", |ui| {
+                            ui.set_min_width(210.0);
+                            krate_scroll_vertical(ui, (id_salt, "fmt_ext_fields"), Some(400.0), |ui| {
+                                for &field in EXTENDED_TAG_FIELDS {
+                                    if ui.button(field).clicked() {
+                                        insert_req = Some((format!("%{field}%"), 0));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                     }
-                });
-            });
-            ui.menu_button("Functions ($...)", |ui| {
-                ui.set_min_width(210.0);
-                for (label, snippet, cursor_back) in [
-                    ("num(x,y) — zero-padded track", "$num(%track%,2)", 0usize),
-                    ("if2(x,y) — fallback value", "$if2(%albumartist%,%artist%)", 0),
-                    ("if(x,y,z) — conditional", "$if(%year%,%year% - ,)", 0),
-                    ("[...] — optional block", "[%year% - ]", 0),
-                ] {
-                    if ui.button(label).clicked() {
-                        insert_req = Some((snippet.to_string(), cursor_back));
-                        ui.close();
+                    PatternHelperKind::PositionalRename => {
+                        ui.menu_button("Placeholders (%1..%9)", |ui| {
+                            for n in 1..=9 {
+                                let tok = format!("%{n}");
+                                if ui.button(&tok).clicked() {
+                                    insert_req = Some((tok, 0));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        for &field in COMMON_TAG_FIELDS {
+                            if ui.button(field).clicked() {
+                                insert_req = Some((format!("%{field}%"), 0));
+                                ui.close();
+                            }
+                        }
+                        ui.menu_button("Extended fields", |ui| {
+                            ui.set_min_width(210.0);
+                            krate_scroll_vertical(ui, (id_salt, "fmt_ext_fields"), Some(400.0), |ui| {
+                                for &field in EXTENDED_TAG_FIELDS {
+                                    if ui.button(field).clicked() {
+                                        insert_req = Some((format!("%{field}%"), 0));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                     }
                 }
-                ui.separator();
-                krate_scroll_vertical(ui, (id_salt, "fmt_functions"), Some(380.0), |ui| {
-                    for &(label, snippet, cursor_back) in PATTERN_FUNCTION_SNIPPETS {
-                        if ui.button(label).clicked() {
-                            insert_req = Some((snippet.to_string(), cursor_back));
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-    });
+            })
+            .response
+            .on_hover_text("Insert field or function");
+
+            resp
+        })
+        .inner;
+
+    if let Some(p) = picked_pattern {
+        *value = p;
+    }
+    if save_current && !current_trimmed.is_empty() {
+        favorite_patterns.push(current_trimmed);
+    }
     if let Some((snippet, cursor_back)) = insert_req {
         insert_snippet_into_text_edit(ui.ctx(), edit_id, value, &snippet, cursor_back);
     }
+    edit_resp
 }
 
 /// Renders a right-aligned dialog footer row (`right_to_left` layout; add rightmost button first).

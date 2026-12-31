@@ -18,6 +18,7 @@ pub mod view_state;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -41,6 +42,23 @@ pub use dialogs::{
     OnlineSearchDialogState, OptionsDialogState,
 };
 
+#[derive(Debug, Clone)]
+pub enum PendingSelectionAction {
+    SelectRow {
+        vis_idx: usize,
+        track_id: u64,
+        ctrl: bool,
+        shift: bool,
+    },
+    StepArrow {
+        delta: isize,
+        shift: bool,
+    },
+    DoubleClick {
+        track_id: u64,
+    },
+}
+
 #[derive(Debug, Default)]
 pub struct WorkerStatus {
     pub scanning: bool,
@@ -51,6 +69,48 @@ pub struct WorkerStatus {
     pub save_done: usize,
     pub save_total: usize,
     pub renaming: bool,
+    pub io_active: bool,
+    pub io_started_at: Option<Instant>,
+    pub io_title: String,
+    pub io_done: usize,
+    pub io_total: usize,
+    pub io_errors: usize,
+    pub io_current_file: String,
+    pub io_cancel_requested: bool,
+    pub io_cancellable: bool,
+}
+
+impl WorkerStatus {
+    pub fn begin_io(&mut self, title: impl Into<String>, total: usize, cancellable: bool) {
+        self.io_active = true;
+        self.io_started_at = Some(Instant::now());
+        self.io_title = title.into();
+        self.io_done = 0;
+        self.io_total = total;
+        self.io_errors = 0;
+        self.io_current_file.clear();
+        self.io_cancel_requested = false;
+        self.io_cancellable = cancellable;
+    }
+
+    pub fn finish_io(&mut self) {
+        self.io_active = false;
+        self.io_started_at = None;
+        self.io_current_file.clear();
+        self.io_cancel_requested = false;
+    }
+
+    pub fn is_blocking_io_active(&self) -> bool {
+        self.io_active
+    }
+
+    pub fn show_blocking_io_modal(&self) -> bool {
+        self.io_active
+            && (self.io_total > 5
+                || self
+                    .io_started_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(150)))
+    }
 }
 
 pub struct KrateApp {
@@ -69,10 +129,15 @@ pub struct KrateApp {
     pub frame_dirty_count: usize,
     pub cached_dirty_count: (u64, usize),
     pub ui_rev: u64,
+    pub undo_label: Option<String>,
+    pub redo_label: Option<String>,
 
     pub last_scan_paths: Vec<PathBuf>,
     pub pending_delete_ids: Vec<u64>,
     pub pending_strip_ids: Vec<u64>,
+    pub pending_selection_action: Option<PendingSelectionAction>,
+    pub pending_after_save_action: Option<PendingSelectionAction>,
+    pub pending_cover_save_label: Option<(String, Vec<(u64, TagData, Option<Vec<CoverArt>>)>)>,
 
     pub player: AudioPreviewPlayer,
     pub player_scrub_secs: Option<f32>,
@@ -120,6 +185,12 @@ impl KrateApp {
             ws.sort_stack = sort_stack;
         }
 
+        let (undo_label, redo_label) = boot
+            .db
+            .as_ref()
+            .and_then(|db| db.undo_redo_labels().ok())
+            .unwrap_or((None, None));
+
         Self {
             settings: boot.settings,
             ws,
@@ -134,9 +205,14 @@ impl KrateApp {
             frame_dirty_count: 0,
             cached_dirty_count: (0, 0),
             ui_rev: 1,
+            undo_label,
+            redo_label,
             last_scan_paths: Vec::new(),
             pending_delete_ids: Vec::new(),
             pending_strip_ids: Vec::new(),
+            pending_selection_action: None,
+            pending_after_save_action: None,
+            pending_cover_save_label: None,
             player,
             player_scrub_secs: None,
             scan_error_log: Vec::new(),
@@ -201,10 +277,15 @@ impl eframe::App for KrateApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_ipc_requests(&ctx);
-        self.handle_close_guard(&ctx);
         self.process_worker_events(&ctx);
-        self.handle_shortcuts(&ctx);
-        self.handle_dropped_files(&ctx);
+        let io_blocking = self.worker_status.is_blocking_io_active();
+        if !io_blocking {
+            self.handle_close_guard(&ctx);
+            self.handle_shortcuts(&ctx);
+            self.handle_dropped_files(&ctx);
+        } else if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.maybe_persist_debounced();
 
         if let Some(needs_sort) = self.editor.take_due_view_refresh(false) {
@@ -241,12 +322,87 @@ impl eframe::App for KrateApp {
         dialogs::show_dialogs(self, &ctx);
 
         let tokens = rack_ui::theme_tokens(&ctx);
-        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        if self.worker_status.show_blocking_io_modal() {
+            show_blocking_io_progress_modal(self, &ctx, &tokens);
+        } else if self.worker_status.is_blocking_io_active() {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        } else if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             dnd::render_dnd_overlay(&ctx, self.strings().dnd_overlay, &tokens);
         }
 
         rack_ui::handle_window_resize_edges(&ctx, tokens.border_subtle);
     }
+}
+
+fn show_blocking_io_progress_modal(
+    app: &mut KrateApp,
+    ctx: &egui::Context,
+    tokens: &rack_ui::ThemeTokens,
+) {
+    let s = app.strings();
+    let total = app.worker_status.io_total.max(1);
+    let done = app.worker_status.io_done.min(total);
+    let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
+
+    egui::Modal::new(egui::Id::unique("blocking_io_progress_modal"))
+        .backdrop_color(egui::Color32::from_black_alpha(140))
+        .show(ctx, |ui| {
+            ui.set_min_width(380.0);
+            ui.set_max_width(440.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.strong(&app.worker_status.io_title);
+
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .desired_width(f32::INFINITY)
+                        .text(format!("{done} / {total}  ({:.0}%)", frac * 100.0)),
+                );
+
+                if !app.worker_status.io_current_file.is_empty() {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&app.worker_status.io_current_file)
+                                .small()
+                                .color(ui.visuals().weak_text_color()),
+                        )
+                        .truncate(),
+                    );
+                }
+
+                if app.worker_status.io_errors > 0 {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Errors: {}",
+                            app.worker_status.io_errors
+                        ))
+                        .small()
+                        .color(tokens.danger),
+                    );
+                }
+
+                if app.worker_status.io_cancellable {
+                    ui.add_space(2.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_label = if app.worker_status.io_cancel_requested {
+                            "Cancelling..."
+                        } else {
+                            s.btn_cancel
+                        };
+                        if ui
+                            .add_enabled(
+                                !app.worker_status.io_cancel_requested,
+                                egui::Button::new(btn_label),
+                            )
+                            .clicked()
+                        {
+                            app.worker_status.io_cancel_requested = true;
+                            app.worker.cancel_current_io();
+                        }
+                    });
+                }
+            });
+        });
 }
 
 impl KrateApp {

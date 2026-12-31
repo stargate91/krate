@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use eframe::egui;
 
-use crate::core::model::{CoverEdit, HistoryEntry, HistoryPayload};
+use crate::core::model::CoverEdit;
 use crate::ui::KrateApp;
 use crate::worker::WorkerEvent;
 
@@ -18,8 +18,10 @@ impl KrateApp {
                     self.worker_status.scanning = false;
                     self.worker_status.saving = false;
                     self.worker_status.renaming = false;
+                    self.worker_status.finish_io();
                     self.dialogs.online.loading = false;
                     self.covers.pending_history = None;
+                    self.pending_cover_save_label = None;
                     self.status_message =
                         "Background worker stopped unexpectedly (see logs).".to_string();
                     break;
@@ -124,13 +126,37 @@ impl KrateApp {
                         format!("Read tags from {count} track(s), {err_count} failed.")
                     };
                 }
-                WorkerEvent::SaveProgress { done, total } => {
+                WorkerEvent::IoProgress {
+                    done,
+                    total,
+                    current_file,
+                    errors,
+                } => {
                     self.worker_status.save_done = done;
                     self.worker_status.save_total = total;
+                    self.worker_status.io_done = done;
+                    self.worker_status.io_total = total;
+                    self.worker_status.io_errors = errors;
+                    if !current_file.is_empty() {
+                        self.worker_status.io_current_file = current_file;
+                    }
                 }
-                WorkerEvent::TrackSaved { track_id } => {
-                    let saved_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
-                        tr.mark_saved();
+                WorkerEvent::TrackSaved {
+                    track_id,
+                    file_mod_date,
+                    tags,
+                    cover_count,
+                } => {
+                    let saved_path = if track_id > 0
+                        && let Some(tr) = self.ws.track_by_id_mut(track_id)
+                    {
+                        tr.current_tags = tags.into();
+                        tr.original_tags = tr.current_tags.clone();
+                        tr.original_has_cover = cover_count > 0;
+                        tr.original_cover_count = cover_count;
+                        tr.cover_edit = CoverEdit::Unchanged { cover_count };
+                        tr.file_mod_date = file_mod_date;
+                        tr.last_error = None;
                         self.covers.cache.invalidate_track(track_id);
                         Some(tr.path.clone())
                     } else {
@@ -141,25 +167,46 @@ impl KrateApp {
                     }
                     self.invalidate_selection_caches();
                     self.ws.view_dirty = true;
+                    self.ws.sort_needed = true;
                     self.ws.bump_drafts_rev();
+                    self.ws.bump_vocab_rev();
                 }
                 WorkerEvent::TrackSaveError { track_id, error } => {
+                    self.worker_status.io_errors += 1;
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.last_error = Some(error);
                     }
                 }
-                WorkerEvent::SaveFinished { saved, failed } => {
+                WorkerEvent::SaveFinished {
+                    saved,
+                    failed,
+                    cancelled,
+                    undo_labels,
+                } => {
                     self.worker_status.saving = false;
+                    self.worker_status.finish_io();
+                    if let Some((u, r)) = undo_labels {
+                        self.undo_label = u;
+                        self.redo_label = r;
+                    }
                     self.editor.sync_needed = true;
                     self.ws.view_dirty = true;
-                    self.status_message = if failed == 0 {
+                    self.status_message = if cancelled {
+                        format!("Saved {saved} file(s) before cancellation ({failed} failed).")
+                    } else if failed == 0 {
                         format!("{saved} {}", s.save_done_ok_suffix)
                     } else {
                         format!("{saved} {} {failed} failed.", s.save_done_err_mid)
                     };
+                    if let Some(act) = self.pending_after_save_action.take()
+                        && failed == 0
+                        && !cancelled
+                    {
+                        self.execute_pending_selection_action(act);
+                    }
                     if self.pending_close_after_save {
                         self.pending_close_after_save = false;
-                        if failed == 0 {
+                        if failed == 0 && !cancelled {
                             self.allow_close = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -178,6 +225,7 @@ impl KrateApp {
                     self.ws.sort_needed = true;
                 }
                 WorkerEvent::TrackRenameError { track_id, error } => {
+                    self.worker_status.io_errors += 1;
                     if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.last_error = Some(error);
                     }
@@ -185,21 +233,21 @@ impl KrateApp {
                 WorkerEvent::RenameFinished {
                     renamed,
                     failed,
-                    moves,
-                    record_history,
-                    label,
+                    cancelled,
+                    label: _,
+                    undo_labels,
                 } => {
                     self.worker_status.renaming = false;
-                    if record_history && !moves.is_empty() {
-                        self.ws.history.push(HistoryEntry {
-                            label,
-                            payload: HistoryPayload::Rename { moves },
-                            coalesce_tag: None,
-                        });
+                    self.worker_status.finish_io();
+                    if let Some((u, r)) = undo_labels {
+                        self.undo_label = u;
+                        self.redo_label = r;
                     }
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
-                    self.status_message = if failed == 0 {
+                    self.status_message = if cancelled {
+                        format!("Renamed {renamed} file(s) before cancellation ({failed} failed).")
+                    } else if failed == 0 {
                         format!("{renamed} {}", s.rename_done_ok_suffix)
                     } else {
                         format!("{renamed} {} {failed} failed.", s.rename_done_err_mid)
@@ -211,6 +259,7 @@ impl KrateApp {
                 }
                 WorkerEvent::DirectoryRenameFinished { renamed, failed } => {
                     self.worker_status.renaming = false;
+                    self.worker_status.finish_io();
                     self.status_message = if failed == 0 {
                         format!("Renamed {renamed} folder(s).")
                     } else {
@@ -253,21 +302,26 @@ impl KrateApp {
                     failed,
                     summary,
                 } => {
-                    if let Some((label, before)) = self.covers.pending_history.take() {
-                        self.ws.push_tag_history(label, before, None);
-                    }
-                    self.status_message = if failed == 0 {
-                        format!("{summary}: {processed} track(s).")
+                    self.covers.pending_history = None;
+                    if let Some((label, before)) = self.pending_cover_save_label.take() {
+                        let target_ids: Vec<u64> = before.iter().map(|(id, _, _)| *id).collect();
+                        self.commit_immediate_tag_changes(label, before, &target_ids);
                     } else {
-                        format!("{summary}: {processed} ok, {failed} failed.")
-                    };
+                        self.status_message = if failed == 0 {
+                            format!("{summary}: {processed} track(s).")
+                        } else {
+                            format!("{summary}: {processed} ok, {failed} failed.")
+                        };
+                    }
                 }
                 WorkerEvent::TagsStripped {
                     track_id,
                     tag_summary,
+                    file_mod_date,
                 } => {
                     let stripped_path = if let Some(tr) = self.ws.track_by_id_mut(track_id) {
                         tr.clear_tags_after_strip(tag_summary);
+                        tr.file_mod_date = file_mod_date;
                         self.covers.cache.invalidate_track(track_id);
                         Some(tr.path.clone())
                     } else {
@@ -280,9 +334,22 @@ impl KrateApp {
                     self.ws.view_dirty = true;
                     self.ws.sort_needed = true;
                     self.ws.bump_drafts_rev();
+                    self.ws.bump_vocab_rev();
                 }
-                WorkerEvent::StripFinished { stripped, failed } => {
-                    self.status_message = if failed == 0 {
+                WorkerEvent::StripFinished {
+                    stripped,
+                    failed,
+                    cancelled,
+                    undo_labels,
+                } => {
+                    self.worker_status.finish_io();
+                    if let Some((u, r)) = undo_labels {
+                        self.undo_label = u;
+                        self.redo_label = r;
+                    }
+                    self.status_message = if cancelled {
+                        format!("Stripped tags from {stripped} file(s) before cancellation ({failed} failed).")
+                    } else if failed == 0 {
                         format!("Stripped tags from {stripped} file(s).")
                     } else {
                         format!("Stripped {stripped} file(s), {failed} failed.")
@@ -293,6 +360,7 @@ impl KrateApp {
                     skipped,
                     failed,
                 } => {
+                    self.worker_status.finish_io();
                     self.status_message = format!(
                         "Optimize FLAC: {optimized} optimized, {skipped} already optimal, {failed} failed."
                     );
@@ -301,6 +369,7 @@ impl KrateApp {
                     deleted_ids,
                     failed,
                 } => {
+                    self.worker_status.finish_io();
                     let del_set: HashSet<u64> = deleted_ids.iter().copied().collect();
                     if !del_set.is_empty() {
                         self.ws.retain_tracks(&del_set);
@@ -318,6 +387,7 @@ impl KrateApp {
                     failed,
                     dest_dir,
                 } => {
+                    self.worker_status.finish_io();
                     self.status_message = if failed == 0 {
                         format!("Copied {copied} file(s) to {}.", dest_dir.display())
                     } else {

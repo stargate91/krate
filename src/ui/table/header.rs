@@ -2,7 +2,7 @@ use eframe::egui;
 use egui_extras::TableRow;
 
 use crate::core::i18n::Strings;
-use crate::core::settings::{ColumnDef, ColumnId};
+use crate::core::settings::ColumnDef;
 use crate::core::sort::SortColumnSpec;
 use crate::ui::scrollbar::krate_scroll_vertical;
 
@@ -107,9 +107,6 @@ pub(super) fn handle_header_interactions(
             );
         }
         let col_def = &column_defs[hr.col_i];
-        if col_def.builtin_id == Some(ColumnId::Dirty) {
-            continue;
-        }
         has_right_resize[c_idx] = true;
         let handle_rect = egui::Rect::from_min_max(
             egui::pos2(hr.rect.right() - 4.0, hr.rect.top()),

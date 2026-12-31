@@ -43,17 +43,16 @@ impl KrateApp {
         }
 
         let changed_ids: Vec<u64> = pending_updates.iter().map(|(id, _)| *id).collect();
-        let before = self.ws.capture_snapshots(&changed_ids);
+        let before = self.capture_disk_before_for_ids(&changed_ids);
         for (id, new_list) in pending_updates {
             if let Some(tr) = self.ws.track_by_id_mut(id) {
                 tr.cover_edit = CoverEdit::Modified(new_list);
             }
         }
-        self.ws.push_tag_history("Manage covers", before, None);
         self.covers.selected_idx = 0;
         self.invalidate_selection_caches();
         self.ws.view_dirty = true;
-        self.maybe_auto_save();
+        self.commit_immediate_tag_changes("Manage covers", before, &changed_ids);
     }
 
     pub(in crate::ui) fn manage_covers_add_from_dialog(&mut self) {

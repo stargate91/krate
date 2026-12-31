@@ -345,6 +345,9 @@ define_strings!(
     dlg_confirm_close_body_suffix,
     dlg_save_and_quit,
     dlg_discard_and_quit,
+    dlg_save_changes_prompt,
+    btn_yes,
+    btn_no,
     dlg_confirm_delete_title,
     dlg_confirm_delete_body,
     dlg_delete_confirm_btn,
@@ -501,7 +504,7 @@ define_strings!(
     field_comment,
 
     // Column labels
-    column_dirty,
+    column_modified,
     column_filename,
     column_title,
     column_artist,

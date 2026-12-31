@@ -59,17 +59,17 @@ pub fn show_status_bar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 if ui.small_button(s.btn_cancel).clicked() {
                     app.worker.cancel_current_scan();
                 }
-            } else if app.worker_status.saving {
-                let total_s = app.worker_status.save_total.max(1) as f32;
-                let frac = (app.worker_status.save_done as f32 / total_s).clamp(0.0, 1.0);
+            } else if app.worker_status.io_active {
+                let total_s = app.worker_status.io_total.max(1) as f32;
+                let frac = (app.worker_status.io_done as f32 / total_s).clamp(0.0, 1.0);
                 ui.add(
                     egui::ProgressBar::new(frac)
                         .desired_width(170.0)
                         .text(format!(
                             "{}: {}/{}",
                             s.status_saving,
-                            app.worker_status.save_done,
-                            app.worker_status.save_total
+                            app.worker_status.io_done,
+                            app.worker_status.io_total
                         )),
                 );
             } else {

@@ -65,12 +65,8 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
         "Preserve file modification time (mtime) when saving tags",
     );
     ui.checkbox(
-        &mut app.settings.io.auto_save_on_batch,
-        "Auto-save tags immediately after edits, actions, and converters",
-    );
-    ui.checkbox(
         &mut app.settings.io.auto_save_on_selection_change,
-        "Auto-save modified tracks when changing file selection",
+        "Save Tag Panel changes automatically on selection change (without asking)",
     );
     ui.checkbox(
         &mut app.settings.io.scan_subdirectories,
@@ -83,6 +79,20 @@ pub(super) fn show_tags_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     ui.checkbox(
         &mut app.settings.io.list_chapters_as_files,
         "List chapters as separate files (MP4 / Matroska)",
+    );
+    ui.add_space(6.0);
+    ui.strong("Filename & Rename Tools");
+    ui.checkbox(
+        &mut app.settings.patterns.pad_track_in_pattern,
+        "Zero-pad track numbers (01) in Tag -> Filename",
+    );
+    ui.checkbox(
+        &mut app.settings.io.prune_empty_dirs_on_move,
+        "Remove empty parent folders after moving/renaming files",
+    );
+    ui.checkbox(
+        &mut app.settings.io.move_companion_files_on_rename,
+        "Move companion files (.jpg, .cue, .log, ...) when moving/renaming",
     );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
