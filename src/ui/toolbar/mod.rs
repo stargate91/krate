@@ -48,7 +48,9 @@ pub fn show_toolbar(app: &mut KrateApp, ui: &mut egui::Ui) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     rack_ui::draw_window_controls(ui, &rack_ui::WindowControlLabels::default());
-                    let title = if !app.settings.general.window_title_pattern.trim().is_empty() {
+                    let title = if !app.settings.general.show_dir_in_window_title {
+                        "Krate".to_string()
+                    } else if !app.settings.general.window_title_pattern.trim().is_empty() {
                         if let Some(tr) = app
                             .ws
                             .selected_tracks_in_display_order()

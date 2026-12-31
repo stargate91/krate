@@ -55,8 +55,27 @@ fn main() -> eframe::Result<()> {
             }
             if !initial_paths.is_empty() {
                 app.scan_paths(initial_paths, initial_append);
-            } else if app.settings.io.reload_last_folder_on_startup {
-                app.restore_last_workspace_session();
+            } else {
+                use krate::core::settings::StartupDirectoryMode;
+                let mode = if app.settings.io.startup_directory == StartupDirectoryMode::Empty
+                    && app.settings.io.reload_last_folder_on_startup
+                {
+                    StartupDirectoryMode::Previous
+                } else {
+                    app.settings.io.startup_directory
+                };
+                match mode {
+                    StartupDirectoryMode::Previous => app.restore_last_workspace_session(),
+                    StartupDirectoryMode::Favorite => {
+                        if let Some(fav) = app.settings.presets.favorite_directory.clone() {
+                            let p = std::path::PathBuf::from(fav);
+                            if p.exists() {
+                                app.scan_paths(vec![p], false);
+                            }
+                        }
+                    }
+                    StartupDirectoryMode::Empty => {}
+                }
             }
             Ok(Box::new(app))
         }),

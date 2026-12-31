@@ -168,6 +168,9 @@ impl KrateApp {
             if self.settings.io.auto_save_on_selection_change {
                 self.pending_after_save_action = Some(action);
                 self.save_dirty_tracks(false);
+            } else if !self.settings.messages.confirm_unsaved_changes {
+                self.discard_unsaved_tag_panel_edits();
+                self.execute_pending_selection_action(action);
             } else {
                 self.pending_selection_action = Some(action);
                 self.dialogs.active = ActiveDialog::PromptSaveTagPanel;
@@ -304,11 +307,28 @@ impl KrateApp {
         if !changed {
             return;
         }
+        let edited_field = edit.field_name.clone();
+        let edited_track_id = edit.track_id;
         let label = FieldKey::from_name(&edit.field_name)
             .map(|k| s.field_label(k).to_string())
             .unwrap_or_else(|| edit.field_name.clone());
         let hist_label = format!("{label} {}", s.hist_edit_suffix);
         self.mark_tracks_mutated(true);
-        self.commit_immediate_tag_changes(hist_label, before, &[edit.track_id]);
+        self.commit_immediate_tag_changes(hist_label, before, &[edited_track_id]);
+        if self.settings.general.auto_select_next_on_inline_edit
+            && let Some(vis_pos) = self
+                .ws
+                .visible_indices
+                .iter()
+                .position(|&ti| self.ws.tracks[ti].id == edited_track_id)
+            && vis_pos + 1 < self.ws.visible_indices.len()
+        {
+            let next_id = self.ws.tracks[self.ws.visible_indices[vis_pos + 1]].id;
+            self.ws.selected_ids.clear();
+            self.ws.selected_ids.insert(next_id);
+            self.ws.selection_anchor_vis_idx = Some(vis_pos + 1);
+            self.invalidate_selection_caches();
+            let _ = edited_field;
+        }
     }
 }

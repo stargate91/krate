@@ -152,10 +152,37 @@ pub fn default_filename_char_replacements() -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StartupDirectoryMode {
+    #[default]
+    Empty,
+    Previous,
+    Favorite,
+}
+
+impl StartupDirectoryMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            StartupDirectoryMode::Empty => "Empty",
+            StartupDirectoryMode::Previous => "Previous",
+            StartupDirectoryMode::Favorite => "Favorite",
+        }
+    }
+}
+
+fn default_true_io() -> bool {
+    true
+}
+
+fn default_cover_filename() -> String {
+    "folder".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TagIoSettings {
     pub tag_config: TagConfig,
+    pub ape_tag_config: TagConfig,
     pub preserve_mtime: bool,
     pub field_mappings: Vec<FieldMappingRule>,
     pub filename_char_replacements: Vec<(String, String)>,
@@ -166,7 +193,14 @@ pub struct TagIoSettings {
     pub auto_save_on_batch: bool,
     pub auto_save_on_selection_change: bool,
     pub reload_last_folder_on_startup: bool,
+    pub startup_directory: StartupDirectoryMode,
+    pub cover_art_directory: String,
+    #[serde(default = "default_cover_filename")]
+    pub default_cover_filename: String,
+    #[serde(default = "default_true_io")]
+    pub display_cover_art_in_tag_panel: bool,
     pub library_enabled: bool,
+    pub include_only_filtered_library_dirs: bool,
     pub library_include_dirs: Vec<PathBuf>,
 }
 
@@ -174,6 +208,24 @@ impl Default for TagIoSettings {
     fn default() -> Self {
         Self {
             tag_config: TagConfig::default(),
+            ape_tag_config: TagConfig {
+                read: TagFamilyFlags {
+                    id3v1: true,
+                    id3v2: false,
+                    ape: true,
+                },
+                write: TagFamilyFlags {
+                    id3v1: false,
+                    id3v2: false,
+                    ape: true,
+                },
+                remove: TagFamilyFlags {
+                    id3v1: true,
+                    id3v2: true,
+                    ape: true,
+                },
+                ..TagConfig::default()
+            },
             preserve_mtime: false,
             field_mappings: Vec::new(),
             filename_char_replacements: default_filename_char_replacements(),
@@ -184,7 +236,12 @@ impl Default for TagIoSettings {
             auto_save_on_batch: false,
             auto_save_on_selection_change: false,
             reload_last_folder_on_startup: false,
+            startup_directory: StartupDirectoryMode::Empty,
+            cover_art_directory: String::new(),
+            default_cover_filename: default_cover_filename(),
+            display_cover_art_in_tag_panel: true,
             library_enabled: true,
+            include_only_filtered_library_dirs: false,
             library_include_dirs: Vec::new(),
         }
     }

@@ -67,6 +67,9 @@ pub(super) fn render_cover_section(
     ui: &mut egui::Ui,
     dirty_color: egui::Color32,
 ) {
+    if !app.settings.io.display_cover_art_in_tag_panel {
+        return;
+    }
     let s = app.strings();
     let has_selection = !app.ws.selected_ids.is_empty();
     let cover_dirty = app.ws.selected_ids.iter().any(|id| {

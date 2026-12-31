@@ -1,26 +1,118 @@
 use eframe::egui;
+use egui_extras::{Column, TableBuilder};
 
 use crate::core::settings::{FieldMappingRule, TagFamily};
 use crate::ui::KrateApp;
-use crate::ui::dialogs::dialog_bottom_panel;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    ui.label(
-        egui::RichText::new(
-            "Map format-specific raw fields/frames to canonical field names (e.g. ID3v2 TPE2 -> ALBUMARTIST, Vorbis DATE -> YEAR).",
-        )
-        .small()
-        .color(ui.visuals().weak_text_color()),
-    );
-    ui.add_space(6.0);
+    let mut remove_idx: Option<usize> = None;
+    let mut swap_action: Option<(usize, usize)> = None;
+    let len = app.settings.io.field_mappings.len();
 
-    dialog_bottom_panel(ui, "opt_mappings_add_panel", |ui| {
-        ui.strong("Add Mapping Rule:");
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.strong("User-defined field mappings");
+        ui.add_space(4.0);
+
+        ui.horizontal_top(|ui| {
+            let table_w = (ui.available_width() - 34.0).max(240.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_size(egui::vec2(table_w, 200.0));
+                ui.set_max_size(egui::vec2(table_w, 210.0));
+                TableBuilder::new(ui)
+                    .id_salt("opt_mappings_table")
+                    .striped(true)
+                    .auto_shrink([false, false])
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .column(Column::initial(105.0).at_least(70.0).clip(true))
+                    .column(Column::initial(120.0).at_least(70.0).clip(true))
+                    .column(Column::remainder().at_least(80.0).clip(true))
+                    .header(20.0, |mut hdr| {
+                        hdr.col(|ui| {
+                            ui.strong("Tag");
+                        });
+                        hdr.col(|ui| {
+                            ui.strong("Source");
+                        });
+                        hdr.col(|ui| {
+                            ui.strong("Target");
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(20.0, len, |mut row| {
+                            let idx = row.index();
+                            let rule = &app.settings.io.field_mappings[idx];
+                            let selected = app.dialogs.options.mapping_selected == Some(idx);
+                            row.set_selected(selected);
+                            row.col(|ui| {
+                                if ui.selectable_label(selected, rule.tag_family.label()).clicked()
+                                {
+                                    app.dialogs.options.mapping_selected = Some(idx);
+                                }
+                            });
+                            row.col(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        egui::RichText::new(&rule.source_field).monospace(),
+                                    )
+                                    .clicked()
+                                {
+                                    app.dialogs.options.mapping_selected = Some(idx);
+                                }
+                            });
+                            row.col(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        egui::RichText::new(&rule.target_field).monospace(),
+                                    )
+                                    .clicked()
+                                {
+                                    app.dialogs.options.mapping_selected = Some(idx);
+                                }
+                            });
+                        });
+                    });
+            });
+
+            let sel = app
+                .dialogs
+                .options
+                .mapping_selected
+                .filter(|&i| i < len);
+            ui.vertical(|ui| {
+                if small_icon_button(ui, IconKind::Clear, sel.is_some())
+                    .on_hover_text("Remove selected mapping")
+                    .clicked()
+                {
+                    remove_idx = sel;
+                }
+                ui.add_space(6.0);
+                if small_icon_button(ui, IconKind::ArrowUp, sel.is_some_and(|i| i > 0))
+                    .clicked()
+                    && let Some(i) = sel
+                {
+                    swap_action = Some((i, i - 1));
+                }
+                if small_icon_button(
+                    ui,
+                    IconKind::ArrowDown,
+                    sel.is_some_and(|i| i + 1 < len),
+                )
+                .clicked()
+                    && let Some(i) = sel
+                {
+                    swap_action = Some((i, i + 1));
+                }
+            });
+        });
+
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("mapping_family_combo")
-                .width(110.0)
+                .width(105.0)
                 .selected_text(app.dialogs.options.mapping_family.label())
                 .show_ui(ui, |ui| {
                     for fam in TagFamily::ALL {
@@ -33,18 +125,21 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 });
             ui.add(
                 egui::TextEdit::singleline(&mut app.dialogs.options.mapping_source)
-                    .desired_width(140.0)
-                    .hint_text("Source (e.g. TPE2)"),
+                    .desired_width(120.0)
+                    .hint_text("Source (TPE2)"),
             );
             ui.label("->");
             ui.add(
                 egui::TextEdit::singleline(&mut app.dialogs.options.mapping_target)
-                    .desired_width(140.0)
-                    .hint_text("Target (e.g. ALBUMARTIST)"),
+                    .desired_width(120.0)
+                    .hint_text("Target (ALBUMARTIST)"),
             );
             let can_add = !app.dialogs.options.mapping_source.trim().is_empty()
                 && !app.dialogs.options.mapping_target.trim().is_empty();
-            if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
+            if small_icon_button(ui, IconKind::Plus, can_add)
+                .on_hover_text("Add mapping rule")
+                .clicked()
+            {
                 app.settings.io.field_mappings.push(FieldMappingRule {
                     tag_family: app.dialogs.options.mapping_family,
                     source_field: app.dialogs.options.mapping_source.trim().to_string(),
@@ -55,39 +150,20 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                         .trim()
                         .to_ascii_uppercase(),
                 });
+                app.dialogs.options.mapping_selected =
+                    Some(app.settings.io.field_mappings.len() - 1);
                 app.dialogs.options.mapping_source.clear();
                 app.dialogs.options.mapping_target.clear();
             }
         });
     });
 
-    let mut remove_idx: Option<usize> = None;
-    let list_h = (ui.available_height() - 2.0).max(120.0);
-    krate_scroll_vertical_fill(ui, "field_mappings_scroll", list_h, |ui| {
-        egui::Grid::new("field_mappings_grid")
-            .striped(true)
-            .num_columns(4)
-            .show(ui, |ui| {
-                ui.strong("Tag Format");
-                ui.strong("Source Field");
-                ui.strong("Target Field");
-                ui.label("");
-                ui.end_row();
-
-                for (idx, rule) in app.settings.io.field_mappings.iter().enumerate() {
-                    ui.label(rule.tag_family.label());
-                    ui.label(egui::RichText::new(&rule.source_field).monospace());
-                    ui.label(egui::RichText::new(&rule.target_field).monospace());
-                    if small_icon_button(ui, IconKind::Clear, true).clicked() {
-                        remove_idx = Some(idx);
-                    }
-                    ui.end_row();
-                }
-            });
-    });
-
+    if let Some((a, b)) = swap_action {
+        app.settings.io.field_mappings.swap(a, b);
+        app.dialogs.options.mapping_selected = Some(b);
+    }
     if let Some(idx) = remove_idx {
         app.settings.io.field_mappings.remove(idx);
+        app.dialogs.options.mapping_selected = None;
     }
 }
-

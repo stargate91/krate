@@ -4,13 +4,14 @@ use crate::core::settings::{
     FieldSize, TagInputKind, TagPanelFieldDef, default_tag_panel_fields,
 };
 use crate::ui::KrateApp;
-use crate::ui::dialogs::dialog_bottom_panel;
+use crate::ui::dialogs::{dialog_footer, render_mp3tag_field_combo};
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
+use crate::ui::scrollbar::krate_scroll_vertical;
 
 fn render_kind_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
     kind: &mut TagInputKind,
+    width: f32,
     ui: &mut egui::Ui,
 ) {
     let selected = match kind {
@@ -22,7 +23,7 @@ fn render_kind_combo(
         TagInputKind::ReadOnlyInfo => "Info",
     };
     egui::ComboBox::from_id_salt(id)
-        .width(85.0)
+        .width(width)
         .selected_text(selected)
         .show_ui(ui, |ui| {
             ui.selectable_value(kind, TagInputKind::Text, "Text");
@@ -37,6 +38,7 @@ fn render_kind_combo(
 fn render_size_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
     size: &mut FieldSize,
+    width: f32,
     ui: &mut egui::Ui,
 ) {
     let selected = match size {
@@ -45,7 +47,7 @@ fn render_size_combo(
         FieldSize::Small => "Small",
     };
     egui::ComboBox::from_id_salt(id)
-        .width(55.0)
+        .width(width)
         .selected_text(selected)
         .show_ui(ui, |ui| {
             ui.selectable_value(size, FieldSize::Full, "Full");
@@ -54,102 +56,249 @@ fn render_size_combo(
         });
 }
 
-pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    ui.label(
-        egui::RichText::new("Customize which fields appear in the left Tag Panel, their order, and input style.")
-            .small()
-            .color(ui.visuals().weak_text_color()),
-    );
-    ui.add_space(6.0);
-
+pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ctx: &egui::Context, ui: &mut egui::Ui) {
     let len = app.settings.ui.tag_panel_fields.len();
     let mut swap_action: Option<(usize, usize)> = None;
     let mut remove_idx: Option<usize> = None;
+    let mut open_edit_modal: Option<Option<usize>> = None;
 
-    dialog_bottom_panel(ui, "opt_tag_panel_add_panel", |ui| {
-        ui.strong("Add Tag Panel Field:");
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut app.dialogs.options.tp_new_label)
-                    .desired_width(110.0)
-                    .hint_text("Label (e.g. BPM)"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut app.dialogs.options.tp_new_field)
-                    .desired_width(95.0)
-                    .hint_text("Field (e.g. BPM)"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut app.dialogs.options.tp_new_default)
-                    .desired_width(75.0)
-                    .hint_text("Default"),
-            );
-            render_kind_combo("tp_new_kind", &mut app.dialogs.options.tp_new_kind, ui);
-            render_size_combo("tp_new_size", &mut app.dialogs.options.tp_new_size, ui);
-            let can_add = !app.dialogs.options.tp_new_label.trim().is_empty()
-                && !app.dialogs.options.tp_new_field.trim().is_empty();
-            if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-                app.settings.ui.tag_panel_fields.push(TagPanelFieldDef {
-                    label: app.dialogs.options.tp_new_label.trim().to_string(),
-                    field_name: app.dialogs.options.tp_new_field.trim().to_ascii_uppercase(),
-                    kind: app.dialogs.options.tp_new_kind,
-                    size: app.dialogs.options.tp_new_size,
-                    visible: true,
-                    desired_rows: 2,
-                    default_value: app.dialogs.options.tp_new_default.trim().to_string(),
-                });
-                app.dialogs.options.tp_new_label.clear();
-                app.dialogs.options.tp_new_field.clear();
-                app.dialogs.options.tp_new_default.clear();
-                app.editor.sync_needed = true;
-            }
-            if ui.button("Reset Defaults").clicked() {
-                app.settings.ui.tag_panel_fields = default_tag_panel_fields();
-                app.editor.sync_needed = true;
-            }
-        });
-    });
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.strong("Tag Panel");
+        ui.add_space(4.0);
 
-    let list_h = (ui.available_height() - 2.0).max(120.0);
-    krate_scroll_vertical_fill(ui, "tag_panel_fields_scroll", list_h, |ui| {
-        for idx in 0..len {
-            let f = &mut app.settings.ui.tag_panel_fields[idx];
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut f.visible, "");
-                ui.add(egui::TextEdit::singleline(&mut f.label).desired_width(110.0));
-                ui.add(egui::TextEdit::singleline(&mut f.field_name).desired_width(110.0));
-                render_kind_combo(("tp_kind", idx), &mut f.kind, ui);
-                if f.kind == TagInputKind::Multiline {
-                    ui.add(egui::DragValue::new(&mut f.desired_rows).range(1..=12));
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut f.default_value)
-                        .desired_width(85.0)
-                        .hint_text("<keep>"),
-                );
-                render_size_combo(("tp_size", idx), &mut f.size, ui);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if small_icon_button(ui, IconKind::Clear, true).clicked() {
-                        remove_idx = Some(idx);
-                    }
-                    if small_icon_button(ui, IconKind::ArrowDown, idx + 1 < len).clicked() {
-                        swap_action = Some((idx, idx + 1));
-                    }
-                    if small_icon_button(ui, IconKind::ArrowUp, idx > 0).clicked() {
-                        swap_action = Some((idx, idx - 1));
+        ui.horizontal_top(|ui| {
+            let list_w = (ui.available_width() - 34.0).max(240.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_size(egui::vec2(list_w, 220.0));
+                krate_scroll_vertical(ui, "tag_panel_fields_scroll", Some(220.0), |ui| {
+                    for idx in 0..len {
+                        let f = &mut app.settings.ui.tag_panel_fields[idx];
+                        let selected = app.dialogs.options.tp_selected == Some(idx);
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut f.visible, "").changed() {
+                                app.editor.sync_needed = true;
+                            }
+                            let resp = ui.selectable_label(selected, &f.label);
+                            if resp.clicked() {
+                                app.dialogs.options.tp_selected = Some(idx);
+                            }
+                            if resp.double_clicked() {
+                                app.dialogs.options.tp_selected = Some(idx);
+                                open_edit_modal = Some(Some(idx));
+                            }
+                        });
                     }
                 });
             });
-        }
+
+            let sel = app.dialogs.options.tp_selected.filter(|&i| i < len);
+            ui.vertical(|ui| {
+                if small_icon_button(ui, IconKind::Plus, true)
+                    .on_hover_text("Add field...")
+                    .clicked()
+                {
+                    open_edit_modal = Some(None);
+                }
+                if small_icon_button(ui, IconKind::Edit, sel.is_some())
+                    .on_hover_text("Edit field...")
+                    .clicked()
+                    && let Some(i) = sel
+                {
+                    open_edit_modal = Some(Some(i));
+                }
+                if small_icon_button(ui, IconKind::Clear, sel.is_some())
+                    .on_hover_text("Remove selected field")
+                    .clicked()
+                {
+                    remove_idx = sel;
+                }
+                ui.add_space(16.0);
+                if small_icon_button(ui, IconKind::ArrowUp, sel.is_some_and(|i| i > 0))
+                    .clicked()
+                    && let Some(i) = sel
+                {
+                    swap_action = Some((i, i - 1));
+                }
+                if small_icon_button(
+                    ui,
+                    IconKind::ArrowDown,
+                    sel.is_some_and(|i| i + 1 < len),
+                )
+                .clicked()
+                    && let Some(i) = sel
+                {
+                    swap_action = Some((i, i + 1));
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.menu_button("Utils", |ui| {
+                if ui.button("Reset Defaults").clicked() {
+                    app.settings.ui.tag_panel_fields = default_tag_panel_fields();
+                    app.dialogs.options.tp_selected = None;
+                    app.editor.sync_needed = true;
+                    ui.close();
+                }
+            });
+            ui.checkbox(
+                &mut app.settings.io.display_cover_art_in_tag_panel,
+                "Display cover art",
+            );
+        });
     });
 
     if let Some((a, b)) = swap_action {
         app.settings.ui.tag_panel_fields.swap(a, b);
+        app.dialogs.options.tp_selected = Some(b);
         app.editor.sync_needed = true;
     }
     if let Some(idx) = remove_idx {
         app.settings.ui.tag_panel_fields.remove(idx);
+        app.dialogs.options.tp_selected = None;
         app.editor.sync_needed = true;
+    }
+
+    if let Some(target_idx) = open_edit_modal {
+        app.dialogs.options.tp_modal_open = true;
+        app.dialogs.options.tp_editing_idx = target_idx;
+        if let Some(i) = target_idx
+            && let Some(f) = app.settings.ui.tag_panel_fields.get(i)
+        {
+            app.dialogs.options.tp_new_field = f.field_name.clone();
+            app.dialogs.options.tp_new_label = f.label.clone();
+            app.dialogs.options.tp_new_default = f.default_value.clone();
+            app.dialogs.options.tp_new_kind = f.kind;
+            app.dialogs.options.tp_new_size = f.size;
+            app.dialogs.options.tp_new_rows = f.desired_rows;
+        } else {
+            app.dialogs.options.tp_new_field.clear();
+            app.dialogs.options.tp_new_label.clear();
+            app.dialogs.options.tp_new_default = "<keep>".to_string();
+            app.dialogs.options.tp_new_kind = TagInputKind::Text;
+            app.dialogs.options.tp_new_size = FieldSize::Full;
+            app.dialogs.options.tp_new_rows = 2;
+        }
+    }
+
+    if app.dialogs.options.tp_modal_open {
+        show_edit_field_modal(app, ctx);
     }
 }
 
+fn show_edit_field_modal(app: &mut KrateApp, ctx: &egui::Context) {
+    let mut open = true;
+    let mut save = false;
+    let mut cancel = false;
+    let title = if app.dialogs.options.tp_editing_idx.is_some() {
+        "Edit field..."
+    } else {
+        "Add field..."
+    };
+
+    egui::Window::new(title)
+        .id(egui::Id::unique("opt_tag_panel_edit_field_modal"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_width(310.0);
+            ui.label("Field:");
+            render_mp3tag_field_combo(
+                ui,
+                "tp_modal_field_combo",
+                300.0,
+                &mut app.dialogs.options.tp_new_field,
+                &[],
+                "e.g. TITLE, BPM, DISCNUMBER",
+            );
+            ui.add_space(4.0);
+            ui.label("Name:");
+            ui.add(
+                egui::TextEdit::singleline(&mut app.dialogs.options.tp_new_label)
+                    .desired_width(300.0)
+                    .hint_text("e.g. &Title"),
+            );
+            ui.add_space(4.0);
+            ui.label("Default value:");
+            render_mp3tag_field_combo(
+                ui,
+                "tp_modal_default_combo",
+                300.0,
+                &mut app.dialogs.options.tp_new_default,
+                &["<keep>", "<blank>"],
+                "<keep>",
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label("Type:");
+                    render_kind_combo(
+                        "tp_modal_kind",
+                        &mut app.dialogs.options.tp_new_kind,
+                        140.0,
+                        ui,
+                    );
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label("Size of field:");
+                    render_size_combo(
+                        "tp_modal_size",
+                        &mut app.dialogs.options.tp_new_size,
+                        140.0,
+                        ui,
+                    );
+                });
+            });
+            if app.dialogs.options.tp_new_kind == TagInputKind::Multiline {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Lines:");
+                    ui.add(egui::DragValue::new(&mut app.dialogs.options.tp_new_rows).range(1..=12));
+                });
+            }
+            ui.add_space(8.0);
+            ui.separator();
+            let can_ok = !app.dialogs.options.tp_new_field.trim().is_empty()
+                && !app.dialogs.options.tp_new_label.trim().is_empty();
+            dialog_footer(ui, |ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                if ui.add_enabled(can_ok, egui::Button::new("OK")).clicked() {
+                    save = true;
+                }
+            });
+        });
+
+    if save {
+        let def = TagPanelFieldDef {
+            label: app.dialogs.options.tp_new_label.trim().to_string(),
+            field_name: app.dialogs.options.tp_new_field.trim().to_ascii_uppercase(),
+            kind: app.dialogs.options.tp_new_kind,
+            size: app.dialogs.options.tp_new_size,
+            visible: true,
+            desired_rows: app.dialogs.options.tp_new_rows.max(1),
+            default_value: app.dialogs.options.tp_new_default.trim().to_string(),
+        };
+        if let Some(i) = app.dialogs.options.tp_editing_idx
+            && let Some(slot) = app.settings.ui.tag_panel_fields.get_mut(i)
+        {
+            let prev_vis = slot.visible;
+            *slot = def;
+            slot.visible = prev_vis;
+        } else {
+            app.settings.ui.tag_panel_fields.push(def);
+            app.dialogs.options.tp_selected =
+                Some(app.settings.ui.tag_panel_fields.len().saturating_sub(1));
+        }
+        app.editor.sync_needed = true;
+        app.dialogs.options.tp_modal_open = false;
+    } else if cancel || !open {
+        app.dialogs.options.tp_modal_open = false;
+    }
+}

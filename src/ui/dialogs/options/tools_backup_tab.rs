@@ -1,122 +1,137 @@
 use eframe::egui;
+use egui_extras::{Column, TableBuilder};
 
-use crate::core::i18n::Locale;
 use crate::core::platform::detect_portable_dir;
 use crate::core::settings::ExternalToolDef;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::{krate_scroll_vertical, krate_scroll_vertical_fill};
 
-pub(super) fn show_tools_backup_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
-    let tab_h = ui.available_height().max(200.0);
-    krate_scroll_vertical_fill(ui, "tools_backup_tab_scroll", tab_h, |ui| {
-    ui.strong("External Tools (Ctrl+1 .. Ctrl+0):");
+pub(super) fn show_tools_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let mut del_tool: Option<usize> = None;
-    krate_scroll_vertical(ui, "ext_tools_scroll", Some(110.0), |ui| {
-            for (idx, tool) in app.settings.presets.external_tools.iter().enumerate() {
-                let shortcut = if idx < 9 {
-                    format!("Ctrl+{}", idx + 1)
-                } else if idx == 9 {
-                    "Ctrl+0".to_string()
-                } else {
-                    "-".to_string()
-                };
-                ui.horizontal(|ui| {
-                    ui.label(format!("[{shortcut}] {}", tool.name));
-                    ui.label(
-                        egui::RichText::new(format!("{} {}", tool.executable, tool.args_template))
-                            .small()
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                    if small_icon_button(ui, IconKind::Clear, true).clicked() {
-                        del_tool = Some(idx);
-                    }
-                });
-            }
-        });
-    if let Some(idx) = del_tool {
-        app.settings.presets.external_tools.remove(idx);
-    }
+    let len = app.settings.presets.external_tools.len();
 
-    ui.horizontal_wrapped(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_name)
-                .desired_width(110.0)
-                .hint_text("Name (e.g. Audacity)"),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_exe)
-                .desired_width(160.0)
-                .hint_text("Executable path"),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_args)
-                .desired_width(130.0)
-                .hint_text("Args (\"%_path%\")"),
-        );
-        ui.checkbox(&mut app.dialogs.options.tool_new_all, "All selected");
-        let can_add = !app.dialogs.options.tool_new_name.trim().is_empty()
-            && !app.dialogs.options.tool_new_exe.trim().is_empty();
-        if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() {
-            app.settings.presets.external_tools.push(ExternalToolDef {
-                name: app.dialogs.options.tool_new_name.trim().to_string(),
-                executable: app.dialogs.options.tool_new_exe.trim().to_string(),
-                args_template: app.dialogs.options.tool_new_args.trim().to_string(),
-                for_all_selected: app.dialogs.options.tool_new_all,
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.strong("Tools (Ctrl+1 .. Ctrl+0)");
+        ui.add_space(4.0);
+
+        ui.horizontal_top(|ui| {
+            let table_w = (ui.available_width() - 34.0).max(240.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_size(egui::vec2(table_w, 165.0));
+                ui.set_max_size(egui::vec2(table_w, 175.0));
+                TableBuilder::new(ui)
+                    .id_salt("opt_tools_table")
+                    .striped(true)
+                    .auto_shrink([false, false])
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .column(Column::initial(95.0).at_least(60.0).clip(true))
+                    .column(Column::initial(160.0).at_least(80.0).clip(true))
+                    .column(Column::remainder().at_least(80.0).clip(true))
+                    .header(20.0, |mut hdr| {
+                        hdr.col(|ui| {
+                            ui.strong("Name");
+                        });
+                        hdr.col(|ui| {
+                            ui.strong("Path");
+                        });
+                        hdr.col(|ui| {
+                            ui.strong("Parameter");
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(20.0, len, |mut row| {
+                            let idx = row.index();
+                            let tool = &app.settings.presets.external_tools[idx];
+                            let selected = app.dialogs.options.tool_selected == Some(idx);
+                            row.set_selected(selected);
+                            row.col(|ui| {
+                                if ui.selectable_label(selected, &tool.name).clicked() {
+                                    app.dialogs.options.tool_selected = Some(idx);
+                                }
+                            });
+                            row.col(|ui| {
+                                if ui.selectable_label(selected, &tool.executable).clicked() {
+                                    app.dialogs.options.tool_selected = Some(idx);
+                                }
+                            });
+                            row.col(|ui| {
+                                if ui.selectable_label(selected, &tool.args_template).clicked() {
+                                    app.dialogs.options.tool_selected = Some(idx);
+                                }
+                            });
+                        });
+                    });
             });
-            app.dialogs.options.tool_new_name.clear();
-            app.dialogs.options.tool_new_exe.clear();
-        }
-    });
 
-    ui.add_space(8.0);
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.strong("Interface Language:");
-        egui::ComboBox::from_id_salt("locale_combo")
-            .selected_text(app.settings.ui.locale.label())
-            .show_ui(ui, |ui| {
-                for loc in Locale::ALL {
-                    ui.selectable_value(&mut app.settings.ui.locale, loc, loc.label());
+            let sel = app.dialogs.options.tool_selected.filter(|&i| i < len);
+            ui.vertical(|ui| {
+                if small_icon_button(ui, IconKind::Clear, sel.is_some())
+                    .on_hover_text("Remove selected tool")
+                    .clicked()
+                {
+                    del_tool = sel;
                 }
             });
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_name)
+                    .desired_width(105.0)
+                    .hint_text("Name"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_exe)
+                    .desired_width(160.0)
+                    .hint_text("Executable path"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.dialogs.options.tool_new_args)
+                    .desired_width(115.0)
+                    .hint_text("\"%_path%\""),
+            );
+            ui.checkbox(&mut app.dialogs.options.tool_new_all, "All selected");
+            let can_add = !app.dialogs.options.tool_new_name.trim().is_empty()
+                && !app.dialogs.options.tool_new_exe.trim().is_empty();
+            if small_icon_button(ui, IconKind::Plus, can_add)
+                .on_hover_text("Add external tool")
+                .clicked()
+            {
+                app.settings.presets.external_tools.push(ExternalToolDef {
+                    name: app.dialogs.options.tool_new_name.trim().to_string(),
+                    executable: app.dialogs.options.tool_new_exe.trim().to_string(),
+                    args_template: app.dialogs.options.tool_new_args.trim().to_string(),
+                    for_all_selected: app.dialogs.options.tool_new_all,
+                });
+                app.dialogs.options.tool_selected =
+                    Some(app.settings.presets.external_tools.len() - 1);
+                app.dialogs.options.tool_new_name.clear();
+                app.dialogs.options.tool_new_exe.clear();
+            }
+        });
     });
+
+    if let Some(idx) = del_tool {
+        app.settings.presets.external_tools.remove(idx);
+        app.dialogs.options.tool_selected = None;
+    }
+
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
         let portable_status = if let Some(p) = detect_portable_dir() {
             format!("Portable Mode ACTIVE ({})", p.display())
         } else {
-            "Standard Mode (create 'krate.portable' next to exe or pass --portable)".to_string()
+            "Standard Mode (--portable or 'krate.portable' supported)".to_string()
         };
         ui.label(
             egui::RichText::new(portable_status)
                 .small()
                 .color(ui.visuals().weak_text_color()),
         );
-    });
-    ui.add_space(6.0);
-    ui.strong("Favorite Directory (Ctrl+M):");
-    ui.horizontal(|ui| {
-        let fav_label = app
-            .settings
-            .presets
-            .favorite_directory
-            .as_deref()
-            .unwrap_or("(Not set)");
-        ui.label(
-            egui::RichText::new(fav_label)
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
-        if ui.small_button("Browse...").clicked() {
-            app.pick_favorite_directory_dialog();
-        }
-        if app.settings.presets.favorite_directory.is_some() && ui.small_button("Clear").clicked() {
-            app.settings.presets.favorite_directory = None;
-        }
         if ui.small_button("Open Config Folder").clicked() {
             app.open_config_folder();
         }
     });
-    });
 }
-

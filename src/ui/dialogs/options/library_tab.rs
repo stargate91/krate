@@ -2,70 +2,94 @@ use eframe::egui;
 
 use crate::core::platform::default_library_db_path;
 use crate::ui::KrateApp;
-use crate::ui::dialogs::dialog_bottom_panel;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical_fill;
+use crate::ui::scrollbar::krate_scroll_vertical;
 use crate::worker::WorkerCommand;
 
 pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let db_path = default_library_db_path();
-    ui.checkbox(
-        &mut app.settings.io.library_enabled,
-        "Enable SQLite Library Database Cache (faster loading & lower RAM on large collections)",
-    );
-    ui.label(
-        egui::RichText::new(format!("Database file: {}", db_path.display()))
-            .small()
-            .color(ui.visuals().weak_text_color()),
-    );
-    if let Some(st) = &app.dialogs.options.library_stats {
-        let size_kb = st.db_size_bytes as f64 / 1024.0;
-        ui.label(format!(
-            "Cached files: {}   |   Deduplicated covers: {}   |   Size: {:.1} KB",
-            st.file_count, st.cover_count, size_kb
-        ));
-    }
-    ui.add_space(6.0);
-    ui.strong("Include Directories (leave empty to cache all scanned folders):");
-
-    dialog_bottom_panel(ui, "opt_library_actions_panel", |ui| {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.strong("Library");
+        ui.add_space(4.0);
+        ui.checkbox(
+            &mut app.settings.io.library_enabled,
+            "Enable Library",
+        );
+        ui.indent("lib_include_only_indent", |ui| {
+            ui.add_enabled_ui(app.settings.io.library_enabled, |ui| {
+                ui.checkbox(
+                    &mut app.settings.io.include_only_filtered_library_dirs,
+                    "Only include these directories",
+                );
+                let mut rm_dir: Option<usize> = None;
+                let mut add_clicked = false;
+                ui.horizontal_top(|ui| {
+                    let list_w = (ui.available_width() - 34.0).max(200.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(list_w, 150.0));
+                        ui.strong("Path");
+                        ui.separator();
+                        krate_scroll_vertical(ui, "lib_include_dirs_scroll", Some(120.0), |ui| {
+                            for (idx, d) in app.settings.io.library_include_dirs.iter().enumerate()
+                            {
+                                let selected = app.dialogs.options.lib_selected_dir == Some(idx);
+                                if ui
+                                    .selectable_label(selected, d.display().to_string())
+                                    .clicked()
+                                {
+                                    app.dialogs.options.lib_selected_dir = Some(idx);
+                                }
+                            }
+                        });
+                    });
+                    ui.vertical(|ui| {
+                        if small_icon_button(ui, IconKind::Plus, true)
+                            .on_hover_text("Add folder...")
+                            .clicked()
+                        {
+                            add_clicked = true;
+                        }
+                        let has_sel = app
+                            .dialogs
+                            .options
+                            .lib_selected_dir
+                            .is_some_and(|i| i < app.settings.io.library_include_dirs.len());
+                        if small_icon_button(ui, IconKind::Clear, has_sel)
+                            .on_hover_text("Remove selected folder")
+                            .clicked()
+                        {
+                            rm_dir = app.dialogs.options.lib_selected_dir;
+                        }
+                    });
+                });
+                if add_clicked {
+                    app.add_library_include_dir_dialog();
+                }
+                if let Some(idx) = rm_dir {
+                    app.settings.io.library_include_dirs.remove(idx);
+                    app.dialogs.options.lib_selected_dir = None;
+                }
+            });
+        });
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("+ Add Folder...").clicked() {
-                app.add_library_include_dir_dialog();
-            }
-            if ui.button("Cleanup (Remove Missing)").clicked() {
+            if ui.button("Cleanup Library").clicked() {
                 app.worker.send(WorkerCommand::LibraryCleanup {
                     db_path: db_path.clone(),
                 });
             }
-            if ui.button("Clear Cache").clicked() {
-                app.worker.send(WorkerCommand::LibraryClear {
-                    db_path: db_path.clone(),
-                });
-            }
-            if ui.button("Refresh Stats").clicked() {
-                app.worker.send(WorkerCommand::LibraryRefreshStats { db_path });
+            if let Some(st) = &app.dialogs.options.library_stats {
+                let size_kb = st.db_size_bytes as f64 / 1024.0;
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} files | {} covers | {:.1} KB",
+                        st.file_count, st.cover_count, size_kb
+                    ))
+                    .small()
+                    .color(ui.visuals().weak_text_color()),
+                );
             }
         });
     });
-
-    let mut rm_dir: Option<usize> = None;
-    let dirs_h = (ui.available_height() - 2.0).max(100.0);
-    krate_scroll_vertical_fill(ui, "lib_include_dirs_scroll", dirs_h, |ui| {
-        for (idx, d) in app.settings.io.library_include_dirs.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(d.display().to_string());
-                if small_icon_button(ui, IconKind::Clear, true)
-                    .on_hover_text("Remove folder")
-                    .clicked()
-                {
-                    rm_dir = Some(idx);
-                }
-            });
-        }
-    });
-    if let Some(idx) = rm_dir {
-        app.settings.io.library_include_dirs.remove(idx);
-    }
 }
-

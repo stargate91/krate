@@ -10,8 +10,8 @@ use crate::core::export::PlaylistFormat;
 use crate::core::numbering::NumberingOptions;
 
 pub use tag_config::{
-    FieldMappingRule, Id3v2Encoding, TagConfig, TagFamily, TagFamilyFlags, TagIoSettings,
-    default_filename_char_replacements,
+    FieldMappingRule, Id3v2Encoding, StartupDirectoryMode, TagConfig, TagFamily, TagFamilyFlags,
+    TagIoSettings, default_filename_char_replacements,
 };
 pub use ui_prefs::{
     ColumnDef, ColumnId, FieldSize, GENRE_PRESETS, TagInputKind, TagPanelFieldDef, ThemeMode,
@@ -206,20 +206,27 @@ fn default_playlist_title() -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralSettings {
+    #[serde(default = "default_true_settings")]
+    pub show_dir_in_window_title: bool,
+    #[serde(default = "default_true_settings")]
+    pub auto_select_next_on_inline_edit: bool,
     pub window_title_pattern: String,
     #[serde(default = "default_true_settings")]
     pub autocomplete_in_tag_panel: bool,
     pub auto_select_files: bool,
-    pub show_in_system_tray: bool,
+    #[serde(default = "default_true_settings")]
+    pub keep_moved_files_in_list: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
+            show_dir_in_window_title: true,
+            auto_select_next_on_inline_edit: true,
             window_title_pattern: String::new(),
             autocomplete_in_tag_panel: true,
             auto_select_files: false,
-            show_in_system_tray: false,
+            keep_moved_files_in_list: true,
         }
     }
 }
@@ -231,6 +238,8 @@ pub struct MessageSettings {
     pub confirm_delete_files: bool,
     #[serde(default = "default_true_settings")]
     pub confirm_remove_tags: bool,
+    #[serde(default = "default_true_settings")]
+    pub confirm_unsaved_changes: bool,
     pub notify_after_saving_tags: bool,
     pub notify_after_removing_tags: bool,
     pub notify_after_actions: bool,
@@ -241,6 +250,7 @@ impl Default for MessageSettings {
         Self {
             confirm_delete_files: true,
             confirm_remove_tags: true,
+            confirm_unsaved_changes: true,
             notify_after_saving_tags: false,
             notify_after_removing_tags: false,
             notify_after_actions: false,

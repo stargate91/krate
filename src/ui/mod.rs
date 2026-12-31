@@ -424,7 +424,11 @@ fn show_blocking_io_progress_modal(
 impl KrateApp {
     fn handle_close_guard(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.allow_close && self.ws.dirty_count() > 0 {
+        if close_requested
+            && !self.allow_close
+            && self.ws.dirty_count() > 0
+            && self.settings.messages.confirm_unsaved_changes
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.dialogs.active = ActiveDialog::ConfirmClose;
         }
