@@ -219,75 +219,89 @@ fn show_edit_field_modal(app: &mut KrateApp, ctx: &egui::Context) {
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
+        .auto_sized()
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.set_min_width(310.0);
+            let modal_w = 316.0;
+            let col_gap = 12.0;
+            let half_w = (modal_w - col_gap) * 0.5;
+            ui.set_width(modal_w);
+            ui.spacing_mut().item_spacing.y = 4.0;
+
             ui.label("Field:");
             render_mp3tag_field_combo(
                 ui,
                 "tp_modal_field_combo",
-                300.0,
+                modal_w,
                 &mut app.dialogs.options.tp_new_field,
                 &[],
                 "e.g. TITLE, BPM, DISCNUMBER",
             );
-            ui.add_space(4.0);
+            ui.add_space(2.0);
+
             ui.label("Name:");
-            ui.add(
+            ui.add_sized(
+                egui::vec2(modal_w, 22.0),
                 egui::TextEdit::singleline(&mut app.dialogs.options.tp_new_label)
-                    .desired_width(300.0)
                     .hint_text("e.g. &Title"),
             );
-            ui.add_space(4.0);
+            ui.add_space(2.0);
+
             ui.label("Default value:");
             render_mp3tag_field_combo(
                 ui,
                 "tp_modal_default_combo",
-                300.0,
+                modal_w,
                 &mut app.dialogs.options.tp_new_default,
                 &["<keep>", "<blank>"],
                 "<keep>",
             );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
+            ui.add_space(4.0);
+
+            egui::Grid::new("tp_modal_type_size_grid")
+                .num_columns(2)
+                .spacing([col_gap, 4.0])
+                .show(ui, |ui| {
                     ui.label("Type:");
+                    ui.label("Size of field:");
+                    ui.end_row();
+
                     render_kind_combo(
                         "tp_modal_kind",
                         &mut app.dialogs.options.tp_new_kind,
-                        140.0,
+                        half_w,
                         ui,
                     );
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label("Size of field:");
                     render_size_combo(
                         "tp_modal_size",
                         &mut app.dialogs.options.tp_new_size,
-                        140.0,
+                        half_w,
                         ui,
                     );
+                    ui.end_row();
                 });
-            });
+
             if app.dialogs.options.tp_new_kind == TagInputKind::Multiline {
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.label("Lines:");
                     ui.add(egui::DragValue::new(&mut app.dialogs.options.tp_new_rows).range(1..=12));
                 });
             }
-            ui.add_space(8.0);
+
+            ui.add_space(6.0);
             ui.separator();
             let can_ok = !app.dialogs.options.tp_new_field.trim().is_empty()
                 && !app.dialogs.options.tp_new_label.trim().is_empty();
-            dialog_footer(ui, |ui| {
-                if ui.button("Cancel").clicked() {
-                    cancel = true;
-                }
-                if ui.add_enabled(can_ok, egui::Button::new("OK")).clicked() {
-                    save = true;
-                }
+            ui.allocate_ui(egui::vec2(modal_w, 26.0), |ui| {
+                dialog_footer(ui, |ui| {
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                    if ui.add_enabled(can_ok, egui::Button::new("OK")).clicked() {
+                        save = true;
+                    }
+                });
             });
         });
 
