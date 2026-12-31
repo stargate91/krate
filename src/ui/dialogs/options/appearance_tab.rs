@@ -5,7 +5,7 @@ use crate::ui::{KrateApp, apply_theme};
 
 pub(super) fn show_appearance_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Color Mode");
         ui.add_space(4.0);
         egui::ComboBox::from_id_salt("opt_color_mode_combo")
@@ -26,7 +26,7 @@ pub(super) fn show_appearance_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Appearance");
         ui.add_space(4.0);
         ui.checkbox(

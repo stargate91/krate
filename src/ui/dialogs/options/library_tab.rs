@@ -3,13 +3,13 @@ use eframe::egui;
 use crate::core::platform::default_library_db_path;
 use crate::ui::KrateApp;
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::worker::WorkerCommand;
 
 pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let db_path = default_library_db_path();
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Library");
         ui.add_space(4.0);
         ui.checkbox(
@@ -25,25 +25,55 @@ pub(super) fn show_library_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 let mut rm_dir: Option<usize> = None;
                 let mut add_clicked = false;
                 ui.horizontal_top(|ui| {
-                    let list_w = (ui.available_width() - 34.0).max(200.0);
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(list_w, 150.0));
-                        ui.strong("Path");
-                        ui.separator();
-                        krate_scroll_vertical(ui, "lib_include_dirs_scroll", Some(120.0), |ui| {
-                            for (idx, d) in app.settings.io.library_include_dirs.iter().enumerate()
-                            {
-                                let selected = app.dialogs.options.lib_selected_dir == Some(idx);
-                                if ui
-                                    .selectable_label(selected, d.display().to_string())
-                                    .clicked()
-                                {
-                                    app.dialogs.options.lib_selected_dir = Some(idx);
-                                }
-                            }
-                        });
-                    });
+                    let list_w = (ui.available_width() - 36.0).max(200.0);
+                    let list_h = 180.0;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(list_w, list_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.strong("Path");
+                                ui.separator();
+                                let inner_h = (ui.available_height() - 4.0).max(110.0);
+                                krate_scroll_vertical_fill(
+                                    ui,
+                                    "lib_include_dirs_scroll",
+                                    inner_h,
+                                    |ui| {
+                                        ui.with_layout(
+                                            egui::Layout::top_down_justified(egui::Align::Min),
+                                            |ui| {
+                                                for (idx, d) in app
+                                                    .settings
+                                                    .io
+                                                    .library_include_dirs
+                                                    .iter()
+                                                    .enumerate()
+                                                {
+                                                    let selected =
+                                                        app.dialogs.options.lib_selected_dir
+                                                            == Some(idx);
+                                                    if ui
+                                                        .selectable_label(
+                                                            selected,
+                                                            d.display().to_string(),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        app.dialogs.options.lib_selected_dir =
+                                                            Some(idx);
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                        },
+                    );
                     ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         if small_icon_button(ui, IconKind::Plus, true)
                             .on_hover_text("Add folder...")
                             .clicked()

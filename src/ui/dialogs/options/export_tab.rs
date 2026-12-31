@@ -5,7 +5,7 @@ use crate::ui::KrateApp;
 
 pub(super) fn show_export_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Export");
         ui.add_space(4.0);
         ui.horizontal(|ui| {

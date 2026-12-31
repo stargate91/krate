@@ -6,7 +6,7 @@ use crate::core::settings::{
 use crate::ui::KrateApp;
 use crate::ui::dialogs::{dialog_footer, render_mp3tag_field_combo};
 use crate::ui::icons::{IconKind, small_icon_button};
-use crate::ui::scrollbar::krate_scroll_vertical;
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 
 fn render_kind_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -63,37 +63,52 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ctx: &egui::Context, ui: &m
     let mut open_edit_modal: Option<Option<usize>> = None;
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Tag Panel");
         ui.add_space(4.0);
 
         ui.horizontal_top(|ui| {
-            let list_w = (ui.available_width() - 34.0).max(240.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_size(egui::vec2(list_w, 220.0));
-                krate_scroll_vertical(ui, "tag_panel_fields_scroll", Some(220.0), |ui| {
-                    for idx in 0..len {
-                        let f = &mut app.settings.ui.tag_panel_fields[idx];
-                        let selected = app.dialogs.options.tp_selected == Some(idx);
-                        ui.horizontal(|ui| {
-                            if ui.checkbox(&mut f.visible, "").changed() {
-                                app.editor.sync_needed = true;
-                            }
-                            let resp = ui.selectable_label(selected, &f.label);
-                            if resp.clicked() {
-                                app.dialogs.options.tp_selected = Some(idx);
-                            }
-                            if resp.double_clicked() {
-                                app.dialogs.options.tp_selected = Some(idx);
-                                open_edit_modal = Some(Some(idx));
-                            }
+            let list_w = (ui.available_width() - 36.0).max(220.0);
+            let list_h = 260.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(list_w, list_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let inner_h = (list_h - 14.0).max(160.0);
+                        krate_scroll_vertical_fill(ui, "tag_panel_fields_scroll", inner_h, |ui| {
+                            ui.with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Min),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    for idx in 0..len {
+                                        let f = &mut app.settings.ui.tag_panel_fields[idx];
+                                        let selected = app.dialogs.options.tp_selected == Some(idx);
+                                        ui.horizontal(|ui| {
+                                            if ui.checkbox(&mut f.visible, "").changed() {
+                                                app.editor.sync_needed = true;
+                                            }
+                                            let resp = ui.selectable_label(selected, &f.label);
+                                            if resp.clicked() {
+                                                app.dialogs.options.tp_selected = Some(idx);
+                                            }
+                                            if resp.double_clicked() {
+                                                app.dialogs.options.tp_selected = Some(idx);
+                                                open_edit_modal = Some(Some(idx));
+                                            }
+                                        });
+                                    }
+                                },
+                            );
                         });
-                    }
-                });
-            });
+                    });
+                },
+            );
 
             let sel = app.dialogs.options.tp_selected.filter(|&i| i < len);
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 if small_icon_button(ui, IconKind::Plus, true)
                     .on_hover_text("Add field...")
                     .clicked()
@@ -113,7 +128,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ctx: &egui::Context, ui: &m
                 {
                     remove_idx = sel;
                 }
-                ui.add_space(16.0);
+                ui.add_space(12.0);
                 if small_icon_button(ui, IconKind::ArrowUp, sel.is_some_and(|i| i > 0))
                     .clicked()
                     && let Some(i) = sel
@@ -143,6 +158,7 @@ pub(super) fn show_tag_panel_tab(app: &mut KrateApp, ctx: &egui::Context, ui: &m
                     ui.close();
                 }
             });
+            ui.add_space(8.0);
             ui.checkbox(
                 &mut app.settings.io.display_cover_art_in_tag_panel,
                 "Display cover art",

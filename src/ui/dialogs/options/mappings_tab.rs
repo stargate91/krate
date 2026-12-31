@@ -11,71 +11,80 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let len = app.settings.io.field_mappings.len();
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("User-defined field mappings");
         ui.add_space(4.0);
 
         ui.horizontal_top(|ui| {
-            let table_w = (ui.available_width() - 34.0).max(240.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_size(egui::vec2(table_w, 200.0));
-                ui.set_max_size(egui::vec2(table_w, 210.0));
-                TableBuilder::new(ui)
-                    .id_salt("opt_mappings_table")
-                    .striped(true)
-                    .auto_shrink([false, false])
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::initial(105.0).at_least(70.0).clip(true))
-                    .column(Column::initial(120.0).at_least(70.0).clip(true))
-                    .column(Column::remainder().at_least(80.0).clip(true))
-                    .header(20.0, |mut hdr| {
-                        hdr.col(|ui| {
-                            ui.strong("Tag");
-                        });
-                        hdr.col(|ui| {
-                            ui.strong("Source");
-                        });
-                        hdr.col(|ui| {
-                            ui.strong("Target");
-                        });
-                    })
-                    .body(|body| {
-                        body.rows(20.0, len, |mut row| {
-                            let idx = row.index();
-                            let rule = &app.settings.io.field_mappings[idx];
-                            let selected = app.dialogs.options.mapping_selected == Some(idx);
-                            row.set_selected(selected);
-                            row.col(|ui| {
-                                if ui.selectable_label(selected, rule.tag_family.label()).clicked()
-                                {
-                                    app.dialogs.options.mapping_selected = Some(idx);
-                                }
+            let table_w = (ui.available_width() - 36.0).max(220.0);
+            let table_h = 210.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(table_w, table_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_height(table_h - 14.0);
+                        TableBuilder::new(ui)
+                            .id_salt("opt_mappings_table")
+                            .striped(true)
+                            .auto_shrink([false, false])
+                            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                            .column(Column::initial(100.0).at_least(70.0).clip(true))
+                            .column(Column::initial(115.0).at_least(70.0).clip(true))
+                            .column(Column::remainder().at_least(80.0).clip(true))
+                            .header(20.0, |mut hdr| {
+                                hdr.col(|ui| {
+                                    ui.strong("Tag");
+                                });
+                                hdr.col(|ui| {
+                                    ui.strong("Source");
+                                });
+                                hdr.col(|ui| {
+                                    ui.strong("Target");
+                                });
+                            })
+                            .body(|body| {
+                                body.rows(20.0, len, |mut row| {
+                                    let idx = row.index();
+                                    let rule = &app.settings.io.field_mappings[idx];
+                                    let selected = app.dialogs.options.mapping_selected == Some(idx);
+                                    row.set_selected(selected);
+                                    row.col(|ui| {
+                                        if ui
+                                            .selectable_label(selected, rule.tag_family.label())
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.mapping_selected = Some(idx);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        if ui
+                                            .selectable_label(
+                                                selected,
+                                                egui::RichText::new(&rule.source_field).monospace(),
+                                            )
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.mapping_selected = Some(idx);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        if ui
+                                            .selectable_label(
+                                                selected,
+                                                egui::RichText::new(&rule.target_field).monospace(),
+                                            )
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.mapping_selected = Some(idx);
+                                        }
+                                    });
+                                });
                             });
-                            row.col(|ui| {
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        egui::RichText::new(&rule.source_field).monospace(),
-                                    )
-                                    .clicked()
-                                {
-                                    app.dialogs.options.mapping_selected = Some(idx);
-                                }
-                            });
-                            row.col(|ui| {
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        egui::RichText::new(&rule.target_field).monospace(),
-                                    )
-                                    .clicked()
-                                {
-                                    app.dialogs.options.mapping_selected = Some(idx);
-                                }
-                            });
-                        });
                     });
-            });
+                },
+            );
 
             let sel = app
                 .dialogs
@@ -83,6 +92,7 @@ pub(super) fn show_mappings_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
                 .mapping_selected
                 .filter(|&i| i < len);
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 if small_icon_button(ui, IconKind::Clear, sel.is_some())
                     .on_hover_text("Remove selected mapping")
                     .clicked()

@@ -7,7 +7,7 @@ use crate::ui::KrateApp;
 
 pub(super) fn show_tag_sources_root_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Default file name for cover art");
         ui.add_space(4.0);
         ui.add(
@@ -19,7 +19,7 @@ pub(super) fn show_tag_sources_root_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("MusicBrainz Cover Size");
         ui.add_space(4.0);
         egui::ComboBox::from_id_salt("opt_mb_cover_res")
@@ -45,7 +45,7 @@ pub(super) fn show_tag_sources_root_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
 pub(super) fn show_tag_sources_providers_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Apple Music / iTunes Store");
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -90,7 +90,7 @@ pub(super) fn show_tag_sources_providers_tab(app: &mut KrateApp, ui: &mut egui::
 
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("User Web Sources (.src / .json)");
         ui.add_space(4.0);
         ui.horizontal(|ui| {

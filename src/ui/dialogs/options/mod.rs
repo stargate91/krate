@@ -21,6 +21,7 @@ use crate::core::online_http::configure_http_client;
 use crate::core::platform::default_library_db_path;
 use crate::core::settings::{AppSettings, FieldSize, TagFamily, TagInputKind};
 use crate::ui::dialogs::{dialog_bottom_panel, dialog_footer, dialog_window};
+use crate::ui::scrollbar::{krate_scroll_vertical, krate_scroll_vertical_fill};
 use crate::ui::{ActiveDialog, KrateApp, apply_theme};
 use crate::worker::WorkerCommand;
 
@@ -168,8 +169,8 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         "options_dialog_mp3tag_v1",
         "Krate Options",
         &mut open,
-        [720.0, 500.0],
-        [620.0, 420.0],
+        [740.0, 560.0],
+        [640.0, 480.0],
     )
     .show(ctx, |ui| {
         dialog_bottom_panel(ui, "options_footer_panel", |ui| {
@@ -184,10 +185,10 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
         let total_w = ui.available_width();
-        let body_h = (ui.available_height() - 2.0).max(240.0);
+        let body_h = (ui.available_height() - 6.0).max(240.0);
         let gap = ui.spacing().item_spacing.x;
-        let nav_w = 172.0;
-        let content_w = (total_w - nav_w - gap - 2.0).max(380.0);
+        let nav_w = 166.0;
+        let content_w = (total_w - nav_w - gap - 4.0).max(380.0);
         let tokens = rack_ui::theme_tokens(ctx);
 
         ui.horizontal_top(|ui| {
@@ -196,56 +197,20 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        let inner_w = ui.available_width();
-                        let inner_h = ui.available_height().max(220.0);
-                        ui.set_min_size(egui::vec2(inner_w, inner_h));
-                        ui.spacing_mut().item_spacing.y = 1.5;
-                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                            for (tab, label) in [
-                                (OptionsTab::General, "General"),
-                                (OptionsTab::Messages, "Messages"),
-                                (OptionsTab::Files, "Files"),
-                                (OptionsTab::Directories, "Directories"),
-                                (OptionsTab::Appearance, "Appearance"),
-                            ] {
-                                ui.selectable_value(&mut app.dialogs.options.tab, tab, label);
-                            }
-                            if ui
-                                .selectable_value(
-                                    &mut app.dialogs.options.tab,
-                                    OptionsTab::Library,
-                                    "Library",
-                                )
-                                .clicked()
-                            {
-                                app.worker.send(WorkerCommand::LibraryRefreshStats {
-                                    db_path: default_library_db_path(),
-                                });
-                            }
-
-                            ui.horizontal(|ui| {
-                                let arrow = if app.dialogs.options.tags_expanded {
-                                    "v"
-                                } else {
-                                    ">"
-                                };
-                                if ui.small_button(arrow).clicked() {
-                                    app.dialogs.options.tags_expanded =
-                                        !app.dialogs.options.tags_expanded;
-                                }
-                                ui.selectable_value(
-                                    &mut app.dialogs.options.tab,
-                                    OptionsTab::Tags,
-                                    "Tags",
-                                );
-                            });
-                            if app.dialogs.options.tags_expanded {
-                                ui.indent("opt_tree_tags", |ui| {
+                        let inner_h = (body_h - 14.0).max(200.0);
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                        krate_scroll_vertical_fill(ui, "options_nav_scroll", inner_h, |ui| {
+                            ui.with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Min),
+                                |ui| {
                                     for (tab, label) in [
-                                        (OptionsTab::TagsMpeg, "Mpeg"),
-                                        (OptionsTab::TagsApe, "Ape, Mpc ..."),
-                                        (OptionsTab::TagsMapping, "Mapping"),
-                                        (OptionsTab::TagsAdvanced, "Advanced"),
+                                        (OptionsTab::General, "General"),
+                                        (OptionsTab::Messages, "Messages"),
+                                        (OptionsTab::Files, "Files"),
+                                        (OptionsTab::Directories, "Directories"),
+                                        (OptionsTab::Appearance, "Appearance"),
                                     ] {
                                         ui.selectable_value(
                                             &mut app.dialogs.options.tab,
@@ -253,46 +218,101 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                                             label,
                                         );
                                     }
-                                });
-                            }
+                                    if ui
+                                        .selectable_value(
+                                            &mut app.dialogs.options.tab,
+                                            OptionsTab::Library,
+                                            "Library",
+                                        )
+                                        .clicked()
+                                    {
+                                        app.worker.send(WorkerCommand::LibraryRefreshStats {
+                                            db_path: default_library_db_path(),
+                                        });
+                                    }
 
-                            ui.horizontal(|ui| {
-                                let arrow = if app.dialogs.options.tag_sources_expanded {
-                                    "v"
-                                } else {
-                                    ">"
-                                };
-                                if ui.small_button(arrow).clicked() {
-                                    app.dialogs.options.tag_sources_expanded =
-                                        !app.dialogs.options.tag_sources_expanded;
-                                }
-                                ui.selectable_value(
-                                    &mut app.dialogs.options.tab,
-                                    OptionsTab::TagSources,
-                                    "Tag Sources",
-                                );
-                            });
-                            if app.dialogs.options.tag_sources_expanded {
-                                ui.indent("opt_tree_ts", |ui| {
-                                    ui.selectable_value(
-                                        &mut app.dialogs.options.tab,
-                                        OptionsTab::TagSourcesProviders,
-                                        "Online Providers",
-                                    );
-                                });
-                            }
+                                    ui.horizontal(|ui| {
+                                        let arrow = if app.dialogs.options.tags_expanded {
+                                            "v"
+                                        } else {
+                                            ">"
+                                        };
+                                        if ui
+                                            .add(egui::Button::new(arrow).frame(false))
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.tags_expanded =
+                                                !app.dialogs.options.tags_expanded;
+                                        }
+                                        ui.selectable_value(
+                                            &mut app.dialogs.options.tab,
+                                            OptionsTab::Tags,
+                                            "Tags",
+                                        );
+                                    });
+                                    if app.dialogs.options.tags_expanded {
+                                        ui.indent("opt_tree_tags", |ui| {
+                                            for (tab, label) in [
+                                                (OptionsTab::TagsMpeg, "Mpeg"),
+                                                (OptionsTab::TagsApe, "Ape, Mpc ..."),
+                                                (OptionsTab::TagsMapping, "Mapping"),
+                                                (OptionsTab::TagsAdvanced, "Advanced"),
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut app.dialogs.options.tab,
+                                                    tab,
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                    }
 
-                            for (tab, label) in [
-                                (OptionsTab::TagPanel, "Tag Panel"),
-                                (OptionsTab::Genres, "Genres"),
-                                (OptionsTab::Playlist, "Playlist"),
-                                (OptionsTab::Export, "Export"),
-                                (OptionsTab::Tools, "Tools"),
-                                (OptionsTab::Networking, "Networking"),
-                                (OptionsTab::Language, "Language"),
-                            ] {
-                                ui.selectable_value(&mut app.dialogs.options.tab, tab, label);
-                            }
+                                    ui.horizontal(|ui| {
+                                        let arrow = if app.dialogs.options.tag_sources_expanded {
+                                            "v"
+                                        } else {
+                                            ">"
+                                        };
+                                        if ui
+                                            .add(egui::Button::new(arrow).frame(false))
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.tag_sources_expanded =
+                                                !app.dialogs.options.tag_sources_expanded;
+                                        }
+                                        ui.selectable_value(
+                                            &mut app.dialogs.options.tab,
+                                            OptionsTab::TagSources,
+                                            "Tag Sources",
+                                        );
+                                    });
+                                    if app.dialogs.options.tag_sources_expanded {
+                                        ui.indent("opt_tree_ts", |ui| {
+                                            ui.selectable_value(
+                                                &mut app.dialogs.options.tab,
+                                                OptionsTab::TagSourcesProviders,
+                                                "Online Providers",
+                                            );
+                                        });
+                                    }
+
+                                    for (tab, label) in [
+                                        (OptionsTab::TagPanel, "Tag Panel"),
+                                        (OptionsTab::Genres, "Genres"),
+                                        (OptionsTab::Playlist, "Playlist"),
+                                        (OptionsTab::Export, "Export"),
+                                        (OptionsTab::Tools, "Tools"),
+                                        (OptionsTab::Networking, "Networking"),
+                                        (OptionsTab::Language, "Language"),
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut app.dialogs.options.tab,
+                                            tab,
+                                            label,
+                                        );
+                                    }
+                                },
+                            );
                         });
                     });
                 },
@@ -302,6 +322,7 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                 egui::vec2(content_w, body_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
+                    ui.set_max_width(content_w);
                     let banner_fill = tokens.accent.gamma_multiply(0.32);
                     egui::Frame::new()
                         .fill(banner_fill)
@@ -313,30 +334,34 @@ pub fn show_options_dialog(app: &mut KrateApp, ctx: &egui::Context) {
                         });
                     ui.add_space(6.0);
 
-                    match app.dialogs.options.tab {
-                        OptionsTab::General => show_general_tab(app, ui),
-                        OptionsTab::Messages => show_messages_tab(app, ui),
-                        OptionsTab::Files => show_files_tab(app, ui),
-                        OptionsTab::Directories => show_directories_tab(app, ui),
-                        OptionsTab::Appearance => show_appearance_tab(app, ui),
-                        OptionsTab::Library => show_library_tab(app, ui),
-                        OptionsTab::Tags => show_tags_root_tab(app, ui),
-                        OptionsTab::TagsMpeg => show_tags_mpeg_tab(app, ui),
-                        OptionsTab::TagsApe => show_tags_ape_tab(app, ui),
-                        OptionsTab::TagsMapping => show_mappings_tab(app, ui),
-                        OptionsTab::TagsAdvanced => show_tags_advanced_tab(app, ui),
-                        OptionsTab::TagSources => show_tag_sources_root_tab(app, ui),
-                        OptionsTab::TagSourcesProviders => {
-                            show_tag_sources_providers_tab(app, ui);
+                    let scroll_h = (ui.available_height() - 2.0).max(160.0);
+                    krate_scroll_vertical(ui, "options_content_scroll", Some(scroll_h), |ui| {
+                        ui.set_max_width(ui.available_width());
+                        match app.dialogs.options.tab {
+                            OptionsTab::General => show_general_tab(app, ui),
+                            OptionsTab::Messages => show_messages_tab(app, ui),
+                            OptionsTab::Files => show_files_tab(app, ui),
+                            OptionsTab::Directories => show_directories_tab(app, ui),
+                            OptionsTab::Appearance => show_appearance_tab(app, ui),
+                            OptionsTab::Library => show_library_tab(app, ui),
+                            OptionsTab::Tags => show_tags_root_tab(app, ui),
+                            OptionsTab::TagsMpeg => show_tags_mpeg_tab(app, ui),
+                            OptionsTab::TagsApe => show_tags_ape_tab(app, ui),
+                            OptionsTab::TagsMapping => show_mappings_tab(app, ui),
+                            OptionsTab::TagsAdvanced => show_tags_advanced_tab(app, ui),
+                            OptionsTab::TagSources => show_tag_sources_root_tab(app, ui),
+                            OptionsTab::TagSourcesProviders => {
+                                show_tag_sources_providers_tab(app, ui);
+                            }
+                            OptionsTab::TagPanel => show_tag_panel_tab(app, ctx, ui),
+                            OptionsTab::Genres => show_genres_tab(app, ui),
+                            OptionsTab::Playlist => show_playlist_tab(app, ui),
+                            OptionsTab::Export => show_export_tab(app, ui),
+                            OptionsTab::Tools => show_tools_tab(app, ui),
+                            OptionsTab::Networking => show_networking_tab(app, ui),
+                            OptionsTab::Language => show_language_tab(app, ui),
                         }
-                        OptionsTab::TagPanel => show_tag_panel_tab(app, ctx, ui),
-                        OptionsTab::Genres => show_genres_tab(app, ui),
-                        OptionsTab::Playlist => show_playlist_tab(app, ui),
-                        OptionsTab::Export => show_export_tab(app, ui),
-                        OptionsTab::Tools => show_tools_tab(app, ui),
-                        OptionsTab::Networking => show_networking_tab(app, ui),
-                        OptionsTab::Language => show_language_tab(app, ui),
-                    }
+                    });
                 },
             );
         });

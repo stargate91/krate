@@ -11,61 +11,73 @@ pub(super) fn show_tools_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     let len = app.settings.presets.external_tools.len();
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Tools (Ctrl+1 .. Ctrl+0)");
         ui.add_space(4.0);
 
         ui.horizontal_top(|ui| {
-            let table_w = (ui.available_width() - 34.0).max(240.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_size(egui::vec2(table_w, 165.0));
-                ui.set_max_size(egui::vec2(table_w, 175.0));
-                TableBuilder::new(ui)
-                    .id_salt("opt_tools_table")
-                    .striped(true)
-                    .auto_shrink([false, false])
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::initial(95.0).at_least(60.0).clip(true))
-                    .column(Column::initial(160.0).at_least(80.0).clip(true))
-                    .column(Column::remainder().at_least(80.0).clip(true))
-                    .header(20.0, |mut hdr| {
-                        hdr.col(|ui| {
-                            ui.strong("Name");
-                        });
-                        hdr.col(|ui| {
-                            ui.strong("Path");
-                        });
-                        hdr.col(|ui| {
-                            ui.strong("Parameter");
-                        });
-                    })
-                    .body(|body| {
-                        body.rows(20.0, len, |mut row| {
-                            let idx = row.index();
-                            let tool = &app.settings.presets.external_tools[idx];
-                            let selected = app.dialogs.options.tool_selected == Some(idx);
-                            row.set_selected(selected);
-                            row.col(|ui| {
-                                if ui.selectable_label(selected, &tool.name).clicked() {
-                                    app.dialogs.options.tool_selected = Some(idx);
-                                }
+            let table_w = (ui.available_width() - 36.0).max(220.0);
+            let table_h = 175.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(table_w, table_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_height(table_h - 14.0);
+                        TableBuilder::new(ui)
+                            .id_salt("opt_tools_table")
+                            .striped(true)
+                            .auto_shrink([false, false])
+                            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                            .column(Column::initial(95.0).at_least(60.0).clip(true))
+                            .column(Column::initial(160.0).at_least(80.0).clip(true))
+                            .column(Column::remainder().at_least(80.0).clip(true))
+                            .header(20.0, |mut hdr| {
+                                hdr.col(|ui| {
+                                    ui.strong("Name");
+                                });
+                                hdr.col(|ui| {
+                                    ui.strong("Path");
+                                });
+                                hdr.col(|ui| {
+                                    ui.strong("Parameter");
+                                });
+                            })
+                            .body(|body| {
+                                body.rows(20.0, len, |mut row| {
+                                    let idx = row.index();
+                                    let tool = &app.settings.presets.external_tools[idx];
+                                    let selected = app.dialogs.options.tool_selected == Some(idx);
+                                    row.set_selected(selected);
+                                    row.col(|ui| {
+                                        if ui.selectable_label(selected, &tool.name).clicked() {
+                                            app.dialogs.options.tool_selected = Some(idx);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        if ui.selectable_label(selected, &tool.executable).clicked()
+                                        {
+                                            app.dialogs.options.tool_selected = Some(idx);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        if ui
+                                            .selectable_label(selected, &tool.args_template)
+                                            .clicked()
+                                        {
+                                            app.dialogs.options.tool_selected = Some(idx);
+                                        }
+                                    });
+                                });
                             });
-                            row.col(|ui| {
-                                if ui.selectable_label(selected, &tool.executable).clicked() {
-                                    app.dialogs.options.tool_selected = Some(idx);
-                                }
-                            });
-                            row.col(|ui| {
-                                if ui.selectable_label(selected, &tool.args_template).clicked() {
-                                    app.dialogs.options.tool_selected = Some(idx);
-                                }
-                            });
-                        });
                     });
-            });
+                },
+            );
 
             let sel = app.dialogs.options.tool_selected.filter(|&i| i < len);
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 if small_icon_button(ui, IconKind::Clear, sel.is_some())
                     .on_hover_text("Remove selected tool")
                     .clicked()

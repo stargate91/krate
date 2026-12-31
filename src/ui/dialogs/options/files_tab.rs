@@ -5,7 +5,7 @@ use crate::ui::KrateApp;
 
 pub(super) fn show_files_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Rename Files from Tags");
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -36,7 +36,7 @@ pub(super) fn show_files_tab(app: &mut KrateApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.strong("Write Files");
         ui.add_space(4.0);
         ui.checkbox(
