@@ -61,18 +61,28 @@ pub(super) fn render_table_header(
             .map(|id| s.column_label(id))
             .unwrap_or(col_def.name.as_str());
         let label = format!("{col_title}{arrow}");
-        let (col_rect, _) = header.col(|ui| {
+        let (_, col_resp) = header.col(|ui| {
             ui.add(egui::Label::new(egui::RichText::new(&label).strong()).selectable(false));
         });
         header_rects.push(HeaderRect {
             col_i,
             col_id: col_def.id.clone(),
             label,
-            rect: col_rect,
+            rect: col_resp.rect,
         });
     }
     header_rects
 }
+
+#[derive(Clone, Debug)]
+struct ResizeAnchor {
+    col_id: String,
+    start_x: f32,
+    start_width: f32,
+}
+
+const RESIZE_HALF_HIT: f32 = 5.0;
+const MIN_COL_WIDTH: f32 = 40.0;
 
 pub(super) fn handle_header_interactions(
     ui: &mut egui::Ui,
@@ -92,6 +102,15 @@ pub(super) fn handle_header_interactions(
     let mut resized_widths: Vec<(usize, f32)> = Vec::new();
     let mut reordered_col: Option<(usize, usize)> = None;
     let mut toggle_col_idx: Option<usize> = None;
+    let anchor_id = ui.make_persistent_id("col_resize_anchor");
+    let mut resize_anchor: Option<ResizeAnchor> = ui
+        .ctx()
+        .data(|d| d.get_temp::<ResizeAnchor>(anchor_id));
+    let pointer_x = ui
+        .ctx()
+        .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+        .map(|p| p.x);
+    let mut any_resize_active = false;
 
     let mut has_right_resize = vec![false; header_rects.len()];
     for (c_idx, hr) in header_rects
@@ -99,18 +118,20 @@ pub(super) fn handle_header_interactions(
         .enumerate()
         .take(header_rects.len().saturating_sub(1))
     {
-        if table_bounds.x_range().contains(hr.rect.right()) {
+        let next_left = header_rects[c_idx + 1].rect.left();
+        let divider_x = (hr.rect.right() + next_left) * 0.5;
+        if table_bounds.x_range().contains(divider_x) {
             ui.painter().vline(
-                hr.rect.right(),
-                (hr.rect.top() + 4.0)..=(hr.rect.bottom() - 4.0),
+                divider_x,
+                hr.rect.y_range(),
                 egui::Stroke::new(1.0, tokens.border_subtle),
             );
         }
         let col_def = &column_defs[hr.col_i];
         has_right_resize[c_idx] = true;
         let handle_rect = egui::Rect::from_min_max(
-            egui::pos2(hr.rect.right() - 4.0, hr.rect.top()),
-            egui::pos2(hr.rect.right() + 4.0, hr.rect.bottom()),
+            egui::pos2(divider_x - RESIZE_HALF_HIT, hr.rect.top()),
+            egui::pos2(divider_x + RESIZE_HALF_HIT, hr.rect.bottom()),
         )
         .intersect(table_bounds);
         if handle_rect.is_positive() {
@@ -119,30 +140,70 @@ pub(super) fn handle_header_interactions(
                 ui.make_persistent_id(("col_resize", &hr.col_id)),
                 egui::Sense::drag(),
             );
-            if resize_resp.hovered() || resize_resp.dragged() {
+            if resize_resp.drag_started()
+                && let Some(px) = pointer_x
+            {
+                resize_anchor = Some(ResizeAnchor {
+                    col_id: hr.col_id.clone(),
+                    start_x: px,
+                    start_width: col_def.width.max(MIN_COL_WIDTH),
+                });
+            }
+            let is_this_resizing = resize_resp.dragged()
+                && resize_anchor
+                    .as_ref()
+                    .is_some_and(|a| a.col_id == hr.col_id);
+            if resize_resp.hovered() || is_this_resizing {
+                any_resize_active = true;
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                let guide_bottom = if is_this_resizing {
+                    table_bounds.bottom()
+                } else {
+                    hr.rect.bottom()
+                };
                 ui.painter().vline(
-                    hr.rect.right(),
-                    hr.rect.y_range(),
+                    divider_x,
+                    hr.rect.top()..=guide_bottom,
                     egui::Stroke::new(2.0, tokens.accent),
                 );
             }
-            if resize_resp.dragged() {
-                let dx = resize_resp.drag_delta().x;
-                if dx.abs() > 0.0 {
-                    resized_widths.push((hr.col_i, (col_def.width + dx).max(40.0)));
+            if is_this_resizing {
+                if let (Some(anchor), Some(px)) = (resize_anchor.as_ref(), pointer_x) {
+                    let new_w = (anchor.start_width + (px - anchor.start_x)).max(MIN_COL_WIDTH);
+                    if (new_w - col_def.width).abs() > f32::EPSILON {
+                        resized_widths.push((hr.col_i, new_w));
+                    }
                 }
+            } else if resize_resp.drag_stopped()
+                && resize_anchor
+                    .as_ref()
+                    .is_some_and(|a| a.col_id == hr.col_id)
+            {
+                resize_anchor = None;
             }
         }
     }
+    if !ui.ctx().input(|i| i.pointer.primary_down()) {
+        resize_anchor = None;
+    }
+    ui.ctx().data_mut(|d| match resize_anchor {
+        Some(a) => {
+            d.insert_temp(anchor_id, a);
+        }
+        None => d.remove::<ResizeAnchor>(anchor_id),
+    });
 
     for (c_idx, hr) in header_rects.iter().enumerate() {
         let left_pad = if c_idx > 0 && has_right_resize[c_idx - 1] {
-            4.0
+            RESIZE_HALF_HIT
         } else {
             0.0
         };
-        let right_pad = if has_right_resize[c_idx] { 4.0 } else { 0.0 };
+        let right_pad = if has_right_resize[c_idx] {
+            RESIZE_HALF_HIT
+        } else {
+            0.0
+        };
         let cell_rect = egui::Rect::from_min_max(
             egui::pos2(hr.rect.left() + left_pad, hr.rect.top()),
             egui::pos2(hr.rect.right() - right_pad, hr.rect.bottom()),
@@ -156,21 +217,25 @@ pub(super) fn handle_header_interactions(
             ui.make_persistent_id(("col_hdr_drag", &hr.col_id)),
             egui::Sense::click_and_drag(),
         );
-        if hdr_resp.hovered() && dragging_col_id.is_none() {
+        if hdr_resp.hovered() && dragging_col_id.is_none() && !any_resize_active {
             ui.painter().rect_filled(
                 hr.rect.intersect(table_bounds),
                 2.0,
                 tokens.accent.gamma_multiply(0.08),
             );
         }
-        if hdr_resp.drag_started() {
+        if hdr_resp.drag_started() && !any_resize_active {
             *dragging_col_id = Some(hr.col_id.clone());
-        } else if hdr_resp.clicked() && dragging_col_id.is_none() {
+        } else if hdr_resp.clicked() && dragging_col_id.is_none() && !any_resize_active {
             outcome.sort_col_idx = Some(hr.col_i);
         }
-        let hdr_resp = hdr_resp.on_hover_text(
-            "Click to sort (Shift+Click multi-sort) • Drag header to reorder • Right-click to toggle columns",
-        );
+        let hdr_resp = if any_resize_active {
+            hdr_resp
+        } else {
+            hdr_resp.on_hover_text(
+                "Click to sort (Shift+Click multi-sort) • Drag header to reorder • Right-click to toggle columns",
+            )
+        };
         hdr_resp.context_menu(|ui| {
             ui.set_min_width(180.0);
             let visible_count = column_defs.iter().filter(|c| c.visible).count();
