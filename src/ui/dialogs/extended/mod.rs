@@ -9,6 +9,7 @@ use crate::ui::dialogs::{
     dialog_window,
 };
 use crate::ui::icons::{IconKind, small_icon_button};
+use crate::ui::scrollbar::krate_scroll_vertical_fill;
 use crate::ui::{ActiveDialog, KrateApp};
 
 use cover_panel::render_extended_cover_panel;
@@ -77,11 +78,11 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
 
     dialog_window(
         ctx,
-        "extended_tags_window_v2",
+        "extended_tags_window_v3",
         win_title,
         &mut open,
         [760.0, 440.0],
-        [580.0, 320.0],
+        [560.0, 320.0],
     )
     .show(ctx, |ui| {
         dialog_bottom_panel(ui, "extended_tags_footer_panel", |ui| {
@@ -110,63 +111,44 @@ pub fn show_extended_tags(app: &mut KrateApp, ctx: &egui::Context) {
         });
 
         let total_w = ui.available_width();
-        let body_h = (ui.available_height() - 2.0).max(200.0);
-        let gap = 10.0;
-        let right_w = 216.0;
-        let left_w = (total_w - right_w - gap).max(320.0);
-        let tokens = rack_ui::theme_tokens(ctx);
+        let body_h = (ui.available_height() - 4.0).max(200.0);
+        let col_gap = 14.0;
+        let cover_col_w = 192.0;
+        let meta_col_w = (total_w - cover_col_w - col_gap).max(280.0);
 
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().item_spacing.x = col_gap;
 
-            // Left: Metadata group box
+            // Left: Metadata (flat — no redundant group frame around the list box)
             ui.allocate_ui_with_layout(
-                egui::vec2(left_w, body_h),
+                egui::vec2(meta_col_w, body_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    egui::Frame::group(ui.style())
-                        .inner_margin(egui::Margin::same(8))
-                        .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-                        .show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(
-                                ui.available_width(),
-                                (body_h - 18.0).max(160.0),
-                            ));
-                            ui.label(
-                                egui::RichText::new("Metadata")
-                                    .small()
-                                    .strong()
-                                    .color(ui.visuals().weak_text_color()),
-                            );
-                            ui.add_space(4.0);
-                            render_metadata_panel(&mut app.dialogs.extended, ui);
-                        });
+                    ui.label(
+                        egui::RichText::new("Metadata")
+                            .small()
+                            .strong()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    ui.add_space(4.0);
+                    render_metadata_panel(&mut app.dialogs.extended, ui);
                 },
             );
 
-            // Right: Cover group box
+            // Right: Cover (flat — thumbnail + 3 icon buttons directly on window surface)
             ui.allocate_ui_with_layout(
-                egui::vec2(right_w, body_h),
+                egui::vec2(cover_col_w, body_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    egui::Frame::group(ui.style())
-                        .inner_margin(egui::Margin::same(8))
-                        .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-                        .show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(
-                                ui.available_width(),
-                                (body_h - 18.0).max(160.0),
-                            ));
-                            ui.label(
-                                egui::RichText::new("Cover")
-                                    .small()
-                                    .strong()
-                                    .color(ui.visuals().weak_text_color()),
-                            );
-                            ui.add_space(4.0);
-                            cover_action =
-                                render_extended_cover_panel(&mut app.dialogs.extended, ctx, ui);
-                        });
+                    ui.label(
+                        egui::RichText::new("Cover")
+                            .small()
+                            .strong()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    ui.add_space(4.0);
+                    cover_action =
+                        render_extended_cover_panel(&mut app.dialogs.extended, ctx, ui);
                 },
             );
         });
@@ -194,146 +176,172 @@ fn render_metadata_panel(ext: &mut ExtendedTagsDialogState, ui: &mut egui::Ui) {
 
     // Keep selected row valid
     if let Some(ref sel) = ext.selected_row
-        && !rows.iter().any(|r| &r.key == &sel.0 && r.occ == sel.1)
+        && !rows.iter().any(|r| r.key == sel.0 && r.occ == sel.1)
     {
         ext.selected_row = None;
     }
     let has_selection = ext.selected_row.is_some();
 
     let list_h = ui.available_height().max(120.0);
-    let btn_strip_w = 26.0;
-    let list_w = (ui.available_width() - btn_strip_w - 6.0).max(180.0);
+    let btn_strip_w = 28.0;
+    let strip_gap = 6.0;
+    let list_w = (ui.available_width() - btn_strip_w - strip_gap).max(180.0);
 
     let mut open_add = false;
     let mut open_edit_sel = false;
     let mut remove_sel = false;
 
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = strip_gap;
 
-        // Clean bordered 2-column field list (plain text rows, no inline inputs)
-        egui::Frame::NONE
-            .fill(ui.visuals().extreme_bg_color)
-            .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-            .corner_radius(2.0)
-            .inner_margin(egui::Margin::same(2))
-            .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(list_w, list_h));
-                ui.set_max_width(list_w);
-                egui::ScrollArea::vertical()
-                    .id_salt("extended_metadata_scroll")
-                    .auto_shrink([false, false])
-                    .max_height(list_h - 4.0)
+        // Explicit top-down layout so rows always stack vertically inside the bordered list box.
+        ui.allocate_ui_with_layout(
+            egui::vec2(list_w, list_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::NONE
+                    .fill(ui.visuals().extreme_bg_color)
+                    .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::same(2))
                     .show(ui, |ui| {
-                        if rows.is_empty() {
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new("No metadata fields.")
-                                        .small()
-                                        .color(ui.visuals().weak_text_color()),
-                                );
+                        let inner_w = (list_w - 6.0).max(160.0);
+                        let inner_h = (list_h - 6.0).max(100.0);
+                        ui.set_width(inner_w);
+                        ui.set_min_height(inner_h);
+                        krate_scroll_vertical_fill(
+                            ui,
+                            "extended_metadata_scroll",
+                            inner_h,
+                            |ui| {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    if rows.is_empty() {
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(6.0);
+                                            ui.label(
+                                                egui::RichText::new("No metadata fields.")
+                                                    .small()
+                                                    .color(ui.visuals().weak_text_color()),
+                                            );
+                                        });
+                                        return;
+                                    }
+
+                                    let avail = ui.available_width();
+                                    let key_col_w = (avail * 0.28).clamp(105.0, 165.0);
+                                    let row_h = 21.0;
+
+                                    for r in &rows {
+                                        let is_sel = ext
+                                            .selected_row
+                                            .as_ref()
+                                            .is_some_and(|(k, o)| k == &r.key && *o == r.occ);
+                                        let (row_rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(avail, row_h),
+                                            egui::Sense::click(),
+                                        );
+                                        if is_sel {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                1.0,
+                                                tokens.accent.gamma_multiply(0.24),
+                                            );
+                                        } else if resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                1.0,
+                                                ui.visuals()
+                                                    .widgets
+                                                    .hovered
+                                                    .bg_fill
+                                                    .gamma_multiply(0.5),
+                                            );
+                                        }
+
+                                        let key_rect = egui::Rect::from_min_max(
+                                            egui::pos2(row_rect.left() + 6.0, row_rect.top()),
+                                            egui::pos2(
+                                                row_rect.left() + key_col_w - 4.0,
+                                                row_rect.bottom(),
+                                            ),
+                                        );
+                                        let val_rect = egui::Rect::from_min_max(
+                                            egui::pos2(
+                                                row_rect.left() + key_col_w + 4.0,
+                                                row_rect.top(),
+                                            ),
+                                            egui::pos2(row_rect.right() - 6.0, row_rect.bottom()),
+                                        );
+
+                                        let text_col = ui.visuals().text_color();
+                                        let val_text = single_line_preview(&r.value);
+                                        let val_col = if r.is_keep {
+                                            tokens.warn
+                                        } else {
+                                            text_col
+                                        };
+
+                                        ui.painter()
+                                            .with_clip_rect(key_rect)
+                                            .text(
+                                                egui::pos2(key_rect.left(), key_rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                &r.key,
+                                                egui::FontId::proportional(12.0),
+                                                text_col,
+                                            );
+                                        ui.painter()
+                                            .with_clip_rect(val_rect)
+                                            .text(
+                                                egui::pos2(val_rect.left(), val_rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                val_text,
+                                                egui::FontId::proportional(12.0),
+                                                val_col,
+                                            );
+
+                                        if resp.clicked() {
+                                            ext.selected_row = Some((r.key.clone(), r.occ));
+                                        }
+                                        if resp.double_clicked() {
+                                            ext.selected_row = Some((r.key.clone(), r.occ));
+                                            open_edit_sel = true;
+                                        }
+                                    }
+                                });
                             });
-                            return;
-                        }
-
-                        let avail = ui.available_width();
-                        let key_col_w = (avail * 0.28).clamp(105.0, 165.0);
-                        let row_h = 20.0;
-
-                        for r in &rows {
-                            let is_sel = ext
-                                .selected_row
-                                .as_ref()
-                                .is_some_and(|(k, o)| k == &r.key && *o == r.occ);
-                            let (row_rect, resp) = ui.allocate_exact_size(
-                                egui::vec2(avail, row_h),
-                                egui::Sense::click(),
-                            );
-                            if is_sel {
-                                ui.painter().rect_filled(
-                                    row_rect,
-                                    1.0,
-                                    tokens.accent.gamma_multiply(0.24),
-                                );
-                            } else if resp.hovered() {
-                                ui.painter().rect_filled(
-                                    row_rect,
-                                    1.0,
-                                    ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.5),
-                                );
-                            }
-
-                            let key_rect = egui::Rect::from_min_max(
-                                egui::pos2(row_rect.left() + 6.0, row_rect.top()),
-                                egui::pos2(row_rect.left() + key_col_w - 4.0, row_rect.bottom()),
-                            );
-                            let val_rect = egui::Rect::from_min_max(
-                                egui::pos2(row_rect.left() + key_col_w + 4.0, row_rect.top()),
-                                egui::pos2(row_rect.right() - 6.0, row_rect.bottom()),
-                            );
-
-                            let text_col = ui.visuals().text_color();
-                            let val_text = single_line_preview(&r.value);
-                            let val_col = if r.is_keep {
-                                tokens.warn
-                            } else {
-                                text_col
-                            };
-
-                            ui.painter()
-                                .with_clip_rect(key_rect)
-                                .text(
-                                    egui::pos2(key_rect.left(), key_rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    &r.key,
-                                    egui::FontId::proportional(12.0),
-                                    text_col,
-                                );
-                            ui.painter()
-                                .with_clip_rect(val_rect)
-                                .text(
-                                    egui::pos2(val_rect.left(), val_rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    val_text,
-                                    egui::FontId::proportional(12.0),
-                                    val_col,
-                                );
-
-                            if resp.clicked() {
-                                ext.selected_row = Some((r.key.clone(), r.occ));
-                            }
-                            if resp.double_clicked() {
-                                ext.selected_row = Some((r.key.clone(), r.occ));
-                                open_edit_sel = true;
-                            }
-                        }
                     });
-            });
+            },
+        );
 
         // Vertical strip of 3 compact icon buttons (Add / Edit / Remove)
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            if small_icon_button(ui, IconKind::Plus, true)
-                .on_hover_text("Add field...")
-                .clicked()
-            {
-                open_add = true;
-            }
-            if small_icon_button(ui, IconKind::Edit, has_selection)
-                .on_hover_text("Edit field...")
-                .clicked()
-            {
-                open_edit_sel = true;
-            }
-            if small_icon_button(ui, IconKind::Clear, has_selection)
-                .on_hover_text("Remove field")
-                .clicked()
-            {
-                remove_sel = true;
-            }
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(btn_strip_w, list_h),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if small_icon_button(ui, IconKind::Plus, true)
+                    .on_hover_text("Add field...")
+                    .clicked()
+                {
+                    open_add = true;
+                }
+                if small_icon_button(ui, IconKind::Edit, has_selection)
+                    .on_hover_text("Edit field...")
+                    .clicked()
+                {
+                    open_edit_sel = true;
+                }
+                if small_icon_button(ui, IconKind::Clear, has_selection)
+                    .on_hover_text("Remove field")
+                    .clicked()
+                {
+                    remove_sel = true;
+                }
+            },
+        );
     });
 
     // Keyboard shortcuts when edit popup is not open
