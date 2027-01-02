@@ -11,7 +11,7 @@ use crate::core::numbering::NumberingOptions;
 
 pub use tag_config::{
     FieldMappingRule, Id3v2Encoding, StartupDirectoryMode, TagConfig, TagFamily, TagFamilyFlags,
-    TagIoSettings, default_filename_char_replacements,
+    TagIoSettings, default_field_mappings, default_filename_char_replacements,
 };
 pub use ui_prefs::{
     ColumnDef, ColumnId, FieldSize, GENRE_PRESETS, TagInputKind, TagPanelFieldDef, ThemeMode,

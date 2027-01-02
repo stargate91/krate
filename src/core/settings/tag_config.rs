@@ -139,6 +139,27 @@ pub struct FieldMappingRule {
     pub target_field: String,
 }
 
+/// Default Vorbis/FLAC field mappings matching Mp3tag's standard mapping table.
+pub fn default_field_mappings() -> Vec<FieldMappingRule> {
+    vec![
+        FieldMappingRule {
+            tag_family: TagFamily::Vorbis,
+            source_field: "DATE".to_string(),
+            target_field: "YEAR".to_string(),
+        },
+        FieldMappingRule {
+            tag_family: TagFamily::Vorbis,
+            source_field: "ORGANIZATION".to_string(),
+            target_field: "PUBLISHER".to_string(),
+        },
+        FieldMappingRule {
+            tag_family: TagFamily::Vorbis,
+            source_field: "TRACKNUMBER".to_string(),
+            target_field: "TRACK".to_string(),
+        },
+    ]
+}
+
 pub fn default_filename_char_replacements() -> Vec<(String, String)> {
     ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
         .into_iter()
@@ -221,7 +242,7 @@ impl Default for TagIoSettings {
                 ..TagConfig::default()
             },
             preserve_mtime: false,
-            field_mappings: Vec::new(),
+            field_mappings: default_field_mappings(),
             filename_char_replacements: default_filename_char_replacements(),
             scan_subdirectories: true,
             list_chapters_as_files: false,

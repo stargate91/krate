@@ -217,10 +217,16 @@ pub(super) fn populate_generic_tag(
 
     let mut unmapped_custom: Vec<(String, Vec<String>)> = Vec::new();
     for key_name in keys_to_sync {
-        let raw_target = family
-            .and_then(|fam| reverse_map_field(fam, &key_name, rules))
-            .unwrap_or(&key_name);
+        let reverse_mapped = family.and_then(|fam| reverse_map_field(fam, &key_name, rules));
+        let raw_target = reverse_mapped.unwrap_or(&key_name);
         let vals = tags.extra.get(&key_name).cloned().unwrap_or_default();
+
+        // When an explicit FieldMappingRule picks a raw source key (e.g. Vorbis ORGANIZATION),
+        // write that exact key name rather than letting lofty collapse it to another alias (e.g. LABEL).
+        if reverse_mapped.is_some() && tag_type == TagType::VorbisComments {
+            unmapped_custom.push((raw_target.to_string(), vals));
+            continue;
+        }
 
         if let Some(item_key) = extra_name_to_item_key(raw_target, tag_type)
             .filter(|ik| ik.map_key(tag_type).is_some() || tag_type == TagType::VorbisComments)
