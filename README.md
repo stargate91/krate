@@ -2,7 +2,7 @@
 
 **A fast, cross-platform desktop audio tag editor engineered in Rust.**
 
-Krate combines native GPU-accelerated rendering (`eframe`/`egui`), parallel background I/O (`rayon`), SQLite metadata caching (`rusqlite`), and deep compatibility with Mp3tag workflows, scripting, `.mta` action groups, `.mte` export templates, and `.src` Web Sources. No Electron runtime, no JVM, no bloat.
+Krate combines native GPU-accelerated rendering (`eframe`/`egui`), parallel background I/O (`rayon`), SQLite metadata caching (`rusqlite`), and deep compatibility with Mp3tag workflows, scripting, `.mta` action groups, and `.mte` export templates. No Electron runtime, no JVM, no bloat.
 
 ---
 
@@ -12,7 +12,7 @@ Krate combines native GPU-accelerated rendering (`eframe`/`egui`), parallel back
 - **Zero-lag library scaling:** Built-in SQLite cache (`LibraryDb`) deduplicates cover art blobs, validates mtime/size signatures, and indexes 50,000+ tracks with instant natural-sorted table views and dynamic boolean filtering.
 - **Full Mp3tag-style scripting engine:** Format strings, nested conditionals `[...]`, `$loop(...)` exports, regex helpers, Levenshtein `$distance`, date formatting, pseudo-random tokens, and tag-size inspection (`%_tag_size_prepended%`, `%_tag_size_appended%`, `%_tag_size_padding%`).
 - **Complete converter & batch suite:** Live-previewed converters (`Tag -> Filename`, `Filename -> Tag`, `Filename -> Filename`, `Text file -> Tag`, `Tag -> Tag`) plus 19 composable Quick Actions and persistent `.mta` Action Groups.
-- **Multi-provider online Tag Sources:** MusicBrainz + Cover Art Archive, Discogs (4 search modes + personal token support), Apple Music & iTunes Store (with country storefronts), Bandcamp, Deezer, AcoustID (`fpcalc`), GnuDB/Freedb, JSON Web Sources, and community `.src` scripts.
+- **Multi-provider online Tag Sources:** MusicBrainz + Cover Art Archive, Discogs (4 search modes + personal token support), Apple Music & iTunes Store (with country storefronts), Bandcamp, Deezer, AcoustID (`fpcalc`), GnuDB/Freedb, and JSON Web Sources.
 - **Cover art pipeline:** Multi-cover management (`Manage Embedded Covers`), integrated cover art panel inside Extended Tags (`Alt+T`), full-resolution lightbox preview, clipboard paste/copy, batch resize/re-encode with KB size budgets, and duplicate detection on export.
 - **Built-in audio playback & localization:** Optional `rodio`-backed preview player (`internal-player` feature) and JSON-driven localization (English and Hungarian).
 
@@ -58,7 +58,7 @@ Krate combines native GPU-accelerated rendering (`eframe`/`egui`), parallel back
 - **Discogs:** Dedicated search modes for `Artist + Album`, `Artist + Title`, `Artist + Year`, and direct `Release ID`, plus Discogs role credits (`PRODUCER`, `REMIXER`, `MIXER`, `ENGINEER`).
 - **Apple Music & iTunes Store:** Selectable country storefronts (`US`, `GB`, `DE`, `HU`, `JP`, and custom ISO-2 codes), high-res artwork up to `3000px`, and iTunes ID/advisory extraction.
 - **Bandcamp & Deezer:** Bandcamp search (`YYYY` vs `YYYY-MM-DD`, `_0` original vs `_10` cover art, album + track results) and Deezer album/track/ISRC/UPC + `1000px` cover art.
-- **Web Sources Engine:** Drop custom `.json` definitions or Mp3tag `.src` scripts (supporting `[Include]`, `[SearchBy]`, `[Settings]` UI controls, JSON/HTML parsing, and `Debug` / `DebugWriteInput`) into your `websources` folder.
+- **Web Sources Engine:** Drop custom `.json` definitions into your `websources` folder.
 - **Interactive Matching:** Duration-based and Levenshtein title-based track auto-alignment, manual gap insertion, server row reordering, hover diffs, and Cover-only lookup mode.
 
 ---
@@ -146,7 +146,6 @@ src/
     websources.rs         iTunes Store / Apple Music countries + JSON Web Sources
     deezer.rs             Deezer album/track search & release parser
     bandcamp.rs           Bandcamp HTML/Tralbum search & release parser
-    src_script.rs         Mp3tag .src script interpreter ([Include], [Settings], Debug)
     acoustid.rs           AcoustID fingerprint (fpcalc) & GnuDB/Freedb TOC client
     settings.rs           AppSettings, TagConfig, FieldMappingRule, CLI arg parser
     zip_io.rs             Pure-Rust Stored ZIP archive codec for full config backup

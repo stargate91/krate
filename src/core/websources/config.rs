@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::mp3tag_src::Mp3tagSrcDef;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebSourceDef {
     pub name: String,
@@ -16,8 +14,6 @@ pub struct WebSourceDef {
     pub results_array_path: String,
     pub search_mappings: SearchFieldMappings,
     pub release_mappings: ReleaseFieldMappings,
-    #[serde(default)]
-    pub mp3tag_src: Option<Mp3tagSrcDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,7 +111,6 @@ pub fn builtin_web_sources() -> Vec<WebSourceDef> {
             track_disc: "discNumber".to_string(),
             track_duration_ms: "trackTimeMillis".to_string(),
         },
-        mp3tag_src: None,
     }]
 }
 
@@ -150,56 +145,6 @@ pub fn load_web_sources(extra_dir: Option<&Path>) -> Vec<WebSourceDef> {
                             Err(e) => tracing::warn!(path = %p.display(), error = %e, "Invalid WebSource JSON config"),
                         },
                         Err(e) => tracing::warn!(path = %p.display(), error = %e, "Failed reading WebSource JSON config"),
-                    }
-                } else if ext.as_deref() == Some("src") {
-                    let fallback = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Mp3tag Source");
-                    match std::fs::read_to_string(&p) {
-                        Ok(text) => match super::mp3tag_src::parse_mp3tag_src(&text, fallback) {
-                            Ok(src_def) => sources.push(WebSourceDef {
-                                name: src_def.name.clone(),
-                                base_search_url: src_def.index_url.clone(),
-                                base_release_url: src_def.album_url.clone(),
-                                headers: HashMap::new(),
-                                results_array_path: String::new(),
-                                search_mappings: SearchFieldMappings {
-                                    id: String::new(),
-                                    title: String::new(),
-                                    artist: String::new(),
-                                    date: String::new(),
-                                    country: String::new(),
-                                    track_count: String::new(),
-                                    label: String::new(),
-                                    filter_field: None,
-                                    filter_equals: None,
-                                },
-                                release_mappings: ReleaseFieldMappings {
-                                    release_object_path: String::new(),
-                                    id: String::new(),
-                                    title: String::new(),
-                                    artist: String::new(),
-                                    year: String::new(),
-                                    genre: String::new(),
-                                    label: String::new(),
-                                    country: String::new(),
-                                    cover_url: String::new(),
-                                    cover_url_replace: None,
-                                    tracks_array_path: String::new(),
-                                    track_filter_field: None,
-                                    track_filter_equals: None,
-                                    track_title: String::new(),
-                                    track_artist: String::new(),
-                                    track_number: String::new(),
-                                    track_disc: String::new(),
-                                    track_duration_ms: String::new(),
-                                },
-                                mp3tag_src: Some(src_def),
-                            }),
-                            Err(e) => tracing::warn!(path = %p.display(), error = %e, "Invalid Mp3tag .src script"),
-                        },
-                        Err(e) => tracing::warn!(path = %p.display(), error = %e, "Failed reading Mp3tag .src script"),
                     }
                 }
             }

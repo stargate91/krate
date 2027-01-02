@@ -91,7 +91,7 @@ pub(super) fn show_tag_sources_providers_tab(app: &mut KrateApp, ui: &mut egui::
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.strong("User Web Sources (.src / .json)");
+        ui.strong("User Web Sources (.json)");
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.button("Reload Web Sources").clicked() {
