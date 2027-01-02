@@ -12,17 +12,15 @@ use super::cover_panel::ExtendedCoverAction;
 
 #[derive(Default)]
 pub struct ExtendedTagsDialogState {
-    pub tab: usize,
     pub target_ids: Vec<u64>,
     pub buffers: BTreeMap<String, String>,
     pub keep: HashMap<String, bool>,
     pub removed: HashSet<String>,
-    pub new_field: String,
-    pub new_value: String,
-    pub lyrics: String,
-    pub lyrics_keep: bool,
-    pub show_empty_standard: bool,
+    pub selected_row: Option<(String, usize)>,
+    pub edit_popup_open: bool,
+    pub edit_popup_is_new: bool,
     pub edit_popup_orig_key: Option<String>,
+    pub edit_popup_orig_occ: Option<usize>,
     pub edit_popup_name: String,
     pub edit_popup_value: String,
     pub covers: Vec<CoverArt>,
@@ -41,8 +39,6 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
     let removed = app.dialogs.extended.removed.clone();
     let buffers = app.dialogs.extended.buffers.clone();
     let keep = app.dialogs.extended.keep.clone();
-    let lyrics = app.dialogs.extended.lyrics.clone();
-    let lyrics_keep = app.dialogs.extended.lyrics_keep;
     let covers_dirty = app.dialogs.extended.covers_dirty;
     let covers_keep = app.dialogs.extended.covers_keep;
     let new_covers = app.dialogs.extended.covers.clone();
@@ -54,15 +50,12 @@ pub(super) fn apply_extended_changes(app: &mut KrateApp) {
                 tags.set_any(rm, String::new());
             }
             for (k, val) in &buffers {
-                if removed.contains(k) || k == "UNSYNCEDLYRICS" {
+                if removed.contains(k) {
                     continue;
                 }
                 if !keep.get(k).copied().unwrap_or(false) {
                     tags.set_any(k, val.clone());
                 }
-            }
-            if !lyrics_keep {
-                tags.set_any("UNSYNCEDLYRICS", lyrics.clone());
             }
             if covers_dirty && !covers_keep {
                 tr.cover_edit = CoverEdit::Modified(new_covers.clone());
@@ -126,11 +119,6 @@ impl KrateApp {
             }
         }
 
-        let first_lyrics = targets[0].current_tags.get_any("UNSYNCEDLYRICS");
-        let lyrics_same = targets
-            .iter()
-            .all(|t| t.current_tags.get_any("UNSYNCEDLYRICS") == first_lyrics);
-
         let mut cover_read_failed = false;
         let mut cover_lists: Vec<Vec<CoverArt>> = Vec::with_capacity(ids.len());
         for id in &ids {
@@ -148,35 +136,35 @@ impl KrateApp {
 
         self.dialogs.extended.header_title = if targets.len() == 1 {
             let t = targets[0];
+            let path_str = t.path.display().to_string();
             if t.tag_summary.is_empty() {
-                format!("{} — {}", t.properties.format_name, t.file_name)
+                format!("{} - {path_str}", t.properties.format_name)
             } else {
-                format!("{} ({}) — {}", t.properties.format_name, t.tag_summary, t.file_name)
+                format!(
+                    "{} ({}) - {path_str}",
+                    t.properties.format_name, t.tag_summary
+                )
             }
         } else {
             format!("{} file(s)", targets.len())
         };
-        self.dialogs.extended.tab = 0;
         self.dialogs.extended.target_ids = ids;
         self.dialogs.extended.buffers = buffers;
         self.dialogs.extended.keep = keep;
         self.dialogs.extended.removed.clear();
-        self.dialogs.extended.new_field.clear();
-        self.dialogs.extended.new_value.clear();
+        self.dialogs.extended.selected_row = None;
+        self.dialogs.extended.edit_popup_open = false;
+        self.dialogs.extended.edit_popup_is_new = false;
         self.dialogs.extended.edit_popup_orig_key = None;
+        self.dialogs.extended.edit_popup_orig_occ = None;
         self.dialogs.extended.edit_popup_name.clear();
         self.dialogs.extended.edit_popup_value.clear();
-        self.dialogs.extended.lyrics = if lyrics_same {
-            first_lyrics
-        } else {
-            String::new()
-        };
-        self.dialogs.extended.lyrics_keep = !lyrics_same;
         self.dialogs.extended.covers = first_covers;
         self.dialogs.extended.covers_keep = !covers_same;
         self.dialogs.extended.covers_dirty = false;
         self.dialogs.extended.cover_idx = 0;
         self.dialogs.extended.cover_textures.clear();
+        self.dialogs.extended.error = None;
     }
 
     pub fn step_extended_tags_target(&mut self, delta: isize) {
@@ -212,6 +200,116 @@ impl KrateApp {
 }
 
 impl ExtendedTagsDialogState {
+    pub(super) fn open_add_popup(&mut self) {
+        self.edit_popup_open = true;
+        self.edit_popup_is_new = true;
+        self.edit_popup_orig_key = None;
+        self.edit_popup_orig_occ = None;
+        self.edit_popup_name.clear();
+        self.edit_popup_value.clear();
+    }
+
+    pub(super) fn open_edit_popup(&mut self, key: &str, occ: usize, display_val: &str, is_keep: bool) {
+        self.edit_popup_open = true;
+        self.edit_popup_is_new = false;
+        self.edit_popup_orig_key = Some(key.to_string());
+        self.edit_popup_orig_occ = if is_keep { None } else { Some(occ) };
+        self.edit_popup_name = key.to_string();
+        self.edit_popup_value = if is_keep {
+            String::new()
+        } else {
+            display_val.to_string()
+        };
+    }
+
+    pub(super) fn remove_occurrence(&mut self, key: &str, occ: usize) {
+        let is_keep = self.keep.get(key).copied().unwrap_or(false);
+        if is_keep {
+            self.removed.insert(key.to_string());
+            self.buffers.insert(key.to_string(), String::new());
+            self.keep.insert(key.to_string(), false);
+            return;
+        }
+        let parts: Vec<String> = self
+            .buffers
+            .get(key)
+            .map(|v| v.split(r"\\").map(str::to_string).collect())
+            .unwrap_or_default();
+        if parts.len() <= 1 || occ >= parts.len() {
+            self.removed.insert(key.to_string());
+            self.buffers.insert(key.to_string(), String::new());
+        } else {
+            let mut next = parts;
+            next.remove(occ);
+            self.buffers.insert(key.to_string(), next.join(r"\\"));
+        }
+        self.keep.insert(key.to_string(), false);
+    }
+
+    pub(super) fn commit_edit_popup(&mut self) {
+        let new_key = self.edit_popup_name.trim().to_ascii_uppercase();
+        if new_key.is_empty() {
+            return;
+        }
+        let new_val = self.edit_popup_value.clone();
+
+        if self.edit_popup_is_new {
+            self.removed.remove(&new_key);
+            if let Some(existing) = self.buffers.get(&new_key).cloned()
+                && !self.keep.get(&new_key).copied().unwrap_or(false)
+                && !existing.is_empty()
+                && !new_val.is_empty()
+            {
+                let next_occ = existing.split(r"\\").count();
+                self.buffers
+                    .insert(new_key.clone(), format!("{existing}\\\\{new_val}"));
+                self.selected_row = Some((new_key.clone(), next_occ));
+            } else {
+                self.buffers.insert(new_key.clone(), new_val);
+                self.selected_row = Some((new_key.clone(), 0));
+            }
+            self.keep.insert(new_key, false);
+        } else if let Some(orig_key) = self.edit_popup_orig_key.clone() {
+            if let Some(occ) = self.edit_popup_orig_occ
+                && new_key == orig_key
+            {
+                let mut parts: Vec<String> = self
+                    .buffers
+                    .get(&orig_key)
+                    .map(|v| v.split(r"\\").map(str::to_string).collect())
+                    .unwrap_or_default();
+                if occ < parts.len() {
+                    parts[occ] = new_val;
+                    self.buffers.insert(orig_key.clone(), parts.join(r"\\"));
+                } else {
+                    self.buffers.insert(orig_key.clone(), new_val);
+                }
+                self.removed.remove(&orig_key);
+                self.keep.insert(orig_key.clone(), false);
+                self.selected_row = Some((orig_key, occ));
+            } else {
+                // Renamed field or editing a <keep> field
+                if new_key != orig_key {
+                    self.remove_occurrence(&orig_key, self.edit_popup_orig_occ.unwrap_or(0));
+                }
+                self.removed.remove(&new_key);
+                self.buffers.insert(new_key.clone(), new_val);
+                self.keep.insert(new_key.clone(), false);
+                self.selected_row = Some((new_key, 0));
+            }
+        }
+        self.close_edit_popup();
+    }
+
+    pub(super) fn close_edit_popup(&mut self) {
+        self.edit_popup_open = false;
+        self.edit_popup_is_new = false;
+        self.edit_popup_orig_key = None;
+        self.edit_popup_orig_occ = None;
+        self.edit_popup_name.clear();
+        self.edit_popup_value.clear();
+    }
+
     pub(super) fn handle_cover_action(&mut self, action: ExtendedCoverAction) {
         match action {
             ExtendedCoverAction::AddFromDialog => {
@@ -283,4 +381,3 @@ impl ExtendedTagsDialogState {
         self.error = None;
     }
 }
-
