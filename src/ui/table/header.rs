@@ -1,5 +1,4 @@
 use eframe::egui;
-use egui_extras::TableRow;
 
 use crate::core::i18n::Strings;
 use crate::core::settings::ColumnDef;
@@ -27,17 +26,40 @@ pub(super) struct HeaderOutcome {
 }
 
 pub(super) fn render_table_header(
-    header: &mut TableRow<'_, '_>,
+    ui: &mut egui::Ui,
+    header_viewport: egui::Rect,
+    scroll_x: f32,
     visible_cols: &[VisibleCol],
+    col_widths: &[f32],
     column_defs: &[ColumnDef],
     sort_stack: &[SortColumnSpec],
     manual_order_mode: bool,
     s: &Strings,
 ) -> Vec<HeaderRect> {
+    let tokens = rack_ui::theme_tokens(ui.ctx());
+    ui.painter()
+        .rect_filled(header_viewport, 0.0, ui.visuals().panel_fill);
+    ui.painter().hline(
+        header_viewport.x_range(),
+        header_viewport.bottom() - 0.5,
+        egui::Stroke::new(1.0, tokens.border_subtle),
+    );
+
+    let painter = ui.painter().with_clip_rect(header_viewport);
     let mut header_rects = Vec::with_capacity(visible_cols.len());
-    for vc in visible_cols {
+    let mut cur_x = 0.0f32;
+
+    for (vis_idx, vc) in visible_cols.iter().enumerate() {
         let col_i = vc.col_i;
         let col_def = &column_defs[col_i];
+        let w = col_widths[vis_idx];
+        let x0 = header_viewport.left() + cur_x - scroll_x;
+        let col_rect = egui::Rect::from_min_max(
+            egui::pos2(x0, header_viewport.top()),
+            egui::pos2(x0 + w, header_viewport.bottom()),
+        );
+        cur_x += w;
+
         let arrow = if !manual_order_mode {
             if let Some((pos, spec)) = sort_stack
                 .iter()
@@ -61,16 +83,33 @@ pub(super) fn render_table_header(
             .map(|id| s.column_label(id))
             .unwrap_or(col_def.name.as_str());
         let label = format!("{col_title}{arrow}");
-        let (_, col_resp) = header.col(|ui| {
-            ui.add(egui::Label::new(egui::RichText::new(&label).strong()).selectable(false));
-        });
+
+        let vis_col_rect = col_rect.intersect(header_viewport);
+        if vis_col_rect.is_positive() {
+            let text_clip = egui::Rect::from_min_max(
+                egui::pos2(col_rect.left() + 6.0, col_rect.top()),
+                egui::pos2(col_rect.right() - 6.0, col_rect.bottom()),
+            )
+            .intersect(header_viewport);
+            if text_clip.is_positive() {
+                painter.with_clip_rect(text_clip).text(
+                    egui::pos2(col_rect.left() + 6.0, col_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &label,
+                    rack_ui::semibold_font(12.5),
+                    ui.visuals().text_color(),
+                );
+            }
+        }
+
         header_rects.push(HeaderRect {
             col_i,
             col_id: col_def.id.clone(),
             label,
-            rect: col_resp.rect,
+            rect: col_rect,
         });
     }
+
     header_rects
 }
 
