@@ -216,40 +216,48 @@ impl LibraryDb {
             .map_err(|e| format!("Read app_config row failed: {e}"))?;
         drop(stmt);
 
-        if rows.is_empty() {
-            return Ok(None);
-        }
-
         let map: std::collections::HashMap<String, String> = rows.into_iter().collect();
         let mut s = AppSettings::default();
 
-        macro_rules! load_fields {
-            ($(($key:ident, $group:ident . $field:ident)),+) => {
-                $(load_kv_field(&map, stringify!($key), &mut s.$group.$field);)+
-            };
+        if !map.is_empty() {
+            macro_rules! load_fields {
+                ($(($key:ident, $group:ident . $field:ident)),+) => {
+                    $(load_kv_field(&map, stringify!($key), &mut s.$group.$field);)+
+                };
+            }
+            for_each_scalar_setting!(load_fields);
         }
-        for_each_scalar_setting!(load_fields);
 
+        let mut loaded_any = !map.is_empty();
         if let Some(groups) = self.load_ordered_json::<ActionGroup>("SELECT payload_json FROM action_groups ORDER BY ord ASC")?
             && !groups.is_empty()
         {
             s.presets.action_groups = groups;
+            loaded_any = true;
         }
         if let Some(cols) = self.load_ordered_json::<ColumnDef>("SELECT payload_json FROM column_defs ORDER BY ord ASC")?
             && !cols.is_empty()
         {
             s.ui.column_defs = cols;
+            loaded_any = true;
         }
         if let Some(fields) = self.load_ordered_json::<TagPanelFieldDef>("SELECT payload_json FROM tag_panel_fields ORDER BY ord ASC")?
             && !fields.is_empty()
         {
             s.ui.tag_panel_fields = fields;
+            loaded_any = true;
         }
         if let Some(mappings) = self.load_ordered_json::<FieldMappingRule>("SELECT payload_json FROM field_mappings ORDER BY ord ASC")? {
             s.io.field_mappings = mappings;
+            loaded_any = true;
         }
         if let Some(tools) = self.load_ordered_json::<ExternalToolDef>("SELECT payload_json FROM external_tools ORDER BY ord ASC")? {
             s.presets.external_tools = tools;
+            loaded_any = true;
+        }
+
+        if !loaded_any {
+            return Ok(None);
         }
 
         s.normalize();
